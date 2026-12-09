@@ -63,9 +63,7 @@ test('Field App EIC-assets filter uses the same CRD-keyed book and fails closed 
 });
 
 test('asset cards and badges no longer fall back to legacy contact or tile amounts', () => {
-  const contactStart = desktop.indexOf('function contactBlock(');
-  const contactEnd = desktop.indexOf('// ---- contact activity', contactStart);
-  const contactCard = desktop.slice(contactStart, contactEnd);
+  const contactCard = declaration(desktop, 'contactBlock', 'contactProductRow');
   const marks = declaration(desktop, 'contactMarks', 'contactDots');
   const fieldRender = declaration(field, 'render', 'sameBuilding');
   const fieldSheet = declaration(field, 'withEic', 'territoryRow');
@@ -118,9 +116,8 @@ test('national EIC help separates mapped headline totals from source reconciliat
 
 test('Mid-Cap and inferred-economic-link transparency reach every asset surface', () => {
   const team = declaration(desktop, 'teamBook', 'territoryFor');
-  const contactStart = desktop.indexOf('function contactBlock(');
-  const contactEnd = desktop.indexOf('// ---- contact activity', contactStart);
-  const contactCard = desktop.slice(contactStart, contactEnd);
+  const contactCard = declaration(desktop, 'contactBlock', 'contactProductRow');
+  const productRow = declaration(desktop, 'contactProductRow', 'outcomeBlock');
   const national = declaration(desktop, 'renderEicNational', 'renderEicAssets');
   const regional = declaration(desktop, 'renderEicAssets', 'renderEstimatedAum');
   const fieldRender = declaration(field, 'render', 'sameBuilding');
@@ -128,9 +125,9 @@ test('Mid-Cap and inferred-economic-link transparency reach every asset surface'
 
   assert.match(index, /id="eicMidcap"/);
   assert.match(team, /midcap \+= a\[3\] \|\| 0/);
-  assert.match(contactCard, /line\("Mid-Cap", book\.midcap \|\| 0/);
+  assert.match(productRow, /line\("Mid-Cap", book\.midcap \|\| 0/);
   assert.doesNotMatch(contactCard, /value not classified/);
-  assert.match(contactCard, /book\.t === "high"[\s\S]*inferred ACT economic link/);
+  assert.match(contactCard, /book\?\.t === "high"[\s\S]*inferred ACT economic link/);
   assert.match(national, /t\.midcap/);
   assert.match(national, /t\.advisors_economic_only/);
   assert.match(national, /do not approve a name, email address, phone number/);

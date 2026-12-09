@@ -45,6 +45,17 @@ test("team and viewport summaries both retain a filtered advisor's lower amount"
   vm.createContext(context);vm.runInContext(declaration("teamBook")+"\n"+declaration("renderEicAssets"),context);
   assert.equal(context.teamBook(["low"]).acv,80);
   assert.equal(context.teamBook(["low","high"]).acv,100);
+  const highAndLow = context.teamBook(["low","high","low"]);
+  assert.equal(highAndLow.accounts,1);
+  assert.equal(highAndLow.holders,2);
+  assert.equal(highAndLow.total,100);
+  const fieldBook = {accounts:[[80,0,0,0,80],[0,0,0,25,30]],
+    advisors:{low:{ix:[0,1]},high:{ix:[0],av:{0:[100,0,0,0,100]}}}};
+  context.ACT_ASSETS = fieldBook;
+  assert.equal(context.teamBook(["low"]).total,110);
+  assert.equal(context.teamBook(["low","high"]).midcap,25);
+  assert.equal(context.teamBook(["low","high"]).total,130);
+  context.ACT_ASSETS = book;
   context.renderEicAssets(["low"]);assert.equal(elements.eicAcv.textContent,"80");
   context.renderEicAssets(["low","high"]);assert.equal(elements.eicAcv.textContent,"100");
   const key = "act-00000000000000000000000001";

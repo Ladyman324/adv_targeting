@@ -725,25 +725,20 @@ body.scope-pending #map{cursor:progress}
 .contact-btn-link{background:transparent;color:var(--muted);
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--muted) 35%,transparent)}
 .contact-btn-link:hover{color:var(--ink)}
-/* Teammates are a disclosure, not a list. Most of the time the rep is looking
-   at one person; the rest of the practice matters only when they ask for it.
-   Built from the vocabulary the rest of the app already uses: the +/- summary
-   of .advanced-panel and .data-info, and the bare accent text button of
-   .office-firm-actions. Nothing new is invented here -- a second disclosure
-   idiom on one card would read as a different product. */
-.teammates{margin:5px 0 0}
-.teammates>summary{cursor:pointer;color:var(--accent);font-weight:650;
-  font-size:10.5px;letter-spacing:.02em;list-style:none;display:inline-block}
+.contact-team-line{display:flex;align-items:baseline;justify-content:space-between;gap:4px 8px;flex-wrap:wrap}
+.contact-team-heading{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
+.teammates>summary{cursor:pointer;list-style:none}
 .teammates>summary::-webkit-details-marker{display:none}
-.teammates>summary::after{content:" +";color:var(--muted)}
-.teammates[open]>summary::after{content:" −";color:var(--muted)}
-.teammates>summary:hover{text-decoration:underline}
-/* Indented to the width of the TEAM pill above, so the roster reads as
-   belonging to that line rather than floating loose in the card. */
-.teammates ul{margin:5px 0 0;padding:0;list-style:none;
-  border-left:1px solid var(--hair);padding-left:9px}
-.teammates li{font-size:11px;line-height:1.5;color:var(--muted);
-  padding:1px 0;display:flex;align-items:baseline;gap:5px;flex-wrap:wrap}
+.teammates-count{color:var(--accent);font-weight:650;font-size:10.5px;letter-spacing:.02em}
+.teammates-count::after{content:" +";color:var(--muted)}
+.teammates[open] .teammates-count::after{content:" −"}
+.teammates>summary:hover .teammates-count{text-decoration:underline}
+.teammates ul{margin:5px 0 0;padding:0 0 0 9px;list-style:none;border-left:1px solid var(--hair)}
+.teammates li{font-size:11px;line-height:1.5;color:var(--muted);padding:2px 0;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px}
+.teammate-info{display:flex;align-items:center;flex-wrap:wrap;gap:3px 5px;min-width:0}
+.teammate-assets{color:var(--ink);white-space:nowrap;font-variant-numeric:tabular-nums}
+.teammate-assets.none{color:var(--muted)}
 .teammate{font:inherit;font-size:11px;color:var(--accent);background:none;
   border:0;padding:0;cursor:pointer;text-align:left;font-weight:600}
 .teammate:hover{text-decoration:underline}
@@ -765,10 +760,6 @@ body.scope-pending #map{cursor:progress}
 /* Seniority, at reading size rather than hidden in a tooltip. */
 .contact-title{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--ink)}
 .contact-team{margin:7px 0 0;font-size:11px;color:var(--muted);line-height:1.55}
-.contact-team b{color:var(--ink);font-weight:700;margin-left:4px}
-/* The practice's book, de-duplicated. Distinguished from the individual figure
-   below by sitting on the team line, not by colour alone. */
-.contact-team-book{white-space:nowrap}
 /* The practice's own site. Underlined on hover only: the team name has to keep
    reading as a NAME, not as a button competing with the call and email
    actions below it. */
@@ -839,7 +830,6 @@ body.scope-pending #map{cursor:progress}
 .ares-person{display:flex;align-items:stretch}
 .ares-person>.ares{flex:1;min-width:0}
 .ares-person>.person-quick{align-self:center}
-.teammates li{display:flex;align-items:center}
 .teammates .teammate{min-width:0}
 .dial-name .person-quick{vertical-align:middle}
 /* The two standing lists sit above the rep's own, separated because they are
@@ -898,16 +888,16 @@ body.scope-pending #map{cursor:progress}
 /* The two switches that cannot answer until contact detail arrives. */
 .switch-waiting{opacity:.5;cursor:progress}
 
-/* EIC's book, split by product. A ZERO IS PRINTED, not omitted -- "Large-Cap —"
-   is the sales fact, and a missing line would read as missing data. The em dash
-   is deliberately muted so the eye lands on the amounts that exist. */
-.contact-products{margin:7px 0 0; display:flex; flex-wrap:wrap; align-items:baseline;
-  gap:4px 10px; font-size:11px; color:var(--muted); line-height:1.55}
-.contact-products .prod{display:inline-flex; align-items:baseline; gap:4px}
-.contact-products .prod i{font-style:normal; font-size:10px; opacity:.85}
-.contact-products .prod b{color:var(--ink); font-weight:700}
-.contact-products .prod b.none{color:var(--muted); font-weight:500}
-.contact-products small{flex-basis:100%; font-size:10px; opacity:.8}
+.contact-products{margin:8px 0 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:4px 5px;font-size:11px;color:var(--muted);line-height:1.35}
+.contact-products>.contact-team-label,.contact-products small{grid-column:1/-1}
+.contact-products>.contact-team-label{justify-self:start}
+.contact-products .prod{display:grid;grid-template-rows:auto 1fr;gap:2px;min-width:0;
+  padding:4px 5px;border:1px solid var(--hair);border-radius:7px;background:var(--panel-2)}
+.contact-products .prod i{font-style:normal;font-size:10px;overflow-wrap:anywhere}
+.contact-products .prod b{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.contact-products .prod b.none{color:var(--muted);font-weight:500}
+.contact-products small{font-size:10px}
 .prod-warn{margin-left:3px; color:var(--warn, #d08b00); cursor:help}
 
 /* EIC's own figures in the stats bar, set apart from the ADV market figures

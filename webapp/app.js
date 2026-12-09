@@ -1195,23 +1195,16 @@ function bookFor(advisorId){
  */
 function teamBook(crds){
   if (!ACT_ASSETS || !ACT_ASSETS.accounts) return null;
-  const selected = AssetProductFilters.accountValues(ACT_ASSETS, crds);
-  const seen = new Set(selected.keys());
-  let holders = 0;
-  for (const crd of crds){
-    const b = ACT_ASSETS.advisors[String(crd)];
-    if (!b) continue;
-    holders++;
-  }
-  if (!seen.size) return null;
-  let acv = 0, lcv = 0, mf = 0, midcap = 0;
-  for (const i of seen){
-    const a = selected.get(i);
-    if (!a) continue;
+  const ids = new Set(crds.map(String));
+  const selected = AssetProductFilters.accountValues(ACT_ASSETS, ids);
+  if (!selected.size) return null;
+  const holders = [...ids].filter(id => AssetProductFilters.holder(ACT_ASSETS, id)).length;
+  let acv = 0, lcv = 0, mf = 0, midcap = 0, total = 0;
+  for (const a of selected.values()){
     acv += a[0]; lcv += a[1]; mf += a[2]; midcap += a[3] || 0;
+    total += Number.isFinite(a[4]) ? a[4] : a[0] + a[1] + a[2] + (a[3] || 0);
   }
-  return { total: acv + lcv + mf + midcap, acv, lcv, mf, midcap,
-    accounts: seen.size, holders };
+  return { total, acv, lcv, mf, midcap, accounts:selected.size, holders };
 }
 
 // ---- who covers a state ----
@@ -1303,36 +1296,33 @@ function practiceFor(c){
 // wall of names under every card. An SMA conversation is usually with a
 // PRACTICE, so the rest of the buying unit is the useful thing to see -- but
 // only on demand, because most of the time the rep is looking at one person.
-function teammateList(rec, selfId){
-  if (!rec || !rec.m || rec.m.length < 2) return "";
-  // Each member is [advisor CRD, state]. The state is carried because at
-  // national scope the map holds no per-state features, so a click has to know
-  // which scope to switch into before it can find anybody.
-  const others = rec.m.filter(m => String(m[0]) !== String(selfId));
-  if (!others.length) return "";
+function teammateList(rec, selfId, heading){
+  const teamName = `<span class="contact-team-heading">${heading}</span>`;
+  // Each member is [advisor CRD, state], which lets a click load their mapped location.
+  const others = (rec?.m || []).filter(m => String(m[0]) !== String(selfId));
+  if (!others.length) return `<div class="contact-team-line">${teamName}</div>`;
   const rows = others.map(([id, st]) => {
     const t = contactFor(id);
-    const name = (t && t.n) || ("CRD " + id);
-    // Kept OUT of `name`: it is markup, and name goes through esc() below and
-    // into a title attribute where a tag would be nonsense.
-    const role = t && t.ti ? ` <span class="teammate-title">${esc(t.ti)}</span>` : "";
+    const name = t?.n || ("CRD " + id);
+    const role = t?.ti ? ` <span class="teammate-title">${esc(t.ti)}</span>` : "";
     const reach = t && REACHES_PERSON_KINDS.has(t.wk) ? ' <span class="teammate-dot" title="direct line on file">&#9679;</span>' : "";
-    // Same jump the "elsewhere" control uses, so a teammate behaves like any
-    // other advisor on the map rather than being a dead end.
-    return `<li><button type="button" class="teammate" data-teammate="${esc(id)}"
-        data-teammate-state="${esc(st || "")}"
-        title="Show ${esc(name)} on the map">${esc(name)}</button>
-        ${personActionButton(id, name)}${role}${reach}</li>`;
+    const total = teamBook([id])?.total || 0;
+    const amount = ACT_ASSETS?.accounts
+      ? `<strong class="teammate-assets${total > 0 ? "" : " none"}"
+          title="${total > 0 ? esc(exactMoney(total) + " in individual EIC assets") : "No linked EIC assets"}"
+          >${total > 0 ? esc(money(total)) : "&mdash;"}</strong>`
+      : "";
+    return `<li><div class="teammate-info">
+        <button type="button" class="teammate" data-teammate="${esc(id)}"
+          data-teammate-state="${esc(st || "")}" title="Show ${esc(name)} on the map">${esc(name)}</button>
+        ${personActionButton(id, name)}${role}${reach}</div>${amount}</li>`;
   });
-  // The team's stated size and the number we can NAME often differ, because a
-  // teammate whose contact row matched no advisor is not in this file. Saying
-  // "4 teammates" beside a team headed "6 people" reads as a contradiction, so
-  // the shortfall is stated rather than left for the rep to notice.
   const missing = rec.sz ? rec.sz - 1 - others.length : 0;
   const label = `${others.length} teammate${others.length === 1 ? "" : "s"}`
     + (missing > 0 ? ` on file &middot; ${missing} not matched` : "");
-  return `<details class="teammates"><summary>${label}</summary>`
-    + `<ul>${rows.join("")}</ul></details>`;
+  return `<details class="teammates">
+    <summary class="contact-team-line">${teamName}<span class="teammates-count">${label}</span></summary>
+    <ul>${rows.join("")}</ul></details>`;
 }
 const REACHES_PERSON_KINDS = new Set(["direct", "extension"]);
 
@@ -1709,8 +1699,9 @@ function contactBlock(p){
   // Bail only when there is genuinely nothing to say. Testing the buttons,
   // title and owner alone hid the panel for anyone whose only fact was a team
   // and its assets -- which is exactly the record a rep wants before a call.
-  const hasAssets = !!bookFor(p.id);
-  if (!rows.length && !c.ti && !c.tn && !c.o && !hasAssets) return "";
+  const book = bookFor(p.id);
+  const team = teamFor(c);
+  if (!rows.length && !c.ti && !c.tn && !c.o && !team && !book) return "";
 
   // OWNERSHIP FIRST, and before the buttons. If this contact is already
   // somebody's relationship, that changes whether the rep should dial at all,
@@ -1747,88 +1738,41 @@ function contactBlock(p){
    * control could not do.
    */
 
-  const team = teamFor(c);
   const practice = practiceFor(c);
+  const roster = team || practice;
+  const hasTeam = !!(team || c.tn);
   let assets = "";
-  if (team){
-    const per = team.sz > 1 ? ` &middot; ${team.sz} people` : "";
-    assets = `<p class="contact-team">
-        <span class="contact-team-label">Team</span>
-        ${esc(team.n)}${team.c ? ` &middot; ${esc(team.c)}` : ""}${per}
-      </p>` + teammateList(team, p.id);
-  } else if (c.tn){
-    // A team the FIRM names, with no asset figure attached. 31,014 advisors
-    // have one and none of them reached this panel before: the CRM block above
-    // only fires for a team that carries a dollar amount, so every
-    // roster-sourced practice was invisible. Deliberately shows no money --
-    // inventing a figure to fill the slot is the error the whole team model
-    // exists to avoid.
-    const per = practice && practice.sz > 1 ? ` &middot; ${practice.sz} people` : "";
-    // The team's own page, where the firm publishes one. On the NAME, because
-    // that is what a rep is looking at when they want to see the practice --
-    // and the practice site is usually far more informative about the buying
-    // unit than any individual profile page.
-    const site = practice && practice.u ? esc(practice.u) : "";
+  if (hasTeam){
+    const size = roster?.sz > 1 ? ` &middot; ${roster.sz} people` : "";
+    const site = !team && practice?.u;
+    const name = team?.n || c.tn;
     const named = site
-      ? `<a class="contact-team-link" href="${site}" target="_blank" rel="noopener"
-           title="${site} — the practice's own site">${esc(c.tn)}</a>`
-      : esc(c.tn);
-    /* WHAT THE PRACTICE HOLDS, beside its name.
-     *
-     * De-duplicated across the members, so an account four of them share counts
-     * once -- the individual figure on the card is deliberately the FULL account
-     * value and must never be summed. Labelled "team" so it is never read as
-     * this person's own book, which appears separately below.
-     *
-     * Silent when we hold nothing: a practice with no book gets no figure
-     * rather than a confident $0.
-     */
-    const book = practice && practice.m ? teamBook(practice.m.map(m => m[0])) : null;
-    const teamMoney = book
-      ? ` <b class="contact-team-book" title="${esc(exactMoney(book.total))} across ${
-          book.accounts} account${book.accounts === 1 ? "" : "s"} held by ${
-          book.holders} of the team — each account counted once, so shared accounts are not double counted"
-        >${esc(money(book.total))} with EIC</b>`
-      : "";
-    assets = `<p class="contact-team">
-        <span class="contact-team-label">Team</span> ${named}${per}${teamMoney}</p>`
-      + teammateList(practice, p.id);
+      ? `<a class="contact-team-link" href="${esc(site)}" target="_blank" rel="noopener"
+           title="Team website">${esc(name)}</a>`
+      : esc(name);
+    const location = team?.c ? ` &middot; ${esc(team.c)}` : "";
+    const heading = `<span class="contact-team-label">Team</span> ${named}${location}${size}`;
+    assets = `<div class="contact-team">${teammateList(roster, p.id, heading)}</div>`;
   }
 
-  // WHICH PRODUCT, from the canonical CRD-keyed ACT account artifact. The
-  // contact file still supplies team identity and contact details above, but
-  // never decides whether this advisor has a book or how much it is worth.
-  //
-  // A zero is printed, not omitted. "Large-Cap —" is the sales fact; a missing
-  // line just looks like missing data, and the gap is the reason to show any of
-  // this. Mid-Cap is included even though it is a smaller book: omitting it
-  // made legitimate Mid-Cap-only relationships look like unclassified data.
-  const book = bookFor(p.id);
-  if (book){
-    const line = (label, v, tip) =>
-      `<span class="prod" title="${esc(tip)}"><i>${label}</i>`
-      + (v > 0 ? `<b>${esc(money(v))}</b>` : `<b class="none">&mdash;</b>`) + `</span>`;
-    const shared = book.sh
-      ? ` &middot; ${book.sh} of ${book.n} shared with team-mates`
+  const teamIds = (roster?.m || []).map(m => String(m[0]));
+  const teamAssets = hasTeam && teamIds.some(id => id !== String(p.id))
+    ? teamBook([p.id, ...teamIds]) : null;
+  if (teamAssets){
+    const count = teamAssets.accounts;
+    assets += contactProductRow("Team", teamAssets,
+      `${count} account${count === 1 ? "" : "s"} across ${teamAssets.holders} member${teamAssets.holders === 1 ? "" : "s"} &middot; shared accounts counted once`);
+  }
+  if (book || teamAssets){
+    const shared = book?.sh ? ` &middot; ${book.sh} of ${book.n} shared with teammates` : "";
+    const hedge = book?.t === "review"
+      ? `<span class="prod-warn" title="This advisor was matched to the CRM record on name, firm and location rather than a confirmed identifier. Check before quoting these figures.">&#9888;</span>`
       : "";
-    // A review-tier CRD match means this money is attributed to this person on
-    // a name similarity, not a confirmed identity. Showing real dollars against
-    // possibly the wrong advisor is exactly the quiet wrongness worth marking,
-    // the same way unconfirmed contact matches are marked elsewhere.
-    const hedge = book.t === "review"
-      ? `<span class="prod-warn" title="This advisor was matched to the CRM record on name, firm and location rather than a confirmed identifier — check before quoting these figures.">&#9888;</span>`
-      : "";
-    const economic = book.t === "high"
+    const economic = book?.t === "high"
       ? ` &middot; inferred ACT economic link; contact identity is evaluated separately`
       : "";
-    assets += `<div class="contact-products">
-        <span class="contact-team-label">With EIC${hedge}</span>
-        ${line("All-Cap", book.acv, "All-Cap Value SMA")}
-        ${line("Large-Cap", book.lcv, "Large-Cap Value SMA")}
-        ${line("EICIX", book.mf, "EICIX mutual fund")}
-        ${line("Mid-Cap", book.midcap || 0, "Mid-Cap Value")}
-        <small>${book.n} account${book.n === 1 ? "" : "s"}${shared}${economic}</small>
-      </div>`;
+    const note = book ? `${book.n} account${book.n === 1 ? "" : "s"}${shared}${economic}` : "No linked EIC accounts";
+    assets += contactProductRow(hasTeam ? "Individual" : "With EIC", book || {}, note, hedge);
   }
 
   // A contact record that names a DIFFERENT firm than the SEC currently files
@@ -1919,6 +1863,20 @@ function contactBlock(p){
       ${outcomeBlock(p.id)}
       ${prov}
     </div>`;
+}
+
+function contactProductRow(label, book, note, warning = ""){
+  const line = (name, amount, detail) =>
+    `<span class="prod" title="${esc(amount > 0 ? detail + " · " + exactMoney(amount) : detail)}"><i>${name}</i>`
+    + (amount > 0 ? `<b>${esc(money(amount))}</b>` : `<b class="none">&mdash;</b>`) + `</span>`;
+  return `<section class="contact-products" aria-label="${label === "With EIC" ? "Individual" : label} EIC assets">
+    <span class="contact-team-label">${label}${warning}</span>
+    ${line("All-Cap", book.acv, "All-Cap Value SMA")}
+    ${line("Large-Cap", book.lcv, "Large-Cap Value SMA")}
+    ${line("EICIX", book.mf, "EICIX mutual fund")}
+    ${line("Mid-Cap", book.midcap || 0, "Mid-Cap / unallocated in ACT!")}
+    <small>${note}</small>
+  </section>`;
 }
 
 /* Record a call that was not made from the queue.
