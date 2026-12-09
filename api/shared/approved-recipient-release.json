@@ -1,16 +1,16 @@
 {
-  "descriptorHash": "af4163e9fcf28eed5b7e2a18fd8ec93647ed9f2c9a2560984ba16678a78da1d6",
-  "ineligibleCount": 13834,
+  "descriptorHash": "e00487e162afe94626346446a0f6bf96a15cde30351f9344e9e8441a8b795064",
+  "ineligibleCount": 13835,
   "provenance": {
-    "actSource": "act_contacts_2026-11-28T090441Z.json",
-    "actSourceSha256": "3b6064986f85648e4da7240a3e1f050b8273a4206069c6bc783a913a15a7177d",
-    "contactsSha256": "50e22834763a280af3b6be5894098374f6d1ffb3a9f07e0bb201e521a94e8d6a",
-    "identityLinksSha256": "ffebe1310a6f52fb67052056c2ed3b6d6ad13c9c47f71618b3c4652398cfc54e",
-    "identityManifestHash": "1223605b91ee731f5c4bdb7fddb02756359319c2cd0bfaa6165df551e5f01e32"
+    "actSource": "act_contacts_2026-12-08T225612Z.json",
+    "actSourceSha256": "1d99f1cd7c0a494749b3d1fe6b2f579e4c05eeea2d0d8a3a075e193ddcb429ee",
+    "contactsSha256": "ec0094797f82201651f0d8532ddfcf7744bccc267f253647e3ae5495e1e94837",
+    "identityLinksSha256": "5f64a1a925dcbf19e5a93b219cfeb088633409e36a34d2adfd45e269186fb5f9",
+    "identityManifestHash": "daf0f5abf7c7faf17a8c23a765a08d3158be136a7e6b8bd58aba7709d6031c7e"
   },
-  "recipientCount": 112106,
-  "registryContentHash": "bf9e6e0e9552b1ed1f93d0b248687e7dc2edf11f15e5de74d08561752d7e0aa9",
+  "recipientCount": 112105,
+  "registryContentHash": "4885115a656ebfebb39e3d661d5236e59e7728ca5e1c2c2d25f419b1db0d13ec",
   "registrySchemaVersion": 1,
   "schemaVersion": 1,
-  "shardManifestHash": "8c2741c8f89d0d68b5793ba207a29999296a65c8dbc70719861d7fd1028f838a"
+  "shardManifestHash": "ef349de54a96377201e402f19543f72400d878c10508cdd489050849859dfe4e"
 }
