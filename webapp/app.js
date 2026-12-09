@@ -1763,7 +1763,7 @@ function contactBlock(p){
 
   if (teamAssets){
     const count = teamAssets.accounts;
-    assets += contactProductRow("Team", teamAssets,
+    assets += contactProductRow("Team", teamAssets, teamAssets.total,
       `${count} account${count === 1 ? "" : "s"} across ${teamAssets.holders} member${teamAssets.holders === 1 ? "" : "s"} &middot; shared accounts counted once`);
   }
   if (book || teamAssets){
@@ -1775,7 +1775,8 @@ function contactBlock(p){
       ? ` &middot; inferred ACT economic link; contact identity is evaluated separately`
       : "";
     const note = book ? `${book.n} account${book.n === 1 ? "" : "s"}${shared}${economic}` : "No linked EIC accounts";
-    assets += contactProductRow(hasTeam ? "Individual" : "With EIC", book || {}, note, hedge);
+    const total = book ? teamBook([p.id])?.total : undefined;
+    assets += contactProductRow(hasTeam ? "Individual" : "With EIC", book || {}, total, note, hedge);
   }
 
   // A contact record that names a DIFFERENT firm than the SEC currently files
@@ -1868,12 +1869,16 @@ function contactBlock(p){
     </div>`;
 }
 
-function contactProductRow(label, book, note, warning = ""){
+function contactProductRow(label, book, total, note, warning = ""){
+  const hasTotal = total > 0;
+  const totalDetail = hasTotal ? exactMoney(total) + " in total EIC assets" : "No linked EIC assets";
   const line = (name, amount, detail) =>
     `<span class="prod" title="${esc(amount > 0 ? detail + " · " + exactMoney(amount) : detail)}"><i>${name}</i>`
     + (amount > 0 ? `<b>${esc(money(amount))}</b>` : `<b class="none">&mdash;</b>`) + `</span>`;
   return `<section class="contact-products" aria-label="${label === "With EIC" ? "Individual" : label} EIC assets">
-    <span class="contact-team-label">${label}</span>
+    <span class="contact-team-label" title="${esc(totalDetail)}">${label}
+      <b class="contact-asset-total${hasTotal ? "" : " none"}">${hasTotal ? esc(money(total)) : "&mdash;"}</b>
+    </span>
     ${line("All-Cap", book.acv, "All-Cap Value SMA")}
     ${line("Large-Cap", book.lcv, "Large-Cap Value SMA")}
     ${line("EICIX", book.mf, "EICIX mutual fund")}
