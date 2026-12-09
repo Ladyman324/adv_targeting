@@ -106,10 +106,39 @@ def activity_pairs(manifest: dict, approved: dict[str, str], rows=None, contacts
     return dict(sorted(result.items()))
 
 
+def crm_activity_routes(directory, rows, advisors):
+    from collections import defaultdict
+    from act_address_review import crm_contact_key
+    from identity_normalize import is_generic_email, normalize_email
+
+    visible = {record["contactKey"]: record for record in directory["contacts"]}
+    ids = {}
+    owners = defaultdict(set)
+    for row in rows:
+        act_id = str(row.get("id") or "").lower().strip()
+        if not act_id:
+            continue
+        key = crm_contact_key(act_id)
+        if key in visible:
+            ids[key] = act_id
+        for field in ("emailAddress", "altEmailAddress", "personalEmailAddress"):
+            address = normalize_email(row.get(field))
+            if address:
+                owners[address].add(key)
+    mapped = {normalize_email(row.get("e")) for row in advisors.values()}
+    addresses = {}
+    for key, record in visible.items():
+        address = normalize_email(record.get("email"))
+        if (address and owners[address] == {key} and address not in mapped
+                and not is_generic_email(address)):
+            addresses[address] = key
+    return ids, addresses
+
+
 def main() -> None:
     mapping, manifest = approved_pairs()
     from act_address_review import build_address_reviews, build_contact_create_profiles, build_crm_directory
-    from build_contacts import load_rosters
+    from build_contacts import load_rosters, owner_by_contact_id
     rows = source_rows(manifest)
     web = ROOT / 'webapp/data'
     contacts = json.loads((web / 'contacts.json').read_text(encoding='utf-8'))['advisors']
@@ -123,6 +152,14 @@ def main() -> None:
                                     json.loads((web / 'geo_index.json').read_text(encoding='utf-8'))['zips'],
                                     contacts)
     activity = activity_pairs(manifest, mapping, rows, contacts)
+    crm_ids, crm_emails = crm_activity_routes(directory, rows, contacts)
+    act_source = (manifest.get("actSource") or {}).get("file", "")
+    pinned = ROOT / "data" / "raw" / pathlib.Path(act_source).name
+    owners = {str(key).lower(): value for key, value in owner_by_contact_id(pinned).items()}
+    for contact in directory["contacts"]:
+        owner = owners.get(crm_ids.get(contact["contactKey"], ""))
+        if owner:
+            contact["owner"] = owner
     payload = {
         "note": ("contacts holds CRD-approved identity routes. activity_contacts "
                  "holds separate one-to-one exact-email routes for mirroring "
@@ -134,7 +171,8 @@ def main() -> None:
         "contacts": mapping,
     }
     payload.update(address_review=reviews, crm_directory=directory, activity_contacts=activity,
-                   contact_create_profiles=create_profiles)
+                   contact_create_profiles=create_profiles, crm_contact_ids=crm_ids,
+                   crm_contact_emails=crm_emails)
     payload['contact_source_sha256'] = sha256_file(
         ROOT / 'webapp' / 'data' / 'contacts.json')
     OUT.parent.mkdir(parents=True, exist_ok=True)

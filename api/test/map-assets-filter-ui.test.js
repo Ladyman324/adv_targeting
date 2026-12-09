@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -117,15 +117,17 @@ test('national EIC help separates mapped headline totals from source reconciliat
 test('Mid-Cap and inferred-economic-link transparency reach every asset surface', () => {
   const team = declaration(desktop, 'teamBook', 'territoryFor');
   const contactCard = declaration(desktop, 'contactBlock', 'contactProductRow');
-  const productRow = declaration(desktop, 'contactProductRow', 'outcomeBlock');
+  const sharedAssets = fs.readFileSync(path.join(webapp, 'asset-product-filters.js'), 'utf8');
+  const sharedCard = fs.readFileSync(path.join(webapp, 'contact-activity.js'), 'utf8');
   const national = declaration(desktop, 'renderEicNational', 'renderEicAssets');
   const regional = declaration(desktop, 'renderEicAssets', 'renderEstimatedAum');
   const fieldRender = declaration(field, 'render', 'sameBuilding');
   const fieldSheet = declaration(field, 'withEic', 'territoryRow');
 
   assert.match(index, /id="eicMidcap"/);
-  assert.match(team, /midcap \+= a\[3\] \|\| 0/);
-  assert.match(productRow, /line\("Mid-Cap", book\.midcap \|\| 0/);
+  assert.match(team, /AssetProductFilters\.totals/);
+  assert.match(sharedAssets, /result\.midcap \+= a\[3\] \|\| 0/);
+  assert.match(sharedCard, /\["ACV"[\s\S]*\["LCV"[\s\S]*\["EICIX"[\s\S]*\["MCV", "Mid-Cap Value", "midcap"\]/);
   assert.doesNotMatch(contactCard, /value not classified/);
   assert.match(contactCard, /book\?\.t === "high"[\s\S]*inferred ACT economic link/);
   assert.match(national, /t\.midcap/);
@@ -135,7 +137,7 @@ test('Mid-Cap and inferred-economic-link transparency reach every asset surface'
   assert.match(regional, /b\.t === "high"/);
   assert.match(fieldRender, /assetBook\.midcap/);
   assert.match(fieldRender, /assetBook\.t === "high"/);
-  assert.match(fieldSheet, /part\("Mid-Cap", b\.midcap \|\| 0\)/);
+  assert.match(fieldSheet, /ContactActivityView\.assets/);
   assert.match(fieldSheet, /inferred ACT economic link/);
 });
 

@@ -1,23 +1,41 @@
-"use strict";
-
+﻿"use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 
 const isContactKey = key => /^act-[a-f0-9]{26}$/.test(String(key || ""));
-let contacts;
+let snapshot;
 
 function indexDirectory(directory) {
   return new Map((directory?.contacts || []).filter(row => isContactKey(row.contactKey))
     .map(row => [row.contactKey, row]));
 }
 
-function get(key) {
-  if (!isContactKey(key)) return null;
-  if (!contacts) {
+function keys() {
+  if (!snapshot) {
     const payload = JSON.parse(fs.readFileSync(path.join(__dirname, "act_contacts.json"), "utf8"));
-    contacts = indexDirectory(payload.crm_directory);
+    snapshot = { contacts: indexDirectory(payload.crm_directory),
+      ids: payload.crm_contact_ids || {}, email: payload.crm_contact_emails || {} };
   }
-  return contacts.get(key) || null;
+  return snapshot;
 }
 
-module.exports = { isContactKey, indexDirectory, get };
+function get(key) {
+  return isContactKey(key) ? keys().contacts.get(key) || null : null;
+}
+
+function idFor(key) {
+  return isContactKey(key) && keys().contacts.has(key) ? keys().ids[key] || "" : "";
+}
+
+function observedAddress(address) {
+  const normalized = String(address || "").trim().toLowerCase();
+  if (!normalized) return null;
+  try {
+    const key = keys().email[normalized];
+    const contact = key && get(key);
+    return contact?.email === normalized
+      ? { kind: "advisor", crd: key, firmCrd: contact.firmCrd || "" } : null;
+  } catch { return null; }
+}
+
+module.exports = { isContactKey, indexDirectory, get, idFor, observedAddress };

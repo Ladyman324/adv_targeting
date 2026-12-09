@@ -64,5 +64,18 @@
     }
     return selected;
   }
-  return Object.freeze({ PRODUCTS, normalize, transition, matches, label, holder, accountValues });
+  function totals(book, ids) {
+    const unique = new Set([...ids].map(String));
+    const accounts = accountValues(book, unique);
+    if (!accounts.size) return null;
+    const result = { acv:0, lcv:0, mf:0, midcap:0, total:0, accounts:accounts.size,
+      holders:[...unique].filter(id => holder(book,id)).length };
+    for (const a of accounts.values()) {
+      result.acv += a[0] || 0; result.lcv += a[1] || 0;
+      result.mf += a[2] || 0; result.midcap += a[3] || 0;
+      result.total += Number.isFinite(a[4]) ? a[4] : a.slice(0,4).reduce((sum, value) => sum + (value || 0), 0);
+    }
+    return result;
+  }
+  return Object.freeze({ PRODUCTS, normalize, transition, matches, label, holder, accountValues, totals });
 });

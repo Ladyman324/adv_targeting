@@ -42,7 +42,7 @@ const CONN = process.env.AZURE_STORAGE_CONNECTION_STRING || "";
 // contact flags shipped broken: the store function, the API route and the
 // client were all correct and the table simply had no name.
 const TABLES = { log: "CallLog", queue: "DialQueue", dnc: "DoNotCall",
-                 settings: "RepSettings", contactflags: "ContactFlags", audience: "Audience" };
+                 settings: "RepSettings", contactactivities: "ContactActivities", contactflags: "ContactFlags", audience: "Audience" };
 
 // A queue entry is a SNAPSHOT, not a CRD reference. The desktop resolves an
 // advisor from contacts.json and the field view resolves them from whichever
@@ -839,6 +839,22 @@ async function addDnc(who, crd, reason, name) {
   return { crd: String(crd), by: clean(who.name), at, reason: clean(reason, 500) };
 }
 
+async function ensureActivityDnc(who, activity) {
+  const client = await table("dnc");
+  const rowKey = activity.key;
+  const at = new Date().toISOString();
+  const name = activity.attendees.find(entry => entry.kind === "contact" && entry.id === rowKey)?.name;
+  const entry = { partitionKey: "dnc", rowKey, advisorName: clean(name),
+    userName: clean(who.name), userId: who.id, atUtc: at, reason: clean(activity.note, 500) };
+  try { await client.createEntity(entry); }
+  catch (error) {
+    if (error.statusCode !== 409) throw error;
+    const existing = await client.getEntity("dnc", rowKey);
+    return { crd: rowKey, by: existing.userName, at: existing.atUtc, reason: existing.reason };
+  }
+  return { crd: rowKey, by: entry.userName, at, reason: entry.reason };
+}
+
 /* ---------- per-rep settings ----------------------------------------------
  * WHY THIS IS NOT localStorage.
  *
@@ -998,7 +1014,7 @@ function fail(context, err) {
 }
 
 module.exports = {
-  configured, identity, appendEvent, setActStatus, eventsForCrd, recentForUser, latestCallsForUser, latestCallsForTeam,
+  configured, identity, contactActivityTable: () => table("contactactivities"), ensureActivityDnc, appendEvent, setActStatus, eventsForCrd, recentForUser, latestCallsForUser, latestCallsForTeam,
   getQueue, putQueue, listQueues, deleteQueue, mutateQueueMember, listDnc, addDnc,
   getAudience, putAudience, listAudiences, deleteAudience,
   listFlags, setFlag,

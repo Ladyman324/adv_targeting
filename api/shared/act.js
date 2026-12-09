@@ -400,6 +400,141 @@ async function logCall(who, body) {
   }
 }
 
+const directory = require("./act-directory");
+const readRows = value => Array.isArray(value) ? value : Array.isArray(value?.value) ? value.value : [];
+const activityIdFor = contactId => "act-" + crypto.createHash("sha256")
+  .update(String(contactId || "").toLowerCase()).digest("hex").slice(0, 26);
+const addressKey = value => String(value || "").trim().toLowerCase();
+
+async function directoryActivityContact(key, request = call, lookup = directory) {
+  const known = lookup.get(key);
+  if (!known) return "";
+  const id = lookup.idFor(key);
+  if (id && activityIdFor(id) === key) {
+    const contact = await request("GET", "api/contacts/" + encodeURIComponent(id));
+    return contact && activityIdFor(contact.id) === key &&
+      !contact.isPrivate && !contact.isUser && contact.isActive !== false ? id : "";
+  }
+  const address = addressKey(known.email);
+  if (!address) return "";
+  const literal = "'" + address.replace(/'/g, "''") + "'";
+  const query = new URLSearchParams({ $filter: "EmailAddress eq " + literal, $top: "2" });
+  const matches = readRows(await request("GET", "api/contacts?" + query))
+    .filter(record => addressKey(record.emailAddress) === address);
+  const match = matches[0];
+  return matches.length === 1 && activityIdFor(match.id) === key &&
+    !match.isPrivate && !match.isUser && match.isActive !== false ? match.id : "";
+}
+
+async function activityTarget(attendee, request = call) {
+  const key = attendee.id;
+  if (ONLY.size && !ONLY.has(key)) return "";
+  if (directory.isContactKey(key)) return directoryActivityContact(key, request);
+  if (!EMAIL_ROUTE_ENABLED || (ACTIVITY_ONLY.size && !ACTIVITY_ONLY.has(key)) || !attendee.email)
+    return contacts()[key] || "";
+  const id = activityContactFor(key, attendee.email);
+  if (!id) return "";
+  const record = await request("GET", "api/contacts/" + encodeURIComponent(id));
+  return addressKey(record?.emailAddress) === addressKey(attendee.email) ? id : "";
+}
+
+function typeNamed(rows, expected) {
+  const matching = readRows(rows).filter(row =>
+    [row.name, row.displayName, row.activityTypeName, row.historyTypeName, row.taskTypeName]
+      .some(value => typeof value === "string" && value.trim().toLowerCase() === expected.toLowerCase()));
+  if (matching.length !== 1 || !/^\d+$/.test(String(matching[0].id))) return null;
+  return { id: Number(matching[0].id), name: expected };
+}
+
+async function readTypes(request, ...paths) {
+  for (const path of paths) {
+    try { return await request("GET", path); }
+    catch (e) { if (!String(e.message).includes("-> 404")) throw e; }
+  }
+  return [];
+}
+
+async function meetingTypes(request) {
+  const raw = await readTypes(request, "api/task-types", "api/activity-types");
+  const type = typeNamed(raw, "Meeting");
+  if (!type) return null;
+  const rawResults = await readTypes(request, "api/task-types/" + type.id + "/history-types",
+    "api/activity-types/" + type.id + "/history-types");
+  const result = typeNamed(rawResults, "Meeting Held");
+  return result ? { type: type.id, result } : null;
+}
+
+async function logContactActivity(who, entry, deps = {
+  configured, request: call, userIdFor, activityTarget,
+}) {
+  if (!deps.configured()) return { status: "off" };
+  const request = deps.request;
+  const meeting = entry.kind === "meeting";
+  const resultInfo = meeting ? await meetingTypes(request) : { type: 0, result: RESULTS[entry.result] };
+  if (!resultInfo?.result) return { status: "result-unavailable" };
+  const rep = await deps.userIdFor(who.name);
+  if (!rep || !rep.name) return { status: "no-act-user" };
+  const attendees = entry.attendees.filter(person => person.kind === "contact" &&
+    (entry.result !== "do-not-call" || person.id === entry.key));
+  const resolved = await Promise.all(attendees.map(person => deps.activityTarget(person, request)));
+  const linked = [...new Set(resolved.filter(Boolean))];
+  if (!linked.length) return { status: "no-contact" };
+  const when = new Date(entry.at);
+  const end = new Date(when.getTime() + 60000);
+  const primary = attendees.find(person => person.id === entry.key);
+  const subject = (meeting ? "Meeting" : "Call") + " — " + (primary?.name || entry.key);
+  const marker = "AdvisorMapActivity:" + entry.id;
+  const details = [resultInfo.result.note, entry.note,
+    entry.products.length && "Products discussed: " + entry.products.join(", "),
+    entry.attendees.length && "Attendees: " + entry.attendees.map(person => person.name).join(", "),
+    entry.phone && !meeting && "Number dialed: " + entry.phone,
+    marker].filter(Boolean).join("\n");
+  const times = { startTime: when.toISOString(), endTime: end.toISOString() };
+  const task = await request("POST", "api/organizers/" + encodeURIComponent(rep.id) + "/tasks", {
+    subject, details, ...times, scheduledForId: rep.id, scheduledFor: rep.name,
+    activityTypeId: resultInfo.type, contacts: linked.map(id => ({ id })),
+    isPrivate: false, isTimeless: false,
+  });
+  const taskId = (task && task.id) || (typeof task === "string" ? task : "");
+  if (!taskId) return { status: "needs-review" };
+  await request("PUT", "api/tasks/" + encodeURIComponent(taskId) + "/clear", {
+    result: { id: resultInfo.result.id, name: resultInfo.result.name },
+    history: { ...times, includeDetailsToHistory: true, subject, details, isPrivate: false },
+  });
+  const checked = await Promise.all(linked.map(async id => {
+    const rows = readRows(await request("GET", "api/contacts/" + encodeURIComponent(id) + "/history"));
+    return rows.find(row => String(row.details || row.notes || "").includes(marker));
+  }));
+  const matched = checked.filter(Boolean);
+  const ids = [...new Set(matched.map(row => String(row.id || "")).filter(Boolean))];
+  const mismatches = matched.filter(row => {
+    const result = row.historyType || {};
+    const typeId = result.id ?? row.historyTypeID;
+    const resultName = result.name || result.historyTypeName || row.historyTypeName || "";
+    const sameResult = typeId !== undefined ? String(typeId) === String(resultInfo.result.id)
+      : addressKey(resultName) === addressKey(resultInfo.result.name);
+    const sameManager = addressKey(row.recordManager) === addressKey(rep.name);
+    const started = Date.parse(row.startTime || "");
+    const sameTime = !Number.isFinite(started) || Math.abs(started - when.getTime()) < 60000;
+    return !sameResult || !sameManager || !sameTime;
+  });
+  if (mismatches.length) return { status: "needs-review" };
+  if (matched.length !== linked.length || !ids.length) return { status: "unverified", historyIds: ids };
+  return { status: linked.length === attendees.length ? "written" : "partial", historyIds: ids };
+}
+
+async function activityStaff() {
+  if (!configured()) return [];
+  const users = readRows(await call("GET", "api/users"));
+  return users.flatMap(user => {
+    if (!user || user.isActive === false) return [];
+    const id = [user.username, user.userName, user.email, user.loginName].map(addressKey)
+      .find(value => /^[^@\s]+@eicatlanta\.com$/.test(value));
+    return id ? [{ kind: "internal_user", id, name: user.displayName || user.fullName || id }] : [];
+  });
+}
+
+
 /* Mirror an Outlook-confirmed send. This route is deliberately email-address
  * based: it identifies the ACT contact that owns the mailbox actually mailed,
  * without asserting that an ACT CRD or the map's SEC identity is correct.
@@ -514,12 +649,14 @@ async function logEmail(senderEmail, event) {
  * READ ONLY, and it never throws: an Act! outage must cost a rep the CRM
  * history panel and nothing else.
  */
-async function historyFor(crd) {
+async function historyFor(crd, timeoutMs = 0) {
   if (!configured()) return { ok: false, why: "off", events: [] };
-  const contactId = contacts()[String(crd)];
-  if (!contactId) return { ok: false, why: "no-contact", events: [] };
   try {
-    const raw = await call("GET", `api/contacts/${contactId}/history`);
+    const request = (method,url) => call(method,url,undefined,0,timeoutMs);
+    const key = String(crd);
+    const contactId = directory.isContactKey(key) ? await directoryActivityContact(key, request) : contacts()[key];
+    if (!contactId) return { ok: false, why: "no-contact", events: [] };
+    const raw = await request("GET", `api/contacts/${contactId}/history`);
     const rows = Array.isArray(raw) ? raw : (raw && raw.value) || [];
     // FIELD NAMES TAKEN FROM RECORDS THIS PROJECT HAS ACTUALLY READ BACK, not
     // from a schema: `regarding` and `created` are what act_write_test.py's
@@ -533,7 +670,8 @@ async function historyFor(crd) {
       const t = h.historyType || {};
       return {
         id: String(h.id || ""),
-        at: String(h.created || h.startTime || ""),
+        at: String(h.startTime || h.created || ""),
+        result: String(t.name || t.historyTypeName || h.historyTypeName || ""),
         subject: String(h.regarding || h.subject || ""),
         // GENEROUS, because this is still MARKUP at this point. Act! stores
         // history details as rich text, and a `<span style="...">` wrapper can
@@ -921,7 +1059,7 @@ async function addContact(crd, draft) {
   return call("GET", "api/contacts/" + encodeURIComponent(id), undefined, 0, 20000);
 }
 
-module.exports = { configured, logCall, logEmail, historyFor, diagnose, contactStatus,
+module.exports = { configured, logContactActivity, activityStaff, logCall, logEmail, historyFor, diagnose, contactStatus,
   markDoNotEmail, markHardBounce, actFields, actContact, setMailCode, MAIL_CODE_RANK,
   addressRecord, findContactDuplicates, addContact,
                    RESULTS, PURPOSES };

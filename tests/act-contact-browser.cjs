@@ -27,12 +27,13 @@ const origin = "https://act-fixture.invalid";
         const req = route.request(), url = new URL(req.url());
         assert.equal(url.origin, origin);
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body:
-          '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/email.css"><body><main></main><div id="actTestSearch" hidden></div><script src="/act-addresses.js"></script></body>' });
+          '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/email.css"><link rel="stylesheet" href="/contact-activity.css"><body><main></main><div id="actTestSearch" hidden></div><script src="/contact-activity.js"></script><script src="/act-addresses.js"></script></body>' });
         if (url.pathname === "/act-icon.png")
           return route.fulfill({ contentType: "image/png", body: fs.readFileSync(path.join(web, "act-icon.png")) });
-        if (["/email.css", "/style.css", "/act-addresses.js"].includes(url.pathname))
+        if (["/email.css", "/style.css", "/act-addresses.js", "/contact-activity.css", "/contact-activity.js"].includes(url.pathname))
           return route.fulfill({ contentType: url.pathname.endsWith(".js") ? "application/javascript" : "text/css",
             body: fs.readFileSync(path.join(web, url.pathname.slice(1))) });
+        if (url.pathname === "/api/log") return route.fulfill({ json: { rows:[],last:"",partial:false } });
         assert.equal(url.pathname, "/api/contact-address");
         if (req.method() === "POST") {
           const data = req.postDataJSON();
@@ -57,7 +58,9 @@ const origin = "https://act-fixture.invalid";
         ActAddresses.setLocator(contact => { window.locatedContact = contact.name; },
           crd => { window.firmOpened = crd; });
         window.Dial = { state:{ ready:true, contactRouteVersion:"test-release" }, emailTierKey:() => "test-policy",
-          telHref:(_key, phone) => "tel:" + phone,
+          telHref:(_key, phone) => "tel:" + phone, isDnc:() => false,
+          inQueue:() => Boolean(window.queued), add:async contact => { window.queued = contact; },
+          remove:async () => { window.queued = null; },
           loadLists:async () => [{id:"current", name:"Call list"}],
           addToList:async (id, row) => { window.addedTo = [id, row]; return { added:true }; } };
         window.EmailComposer = { open:async recipients => { window.emailOpened = recipients; } };
@@ -103,6 +106,12 @@ const origin = "https://act-fixture.invalid";
       await contactDialog.getByText("No matching CRD").waitFor();
       const call = contactDialog.getByRole("link", { name:"Call" });
       assert.equal(await call.getAttribute("href"), "tel:+14045550101");
+      await contactDialog.getByRole("button", { name:"Log meeting", exact:true }).waitFor();
+      await contactDialog.getByRole("button", { name:"Log call", exact:true }).waitFor();
+      await contactDialog.getByRole("button", { name:"+ Call list", exact:true }).click();
+      await contactDialog.getByRole("button", { name:"On call list", exact:true }).waitFor();
+      assert.equal((await page.evaluate(() => window.queued)).crd, "act-00000000000000000000000001");
+      await contactDialog.getByText("Choose list", { exact:true }).click();
       await contactDialog.getByRole("button", { name:"Add", exact:true }).click();
       await contactDialog.getByText("Added to the list.").waitFor();
       const added = await page.evaluate(() => window.addedTo);

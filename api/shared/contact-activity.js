@@ -1,0 +1,248 @@
+"use strict";
+const crypto = require("node:crypto");
+const { odata } = require("@azure/data-tables");
+const store = require("./store");
+const act = require("./act");
+const mail = require("./email-activity");
+const directory = require("./act-directory");
+
+const PRODUCTS = ["ACV", "LCV", "EICIX", "MCV"];
+const RESULTS = {
+  connected: "Connected", voicemail: "Voicemail", "no-answer": "No answer",
+  callback: "Call back requested", "wrong-number": "Wrong number",
+  "do-not-call": "Do not call", received: "Call received",
+  attempted: "Attempted", gatekeeper: "Gatekeeper",
+};
+const CONTACT = /^(?:\d{3,12}|act-[a-f0-9]{26})$/;
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const text = (value, max = 256) => String(value ?? "").trim().slice(0, max);
+const email = value => text(value, 320).toLowerCase();
+const timestamp = value => Date.parse(value || "") || 0;
+const error = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
+const isInternal = value => /^[^@\s]+@eicatlanta\.com$/i.test(value);
+
+function validate(who, body, now = Date.now()) {
+  const id = text(body.id);
+  const key = text(body.crd);
+  const kind = text(body.activityType);
+  const result = text(body.result);
+  const at = timestamp(body.occurredAt);
+  if (!UUID.test(id) || !CONTACT.test(key) || !["call", "meeting"].includes(kind))
+    throw error("Choose a contact and a call or meeting.");
+  if (!at || at > now + 60000) throw error("Enter a valid time for an activity that already happened.");
+  if (kind === "meeting" ? result !== "" : !Object.hasOwn(RESULTS, result) || result === "attempted" || result === "gatekeeper")
+    throw error("Choose a valid call result.");
+  if (result === "do-not-call" && body.confirmedDoNotCall !== true)
+    throw error("Confirm Do not call before saving.");
+  if (!Array.isArray(body.products) || body.products.some(value => !PRODUCTS.includes(value)))
+    throw error("Choose valid products.");
+  if (!Array.isArray(body.attendees) || body.attendees.length > 24) throw error("Choose up to 24 attendees.");
+  const phone = text(body.phone, 40);
+  if (result === "wrong-number" && phone.replace(/\D/g, "").length < 5)
+    throw error("Choose the phone number that should be reviewed.");
+  const attendees = new Map();
+  for (const candidate of body.attendees) {
+    if (!candidate || typeof candidate !== "object") throw error("Choose valid attendees.");
+    const type = text(candidate.kind);
+    const id = text(candidate.id);
+    if (type === "internal_user" ? !isInternal(id) : type !== "contact" || !CONTACT.test(id))
+      throw error("Choose a valid advisor, ACT! contact, or EIC colleague.");
+    const known = type === "contact" && directory.isContactKey(id) ? directory.get(id) : null;
+    if (directory.isContactKey(id) && !known) throw error("This ACT! contact is no longer available.");
+    attendees.set(type + ":" + id.toLowerCase(), { kind: type, id: id.toLowerCase(),
+      name: text(known?.name || candidate.name || id), email: email(known?.email || candidate.email) });
+  }
+  const card = directory.isContactKey(key) ? directory.get(key) : null;
+  if (directory.isContactKey(key) && !card) throw error("This ACT! contact is no longer available.");
+  attendees.set("contact:" + key, { kind: "contact", id: key, name: text(card?.name || body.name || key),
+    email: email(card?.email || body.email) });
+  const me = email(who.name);
+  if (isInternal(me)) attendees.set("internal_user:" + me, { kind: "internal_user", id: me, name: me });
+  const owner = email(body.reviewOwner);
+  const reviewOwner = isInternal(owner) ? owner : me;
+  return { id, key, kind, result, reviewOwner, at: new Date(at).toISOString(),
+    products: [...new Set(body.products)], attendees: [...attendees.values()], note: text(body.note, 4000), phone,
+    source: body.source === "dialer_prompt" && kind === "call" ? "dialer_prompt" : "manual" };
+}
+
+function decode(entry) {
+  return { ...JSON.parse(entry.data), by: entry.by, syncStatus: entry.syncStatus,
+    actHistoryIds: JSON.parse(entry.actHistoryIds || "[]") };
+}
+
+async function getOptional(client, partition, row) {
+  try { return await client.getEntity(partition, row); }
+  catch (e) { if (e.statusCode !== 404) throw e; return null; }
+}
+
+async function save(who, body, deps = { store, act }) {
+  const activity = validate(who, body);
+  const client = await deps.store.contactActivityTable();
+  const record = { partitionKey: who.id, rowKey: "activity-" + activity.id,
+    data: JSON.stringify(activity), by: who.name, syncStatus: "pending" };
+  const occurrence = String(9999999999999 - timestamp(activity.at)).padStart(13, "0");
+  const refs = activity.attendees.filter(a => a.kind === "contact").map(a => ({
+    partitionKey: who.id, rowKey: occurrence + "-" + activity.id + "-" + a.id,
+    activityKey: record.rowKey, contactKey: a.id, occurredAt: activity.at,
+    type: activity.kind, result: activity.result, by: who.name,
+    ...(a.id === activity.key && activity.result === "wrong-number" ? {
+      reviewId: activity.id, reviewOwner: activity.reviewOwner, reviewPending: true,
+      reviewNumber: activity.phone, reviewName: a.name,
+    } : {}),
+  }));
+  try {
+    await client.submitTransaction([["create", record], ...refs.map(row => ["create", row])]);
+  } catch (e) {
+    if (e.statusCode !== 409) throw e;
+    const saved = await getOptional(client, who.id, record.rowKey);
+    if (!saved || saved.data !== record.data) throw error("This activity ID was already used. Close the form and try again.", 409);
+    const dnc = activity.result === "do-not-call" ? await deps.store.ensureActivityDnc(who, activity) : null;
+    return { activity: decode(saved), dnc };
+  }
+  let dnc = null;
+  if (activity.result === "do-not-call") dnc = await deps.store.ensureActivityDnc(who, activity);
+  let sync;
+  try { sync = await deps.act.logContactActivity(who, activity); }
+  catch { sync = { status: "needs-review" }; }
+  record.syncStatus = sync.status;
+  record.actHistoryIds = JSON.stringify(sync.historyIds || []);
+  try {
+    await client.updateEntity({ partitionKey: record.partitionKey, rowKey: record.rowKey,
+      syncStatus: record.syncStatus, actHistoryIds: record.actHistoryIds }, "Merge");
+  } catch { /* The original activity and all its participants are already durable. */ }
+  return { activity: decode(record), dnc };
+}
+
+async function recordsFor(key, limit, st) {
+  const client = await st.contactActivityTable();
+  const references = [];
+  for await (const item of client.listEntities({ queryOptions: { filter: odata`contactKey eq ${key}` } }))
+    references.push(item);
+  references.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.rowKey.localeCompare(b.rowKey));
+  const recent = references.slice(0, limit);
+  const records = [];
+  for (let i = 0; i < recent.length; i += 8) {
+    const group = await Promise.all(recent.slice(i, i + 8)
+      .map(ref => getOptional(client, ref.partitionKey, ref.activityKey)));
+    records.push(...group.filter(Boolean).map(decode));
+  }
+  return records;
+}
+
+function legacyRow(row) {
+  if (row.kind !== "outcome" || row.disposition === "skipped") return null;
+  return { id: "call:" + row.partitionKey + ":" + row.rowKey, kind: "call", at: row.atUtc,
+    label: RESULTS[row.disposition] || row.disposition || "Logged call", by: row.userName,
+    note: row.note, legacyTag: row.purpose, source: "Map", status: row.actStatus };
+}
+
+function cardRow(activity, contactKey) {
+  return { id: "activity:" + activity.id, kind: activity.kind, at: activity.at, by: activity.by,
+    label: activity.kind === "meeting" ? "Meeting held" : RESULTS[activity.result],
+    note: activity.note, products: activity.products, source: "Map", status: activity.syncStatus,
+    attendees: activity.attendees.map(({ id, kind, name }) => ({ id, kind, name })),
+    phoneReview: activity.result === "wrong-number" && activity.key === contactKey ? activity.phone : "" };
+}
+
+const EMAIL_MARKER = /\bAdvisorMapEmail:([a-f0-9]{32})\b/i;
+const LOG_MARKER = /\bAdvisorMapActivity:([a-f0-9-]{36})\b/i;
+function merge(contactKey, records, calls, crm, messages) {
+  const rows = records.map(record => cardRow(record, contactKey)).concat(calls.map(legacyRow).filter(Boolean));
+  const savedIds = new Set(records.map(record => record.id));
+  const savedHistoryIds = new Set(records.flatMap(record => record.actHistoryIds || []));
+  const exactMail = new Map();
+  const mailByMarker = new Map();
+  const indexed = [...messages].sort((a,b) => Number(!!b.mine) - Number(!!a.mine));
+  for (const [i,msg] of indexed.entries()) {
+    const k = "email:" + msg.direction + ":" + (msg.internetKey || msg.id || msg.recordKey || i);
+    if (exactMail.has(k)) {
+      if (msg.actMirror) mailByMarker.set(msg.actMirror, exactMail.get(k));
+      continue;
+    }
+    const automated = ["auto_reply", "bounce"].includes(msg.classification);
+    const display = { id: k, kind: "email", at: msg.occurredAt, by: msg.who, note: msg.subject,
+      label: msg.label, source: "Outlook", automated, direction: msg.direction,
+      messageId: msg.mine ? msg.id : "", canReply: msg.mine && !!msg.id && msg.direction === "inbound" && !automated };
+    exactMail.set(k, display);
+    if (msg.actMirror) mailByMarker.set(msg.actMirror, display);
+    rows.push(display);
+  }
+  for (const h of crm) {
+    const id = text(h.id);
+    const details = String(h.details || "");
+    const activityId = details.match(LOG_MARKER)?.[1];
+    const matchEmail = details.match(EMAIL_MARKER)?.[1];
+    if (savedHistoryIds.has(id) || savedIds.has(activityId)) continue;
+    const existingEmail = matchEmail && mailByMarker.get(matchEmail);
+    if (existingEmail) { existingEmail.source = "Outlook · ACT!"; continue; }
+    const type = text(h.result || h.type);
+    let kind = "other";
+    if (/^e-?mail\b/i.test(type)) kind = "email";
+    else if (/^call\b/i.test(type)) kind = "call";
+    else if (/^(?:meeting|appointment)\b/i.test(type)) kind = "meeting";
+    rows.push({ id: "act:" + id, kind, at: h.at, label: type || "ACT! history", by: h.who,
+      note: [h.subject, details.replace(EMAIL_MARKER, "").replace(LOG_MARKER, "")].filter(Boolean).join("\n"),
+      source: "ACT!" });
+  }
+  return rows.sort((a, b) => timestamp(b.at) - timestamp(a.at) || a.id.localeCompare(b.id));
+}
+
+async function timeline(who, key, full, deps = { store, act, mail }) {
+  if (!CONTACT.test(key)) throw error("Choose a valid advisor or ACT! contact.");
+  const limit = full ? 100 : 12;
+  const result = await Promise.allSettled([
+    recordsFor(key, limit, deps.store), deps.store.eventsForCrd(key, limit),
+    deps.act.historyFor(key, full ? 8000 : 4000), deps.mail.timeline(who, key, { includeHistoryLinks: true }),
+  ]);
+  const [saved, calls, crm, emails] = result.map(r => r.status === "fulfilled" ? r.value : null);
+  const partial = result.some(r => r.status === "rejected") || (!crm?.ok && !["off", "no-contact"].includes(crm?.why));
+  const rows = merge(key, saved || [], calls || [], crm?.events || [], emails?.entries || []);
+  const meaningful = rows.filter(row => !row.automated && row.kind !== "other");
+  return { rows: full ? rows : meaningful.slice(0, 3), last: meaningful[0]?.at || "", partial };
+}
+
+async function recentCalls(who, team, deps = store) {
+  const client = await deps.contactActivityTable();
+  const filter = team ? odata`type eq ${"call"}`
+    : odata`PartitionKey eq ${who.id} and type eq ${"call"}`;
+  const best = new Map();
+  for await (const row of client.listEntities({ queryOptions: { filter,
+    select: ["contactKey", "occurredAt", "result", "by"] } })) {
+    if (!row.contactKey || ["received", "skipped"].includes(row.result)) continue;
+    if (!best.has(row.contactKey) || best.get(row.contactKey)[0] < row.occurredAt)
+      best.set(row.contactKey, [row.occurredAt, row.by]);
+  }
+  return Array.from(best, ([id, [at, by]]) => team ? [id, at, by] : [id, at]);
+}
+
+async function reviewRows(who, st, id) {
+  const account = email(who.name);
+  if (!isInternal(account)) return [];
+  const client = await st.contactActivityTable();
+  const filter = id
+    ? odata`reviewOwner eq ${account} and reviewPending eq ${true} and reviewId eq ${id}`
+    : odata`reviewOwner eq ${account} and reviewPending eq ${true}`;
+  const rows = [];
+  for await (const row of client.listEntities({ queryOptions:{ filter } })) rows.push(row);
+  return rows;
+}
+
+async function phoneReviews(who, st = store) {
+  return (await reviewRows(who, st)).map(row => ({
+    advisorCrd: row.contactKey, advisorName: row.reviewName, reviewId: row.reviewId,
+    reason: "phone_review", reasonLabel: "Review phone number", detail: row.reviewNumber,
+    lastActivityAt: row.occurredAt, actions: ["review_phone"],
+  }));
+}
+
+async function resolvePhoneReview(who, id, st = store) {
+  if (!UUID.test(String(id || ""))) throw error("Choose a valid phone review.");
+  const [row] = await reviewRows(who, st, id);
+  if (!row) return { ok: true };
+  const client = await st.contactActivityTable();
+  await client.updateEntity({ partitionKey: row.partitionKey, rowKey: row.rowKey,
+    reviewPending: false, reviewedAt: new Date().toISOString(), reviewedBy: who.name }, "Merge");
+  return { ok: true };
+}
+
+module.exports = { save, timeline, recentCalls, merge, validate, phoneReviews, resolvePhoneReview };

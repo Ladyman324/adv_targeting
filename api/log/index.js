@@ -12,6 +12,7 @@
 const store = require("../shared/store");
 const actSync = require("../shared/act");
 const advisors = require("../shared/advisor-lookup");
+const activities = require("../shared/contact-activity");
 
 // A closed set, checked server-side. The client offers buttons, but the client
 // is not the authority on what a valid outcome is -- and "do-not-call" in
@@ -51,13 +52,23 @@ module.exports = async function (context, req) {
     const who = store.identity(req);
 
     if (req.method === "GET") {
+      if (req.query?.staff === "1") return store.ok(context, { people: await actSync.activityStaff() });
+      if (req.query?.timeline === "1")
+        return store.ok(context, await activities.timeline(who, String(req.query.crd || ""), req.query.full === "1"));
       const crd = (req.query && req.query.crd) || "";
       if (!crd && String((req.query && req.query.summary) || "") === "1") {
         const team = String((req.query && req.query.scope) || "") === "team";
+        const [legacy, shared] = await Promise.all([
+          team ? store.latestCallsForTeam() : store.latestCallsForUser(who),
+          activities.recentCalls(who, team).catch(() => []),
+        ]);
+        const latest = new Map();
+        for (const row of [...legacy, ...shared])
+          if (!latest.has(row[0]) || latest.get(row[0])[1] < row[1]) latest.set(row[0], row);
+        const entries = [...latest.values()];
         return store.ok(context, {
           generatedUtc: new Date().toISOString(),
-          entries: team ? await withoutInternal(await store.latestCallsForTeam())
-                        : await store.latestCallsForUser(who),
+          entries: team ? await withoutInternal(entries) : entries,
         });
       }
       // `since` powers cycle progress: which of this list have I already
@@ -124,6 +135,9 @@ module.exports = async function (context, req) {
     }
 
     const body = req.body || {};
+    if (body.op === "contact_activity") return store.ok(context, await activities.save(who, body));
+    if (body.op === "resolve_phone_review")
+      return store.ok(context, await activities.resolvePhoneReview(who, body.reviewId));
     if (!body.crd) {
       const err = new Error("crd is required.");
       err.statusCode = 400;

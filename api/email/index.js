@@ -139,7 +139,14 @@ module.exports = async function (context, req) {
        * put the same advisor at the top of five screens at once.
        */
       if (op === "queue_work") {
-        return ok(context, await engagement.queue(who.id));
+        const [queue, reviews] = await Promise.all([
+          engagement.queue(who.id),
+          require("../shared/contact-activity").phoneReviews(who).catch(() => []),
+        ]);
+        const entries = [...reviews, ...queue.entries];
+        return ok(context, { ...queue, entries, count: entries.length,
+          counts: { ...queue.counts, phone_review: reviews.length },
+          reasons: [...queue.reasons, { key: "phone_review", label: "Review phone number" }] });
       }
       if (op === "activity_filter_summary") {
         // `scope=team` is every rep's latest email per advisor; anything else

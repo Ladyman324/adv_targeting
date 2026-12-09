@@ -17,13 +17,12 @@
 
   function refreshAssetDisplay() {
     for (const field of root.document.querySelectorAll("[data-act-assets]")) {
-      const selected = root.AssetProductFilters?.accountValues(assetBook?.(), [field.dataset.actAssets]);
-      const total = [...(selected?.values() || [])].reduce((sum, vector) =>
-        sum + (vector[4] ?? vector.slice(0, 4).reduce((subtotal, value) => subtotal + value, 0)), 0);
-      field.hidden = !selected?.size;
-      field.querySelector("span").textContent = total.toLocaleString("en-US", {
-        style:"currency", currency:"USD", maximumFractionDigits:2,
-      });
+      const book = root.AssetProductFilters?.totals(assetBook?.(), [field.dataset.actAssets]);
+      field.hidden = !book;
+      field.innerHTML = book ? root.ContactActivityView.assets("INDIV.",book,book.total,
+        book.accounts + " ACT! accounts", value => new Intl.NumberFormat(undefined, {
+          style:"currency", currency:"USD", notation:"compact", maximumFractionDigits:1,
+        }).format(value)) : "";
     }
   }
 
@@ -236,20 +235,28 @@
       ? `<button type="button" class="ask-btn" data-act-firm>${esc(firm)}</button>` : esc(firm);
     if (isContactKey(key)) directory.set(key, contact);
     body.innerHTML = `<p>${badge("linked")} ${chip("No matching CRD")}</p>
+      ${contact.owner ? `<p class="ca-owner">● EIC relationship — owned by ${esc(contact.owner)}</p>` : ""}
       ${contact.title ? `<p>${esc(contact.title)}</p>` : ""}
-      ${firm ? `<p><b>Firm</b> ${firmLink}${contact.firm ? ' <small>Matched by email domain</small>' : ""}</p>` : ""}
       <p><b>Working office from ACT!</b> ${esc(address(contact.primary) || "Address unavailable")}</p>
-      <p data-act-assets="${esc(key)}" hidden><b>EIC Assets</b> <span></span></p>
       ${contact.phone ? `<p><b>Phone</b> ${esc(contact.phone)}${!tel && dial?.isDnc(key) ? " ? Do not call" : ""}</p>` : ""}
       ${contact.email ? `<p><b>Email</b> ${esc(contact.email)}${key && !contact.emailApproved ? " ? Needs review" : ""}</p>` : ""}
       <div class="act-contact-actions">
         ${tel ? `<a class="ask-btn" href="${esc(tel)}" data-act-call>Call</a>` : ""}
         ${key && contact.emailApproved ? '<button type="button" class="ask-btn" data-act-email>Email</button>' : ""}
+        ${key && dial?.state.ready && !dial.isDnc(key) ? `<button type="button" class="ask-btn" data-act-queue>
+          ${dial.inQueue(key) ? "On call list" : "+ Call list"}</button>` : ""}
         ${locate && contact.coordinates ? '<button type="button" class="ask-btn" data-act-pin>Show on map</button>' : ""}
       </div>
-      ${key && dial ? '<div class="act-list-control"></div>' : ""}
+      ${key && dial ? '<details class="act-list-control" hidden><summary>Choose list</summary><div></div></details>' : ""}
+      <div data-act-assets="${esc(key)}" hidden></div>
+      ${key ? root.ContactActivityView.slot : ""}
+      ${firm ? `<p><b>Firm</b> ${firmLink}${contact.firm ? ' <small>Matched by email domain</small>' : ""}</p>` : ""}
       <p class="act-result" role="status"></p>`;
     refreshAssetDisplay();
+    root.ContactActivityView.mount(body.querySelector("[data-contact-activity]"), {
+      crd:key, name:contact.name, phone:contact.phone, email:contact.email, owner:contact.owner,
+      ...(contact.emailApproved ? {} : { followUp:null }),
+    });
     const status = body.querySelector(".act-result");
     body.querySelector("[data-act-pin]")?.addEventListener("click", () => { locate(contact); dialog.close(); });
     body.querySelector("[data-act-firm]")?.addEventListener("click", () => { dialog.close(); openFirm(contact.firmCrd); });
@@ -259,12 +266,22 @@
         status.textContent = "This contact is on the do-not-call list.";
         return;
       }
-      dial.log({ crd:key, kind:"call", name:contact.name, firm:firm || "", phone:contact.phone,
-        phoneKind:"office" }).catch(() => {});
+      root.ContactActivityView.dial(body, contact.phone);
     });
     body.querySelector("[data-act-email]")?.addEventListener("click", () => {
       dialog.close();
       root.EmailComposer?.open([snapshot(contact)]);
+    });
+    const queue = body.querySelector("[data-act-queue]");
+    queue?.addEventListener("click", async () => {
+      if (dial.isDnc(key)) { status.textContent = "This contact is on the do-not-call list."; return; }
+      queue.disabled = true;
+      try {
+        if (dial.inQueue(key)) await dial.remove(key);
+        else await dial.add(snapshot(contact));
+        queue.textContent = dial.inQueue(key) ? "On call list" : "+ Call list";
+      } catch (error) { status.textContent = error.message; }
+      finally { queue.disabled = false; }
     });
     const picker = body.querySelector(".act-list-control");
     if (picker) {
@@ -272,12 +289,13 @@
       (owner ? dial.readLists(owner.id) : dial.loadLists()).then(lists => {
         if (!dialog.isConnected) return;
         const choices = lists.filter(list => !/^(?:role-|__)/.test(list.id));
-        picker.innerHTML = choices.length
-          ? `<label class="email-label">${owner ? `Add to ${esc(owner.email)}'s list` : "Add to a list"} <select>${choices.map(list =>
+        if (!choices.length) return;
+        const body = picker.querySelector("div");
+        body.innerHTML = `<label class="email-label">${owner ? `Add to ${esc(owner.email)}'s list` : "Add to a list"} <select>${choices.map(list =>
               `<option value="${esc(list.id)}">${esc(list.name)}</option>`).join("")}</select></label>
-             <button type="button" class="ask-btn">Add</button>`
-          : '<p>Create a list in Lists first.</p>';
-        const add = picker.querySelector("button");
+             <button type="button" class="ask-btn">Add</button>`;
+        picker.hidden = false;
+        const add = body.querySelector("button");
         if (!add) return;
         add.onclick = async () => {
           add.disabled = true;

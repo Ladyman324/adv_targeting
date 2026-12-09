@@ -28,6 +28,7 @@
  * shown as an out-of-office, never counted as a reply.
  */
 
+const crypto = require("node:crypto");
 const graph = require("./graph-mail");
 const store = require("./email-store");
 const auth = require("./email-auth");
@@ -73,6 +74,8 @@ function basis(entry) {
   }
 }
 
+const historyHash = value => value ? crypto.createHash("sha256").update(value).digest("hex").slice(0, 32) : "";
+
 async function timeline(who, crd, deps = {}) {
   const st = deps.store || store;
   const advisorCrd = String(crd || "").trim();
@@ -95,6 +98,11 @@ async function timeline(who, crd, deps = {}) {
   }
 
   const rows = await st.listActivity(advisorCrd, Number(deps.limit) || 200);
+  let mailboxes = new Map();
+  if (deps.includeHistoryLinks && rows.length && st.listConnections) {
+    try { mailboxes = new Map((await st.listConnections()).map(c => [String(c.userId), c.mailbox])); }
+    catch { /* A mailbox label is optional. */ }
+  }
   const entries = rows.map((e) => ({
     id: e.graphMessageId || "",
     direction: e.direction || "",
@@ -113,6 +121,13 @@ async function timeline(who, crd, deps = {}) {
     // timeline is shared, the content is not.
     mine: String(e.userId || "") === String(who.id || ""),
     ambiguous: !e.advisorCrd,
+    ...(deps.includeHistoryLinks ? {
+      internetKey: historyHash(e.internetMessageId || ""),
+      recordKey: historyHash(String(e.userId || "") + ":" + String(e.rowKey || "")),
+      who: mailboxes.get(String(e.userId)) || (String(e.userId) === String(who.id) ? who.name : ""),
+      actMirror: historyHash(e.actMirrorKey || (e.direction === "outbound" && e.batchId && e.campaignMessageId
+        ? e.batchId + ":" + e.campaignMessageId : "")),
+    } : {}),
   }));
 
   return {

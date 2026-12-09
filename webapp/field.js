@@ -417,40 +417,23 @@ function teammateHtml(rec, selfCrd){
       : `<li><span class="mate-far">${label}</span>
            <span class="mate-sub">${esc(st || "")}</span></li>`;
   }).join("");
-  return `<details class="mates"><summary>${others.length} on ${esc(rec.n)}</summary>
+  return `<details class="mates"><summary>${esc(rec.n || "Team")} (${rec.sz || others.length+1}) &#8250;</summary>
       <ul>${items}</ul></details>`;
 }
 
-// "With EIC  $5.9M  (ACV $5.9M · LCV — · Fund — · Mid-Cap —)"
-//
-// The total leads because it is what a rep reads first; the split follows
-// because it is what they act on. A ZERO PRINTS AS AN EM DASH rather than being
-// dropped -- "LCV —" is the sales fact, and an omitted line reads as missing
-// data instead of an opening.
-//
-// No tile fallback: the filter, list badge and sheet must answer from the same
-// CRD-keyed artifact. If it is unavailable, omit the claim rather than revive
-// a stale row-level figure.
-function withEic(r){
+function withEic(r, practice) {
   const b = bookFor(r[COL.crd]);
-  if (!b) return "";
-  const total = (b.acv || 0) + (b.lcv || 0) + (b.mf || 0) + (b.midcap || 0);
-  const part = (lab, v) => `${lab} ${v > 0 ? esc(money(v)) : "&mdash;"}`;
-  // A review-tier CRD match means the money is attributed on a name similarity
-  // rather than a confirmed identity. Marked, because real dollars against
-  // possibly the wrong advisor is the quiet kind of wrong.
-  const warn = b.t === "review"
-    ? ` <span class="warn-inline" title="Matched on name, firm and location — not a confirmed identifier">&#9888;</span>`
-    : "";
-  const economic = b.t === "high"
-    ? ` &middot; inferred ACT economic link; contact identity is evaluated separately`
-    : "";
-  const shared = b.sh ? ` &middot; ${b.sh} shared with team-mates` : "";
-  return `<p class="sheet-row"><span class="sheet-lab">With EIC</span>
-      <b>${total > 0 ? esc(money(total)) : "Book on file"}</b>${warn}
-      <span class="eic-split">(${part("ACV", b.acv || 0)} &middot; ${part("LCV", b.lcv || 0)}
-      &middot; ${part("Fund", b.mf || 0)} &middot; ${part("Mid-Cap", b.midcap || 0)})</span>
-      <small class="eic-note">${b.n} account${b.n === 1 ? "" : "s"}${shared}${economic}</small></p>`;
+  const ids = (practice?.m || []).map(([id])=>String(id));
+  const team = ids.length > 1 ? AssetProductFilters.totals(BOOK, [...ids,r[COL.crd]]) : null;
+  const own = b ? AssetProductFilters.totals(BOOK,[r[COL.crd]]) : null;
+  const total = own?.total ?? ((b?.acv || 0) + (b?.lcv || 0) + (b?.mf || 0) + (b?.midcap || 0));
+  const detail = b ? "Individual ? " + (b.n || 0) + " accounts"
+    + (b.sh ? " ? " + b.sh + " shared with teammates" : "")
+    + (b.t === "high" ? " ? inferred ACT economic link" : b.t === "review" ? " ? Unconfirmed identity match" : "")
+    : "No linked EIC accounts";
+  const teamRow = team ? ContactActivityView.assets("TEAM",team,team.total,
+    team.accounts + " accounts across " + team.holders + " members ? shared accounts counted once",money) : "";
+  return teamRow + (b || team ? ContactActivityView.assets("INDIV.",b || {},total,detail,money) : "");
 }
 
 // Whose patch this advisor sits in. NOT a claim that a relationship exists --
@@ -473,9 +456,7 @@ function openSheet(r){
   const dist = HERE ? `${milesBetween(HERE.lat, HERE.lon, r).toFixed(1)} miles away` : "";
   const row = (lab, val) => val
     ? `<p class="sheet-row"><span class="sheet-lab">${lab}</span> ${esc(val)}</p>` : "";
-  const owned = r[COL.owner] ? `<p class="warn-box">
-      &#9679; <b>${esc(r[COL.owner])}</b> owns this relationship at EIC.
-      Coordinate before you call.</p>` : "";
+  const owned = r[COL.owner] ? `<p class="ca-owner">&#9679; EIC relationship &mdash; owned by ${esc(r[COL.owner])}</p>` : "";
   // Firm-wide suppression, surfaced before the buttons rather than after: a
   // rep should see it in the same glance as the phone number.
   const dnc = Dial.state.dnc.get(String(r[COL.crd]));
@@ -499,13 +480,9 @@ function openSheet(r){
     : !mob ? blocked("Mobile", true)
            : `<a class="ghost" href="${esc(mob)}"
       data-call="${esc(r[COL.crd])}">&#9742; Mobile</a>`;
-  // Same draft machinery as the session card, driven by the purpose chip in
-  // the log block below. Rebuilt whenever the sheet re-renders, which is what
-  // the chip handler triggers here.
   const mail = r[COL.email] && emailConfirmed ? `<a class="ghost"
       href="#"
-      data-mail="${esc(r[COL.crd])}">&#9993; Email${
-        adhocPurpose ? " (" + esc(Dial.purposeLabel(adhocPurpose)) + ")" : ""}</a>` : "";
+      data-mail="${esc(r[COL.crd])}">&#9993; Email</a>` : "";
   const queued = Dial.inQueue(r[COL.crd]);
   const queueBtn = dnc || unconfirmed ? "" : `<button class="ghost" data-queue="${esc(r[COL.crd])}">`
       + `${queued ? "&#10003; On call list" : "&#43; Call list"}</button>`;
@@ -531,13 +508,8 @@ function openSheet(r){
     </div>
     ${ActAddresses.slot(r[COL.crd])}
     <div class="sub">${esc(r[COL.title] || "")}</div>
-    ${owned}
-    ${row("Firm", r[COL.firm])}
-    <div id="sheetTeam"></div>
-    ${row("Team", r[COL.team] && Number(r[COL.team_size]) > 1
-        ? `${r[COL.team]} — ${Number(r[COL.team_size]) - 1} teammate${
-             Number(r[COL.team_size]) === 2 ? "" : "s"}`
-        : r[COL.team])}
+    <div class="ca-source-row">${owned}${contactSource ? ContactActivityView.hint("ⓘ",
+      "Source: " + contactSource, "ca-source", "Data source") : ""}</div>
     ${row("Office", `${r[COL.city]}, ${r[COL.state]}${dist ? " — " + dist : ""}`)}
     ${ActAddresses.officeSlot(r[COL.crd])}
     ${row("Phone", r[COL.phone_pretty]
@@ -546,7 +518,6 @@ function openSheet(r){
         <a class="sheet-mailto" href="mailto:${esc(r[COL.email])}"
           title="Opens outside the app; nothing is logged and app suppression controls do not apply"
           >${esc(r[COL.email])}</a></p>` : ""}
-    ${withEic(r)}
     ${territoryRow(r)}
     ${isRanked(r) ? `<p class="sheet-row"><span class="sheet-lab">Ranked</span>
         &#9733; Barron's or Forbes${rankedYear(r) ? `; latest recognition ${esc(rankedYear(r))}` : ""}</p>` : ""}
@@ -557,54 +528,20 @@ function openSheet(r){
         ${dnc.reason ? esc(dnc.reason) : ""}</p>` : ""}
     <div class="sheet-acts">${tel}${cell}${mail}${queueBtn}
       ${fieldPersonActionButton(r[COL.crd], r[COL.name], "Choose list...")}</div>
-    ${building}
-    <!-- ALWAYS PRESENT, not gated on having tapped Call. A rep who takes an
-         inbound call, or dials from a desk handset, still has to be able to
-         record it -- and "Call received" would be unreachable in a design that
-         waits for an outbound tap. Collapsed so the card is not carrying eight
-         buttons for the majority of views where nobody is logging anything;
-         opened automatically once they tap a number, which is the moment they
-         are most likely to want it. -->
-    <details class="log-out"${outcomeOpen.has(String(r[COL.crd])) ? " open" : ""}>
-      <summary>Log an outcome</summary>
-      ${purposeRow("adhoc", adhocPurpose)}
-      <textarea class="log-note" id="adhocNote" rows="2"
-        placeholder="Note — saved with the outcome">${esc(adhocNote)}</textarea>
-      <div class="outcome" data-crd="${esc(r[COL.crd])}">
-        ${Dial.OUTCOMES.map((o) =>
-          `<button data-outcome="${o.key}"${o.grave ? ' class="grave"' : ""}>${esc(o.label)}</button>`).join("")}
-      </div>
-    </details>
-    <!-- OUTSIDE the <details>, so the acknowledgement survives the collapse.
-         Inside it, logging would close the block and take its own confirmation
-         with it -- leaving the rep with a card that looks untouched, which is
-         the "did that take?" doubt the collapse exists to answer. -->
-    <p class="log-out-note"></p>
-    <p class="sheet-hist" data-hist="${esc(r[COL.crd])}"></p>
-    <!-- Everything anyone has recorded about this person, ours and the CRM's.
-         Collapsed: most views of a card want the phone number, and this costs
-         a round trip to Act!, so it is fetched only when opened. -->
-    <details class="hist-full" data-histfull="${esc(r[COL.crd])}">
-      <summary>Full history</summary>
-      <div class="hist-body"><p class="lists-none">Loading…</p></div>
-    </details>
-    <!-- Email, both directions. Collapsed and fetched on first open for the
-         same reason as the block above: a rep opening this card is usually
-         about to dial, and nothing may come between them and the number.
-
-         Worth carrying on a phone at all because "they replied yesterday" is
-         the most useful thing anyone can know in the ten seconds before a call,
-         and it is precisely what a rep standing in a car park cannot go and
-         look up in Outlook. -->
-    <details class="mail-full" data-mailfull="${esc(r[COL.crd])}">
-      <summary>Email activity</summary>
-      <div class="mail-body"><p class="lists-none">Loading…</p></div>
-    </details>`;
+    <div id="sheetTeam">${row("Team", r[COL.team])}</div>
+    <div id="sheetAssets">${withEic(r)}</div>
+    ${ContactActivityView.slot}
+    ${building}${row("Firm", r[COL.firm])}`;
   // Stamped so an in-flight fetch can tell whether the sheet it was started
   // for is still the one on screen.
   $("sheet").dataset.crd = String(r[COL.crd]);
   $("sheet").hidden = false;
   $("sheet").scrollTop = 0;
+  const activityHost = $("sheetInner").querySelector("[data-contact-activity]");
+  ContactActivityView.mount(activityHost, { crd:r[COL.crd], name:r[COL.name], email:r[COL.email],
+    phone:r[COL.phone] || r[COL.mobile], reviewOwner:ContactActivityView.ownerEmail(r[COL.owner],TERR), teamName:r[COL.team],
+    confirmDnc: card => Dial.confirmGrave("do-not-call",{ name:card.name, unconfirmed }),
+  });
 
   // After paint, like the history block below: a team roster is worth waiting
   // a moment for and is not worth delaying the phone number by.
@@ -615,23 +552,16 @@ function openSheet(r){
       const host = $("sheetTeam");
       // The sheet may have moved on to somebody else while this was in flight.
       if (rec && host && $("sheet").dataset.crd === String(r[COL.crd])) {
-        host.innerHTML = teammateHtml(rec, r[COL.crd]);
+        host.innerHTML = teammateHtml(rec, r[COL.crd]) || row("Team", r[COL.team]);
+        $("sheetAssets").innerHTML = withEic(r, rec);
+        ContactActivityView.setTeam(activityHost, (rec.m || [])
+          .filter(([id]) => String(id) !== String(r[COL.crd])).map(([id,name]) => ({
+            kind:"contact", id:String(id), name:name || "CRD " + id, email:rowByCrd(id)?.[COL.email] || "",
+          })));
       }
     });
   }
 
-  // "Has anyone here already spoken to them?" -- fetched after paint, because
-  // it must never delay the phone number. Across all users, which is the one
-  // question a per-browser log could never answer.
-  Dial.history(r[COL.crd], 5).then((events) => {
-    const el = $("sheetInner").querySelector("[data-hist]");
-    if (!el || el.dataset.hist !== String(r[COL.crd]) || !events.length) return;
-    const last = events[0];
-    el.innerHTML = `<b>${events.length}</b> previous `
-      + `${events.length === 1 ? "contact" : "contacts"} logged &middot; last `
-      + `${esc(String(last.at || "").slice(0, 10))} by ${esc(last.who || "someone")}`
-      + (last.disposition ? ` (${esc(Dial.outcomeLabel(last.disposition))})` : "");
-  }).catch(() => { /* history is a nicety; its absence is not an error */ });
 }
 
 /* ---------- the log ------------------------------------------------------
@@ -855,17 +785,14 @@ let sessNoteOpen = false;          // whether the rep opened the note box
 // boolean because the sheet is re-rendered for whoever is opened next, and a
 // shared flag would leave the grid hanging open on the following advisor as
 // though something were half-logged against them.
-const outcomeOpen = new Set();
 // The note being typed against an off-queue call. Held here for the same reason
 // sessNote is: the sheet is rebuilt whenever it re-renders, and a value living
 // only in the textarea disappears with it.
-let adhocNote = "";
 // Why the call was made, for the person in front of us and for an off-queue
 // card. Held out here for the same reason the notes are -- the card re-renders
 // once a second while the auto-dial counts down, and a selection living only in
 // a CSS class would blink out from under the rep's thumb.
 let sessPurpose = "";
-let adhocPurpose = "";
 let listMenuOpen = false;          // the ⋮ list menu
 let listsOpen = false;             // the full list-management sheet
 let fieldList = null;
@@ -1524,41 +1451,6 @@ async function handleFieldListAction(button){
   finally { button.disabled = false; }
 }
 
-/* ---------- the full history ----------------------------------------------
- * Ours plus the CRM's, de-duplicated server-side by actStatus. Fetched only
- * when the block is opened: it costs a round trip to Act! and most views of a
- * card want the phone number, not the file.
- */
-function histRowHtml(r){
-  return `<li class="${r.crm ? "from-crm" : r.email ? "from-mail" : "from-app"}">
-    <span class="hist-when">${esc(r.at)}</span>
-    <span class="hist-what">${esc(r.what)}</span>
-    ${r.who ? `<span class="hist-who">${esc(r.who)}</span>` : ""}
-    ${r.text ? `<span class="hist-text">${esc(r.text)}</span>` : ""}
-  </li>`;
-}
-
-async function fillFullHistory(crd, body){
-  try {
-    const d = await Dial.fullHistory(crd, 40);
-    const { rows, notice } = Dial.describeHistory(d.events, d.crm, d.mail);
-    if (!body.isConnected) return;
-    body.innerHTML =
-      (notice ? `<p class="hist-notice">${esc(notice)}</p>` : "")
-      + (rows.length
-          ? `<ul class="hist-list">${rows.map(histRowHtml).join("")}</ul>`
-          : `<p class="lists-none">Nothing recorded for this advisor.</p>`)
-      // Said plainly rather than shown as a badge. The rep is looking at two
-      // merged sources and should know which is which without a legend.
-      + (d.crm.ok ? `<p class="hist-foot">Includes ${d.crm.count}
-          ${d.crm.count === 1 ? "entry" : "entries"} from Act!.</p>` : "");
-  } catch (e) {
-    if (body.isConnected)
-      body.innerHTML = `<p class="hist-notice">History could not be loaded —
-        ${esc(e.message || "")}</p>`;
-  }
-}
-
 /* ---------- needs attention -----------------------------------------------
  * The desk's work queue on a phone, from the same endpoint. Who to pick up now
  * and why -- never a count of what has been sent and never a duplicate of each
@@ -1594,12 +1486,14 @@ function workActionKey(value){
 }
 
 function workActions(entry){
-  const allowed = WORK_ACTIONS[entry.reason] || [];
+  const allowed = entry.reason === "phone_review" ? ["review_phone"] : WORK_ACTIONS[entry.reason] || [];
   if (!Array.isArray(entry.actions)) return allowed;
   return [...new Set(entry.actions.map(workActionKey).filter(a => allowed.includes(a)))];
 }
 
 function workActionHtml(action, entry, label){
+  if (action === "review_phone") return `<button type="button" data-work-action="review_phone"
+    data-crd="${esc(entry.advisorCrd)}" data-review="${esc(entry.reviewId)}">Mark number reviewed</button>`;
   if (action === "reconnect_mailbox") return `<button type="button" data-work-action="reconnect_mailbox"
       aria-label="Reconnect ${esc(label)}">Reconnect</button>`;
   if (action === "review_follow_up") return `<button type="button" data-work-action="review_follow_up"
@@ -1628,14 +1522,14 @@ function workRowHtml(entry){
     const when = entry.dueAt || entry.lastActivityAt;
     return `<li class="work-row ${account ? "work-account" : "work-batch"}">
       <span class="work-main"><b>${esc(label)}</b>
-        <small class="work-why work-${esc(entry.reason)}">${esc(entry.reasonLabel)}${
+        <small class="work-why work-${esc(entry.reason)}">${esc(entry.reasonLabel)}${entry.reason === "phone_review" ? " · " + esc(entry.detail) : ""}${
           when ? ` &middot; ${esc(mailWhen(when))}` : ""}</small>${entry.detail
           ? `<small class="work-detail">${esc(entry.detail)}</small>` : ""}</span>
       <span class="work-acts">${workActions(entry)
         .map(action => workActionHtml(action, entry, label)).join("")}</span></li>`;
   }
   const when = entry.lastReplyAt || entry.lastActivityAt;
-  const label = entry.advisorEmail || entry.advisorCrd;
+  const label = entry.advisorName || entry.advisorEmail || entry.advisorCrd;
   return `<li class="work-row">
       <button type="button" class="work-main" data-work-action="open"
           data-crd="${esc(entry.advisorCrd)}" aria-label="Open ${esc(label)}">
@@ -1801,58 +1695,11 @@ function paintWorkBadge(){
  * screen has room for the answer to "should I mention their email?" and not
  * much else.
  */
-function mailWhen(value){
-  if (!value) return "";
-  const d = new Date(value);
-  if (isNaN(d)) return String(value);
-  const today = new Date();
-  const sameYear = d.getFullYear() === today.getFullYear();
-  return d.toLocaleDateString(undefined,
-    { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
-}
-
-function mailRowHtml(entry, crd){
-  const arrow = entry.direction === "outbound" ? "&rarr;" : "&larr;";
-  // A message in a colleague's mailbox cannot be opened by this rep -- their
-  // token does not reach it. The row still shows, because knowing somebody
-  // already made contact is most of the value of having this on a phone.
-  const tap = entry.mine && entry.id
-    ? `<button class="mail-view" data-mail-msg="${esc(entry.id)}"
-         data-mail-crd="${esc(crd)}">Read</button>` : "";
-  const flag = entry.ambiguous
-    ? ` <span class="mail-warn">shared address</span>` : "";
-  return `<li class="mail-row mail-${esc(entry.direction)}">
-      <span class="mail-when">${esc(mailWhen(entry.occurredAt))}</span>
-      <span class="mail-what">${arrow} ${esc(entry.label)}${flag}</span>
-      <span class="mail-subj">${esc(entry.subject || "(no subject)")}</span>
-      ${tap}</li>`;
-}
-
-async function fillMailActivity(crd, body){
-  try {
-    const r = await fetch(`/api/email?op=activity&crd=${encodeURIComponent(crd)}`,
-                          { headers: { Accept: "application/json" } });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const data = await r.json();
-    if (!body.isConnected) return;
-    if (data.internal){
-      // See the desk's renderActivity(): a colleague, deliberately not tracked.
-      body.innerHTML = `<p class="lists-none">A colleague, not a prospect &mdash;
-        email is not tracked here.</p>`;
-      return;
-    }
-    body.innerHTML = (data.entries && data.entries.length)
-      ? `<ul class="mail-list">${data.entries.map((x) => mailRowHtml(x, crd)).join("")}</ul>`
-      /* NOT "no email". The sweep covers connected mailboxes only, only since
-         it was switched on, and only addresses we hold for this advisor. A rep
-         about to dial would act on "none" -- and might well be wrong. */
-      : `<p class="lists-none">Nothing observed. That is not the same as
-           nothing having happened.</p>`;
-  } catch (e) {
-    if (body.isConnected)
-      body.innerHTML = `<p class="hist-notice">Email activity could not be
-        loaded — ${esc(e.message || "")}</p>`;
-  }
+function mailWhen(value) {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleDateString(undefined, {
+    month:"short", day:"numeric", ...(date.getFullYear() === new Date().getFullYear() ? {} : { year:"numeric" }),
+  }) : "";
 }
 
 /* Attaching, from a phone.
@@ -2451,6 +2298,29 @@ async function hydrate(crd, cell){
   return rows.find((r) => r[COL.crd] === crd) || null;
 }
 
+async function searchFieldAttendees(query) {
+  const terms = query.trim().toLowerCase().split(/\s+/);
+  await loadNameIndex();
+  const key = shardFor(terms[0]);
+  const local = [...TILE_CACHE.values()].flat()
+    .filter(row => terms.every(term => String(row[COL.name]).toLowerCase().includes(term)))
+    .slice(0,8).map(row => ({ kind:"contact", id:String(row[COL.crd]),
+      name:row[COL.name], email:row[COL.email] || "" }));
+  const national = key ? (await loadShard(key)).filter(row => terms.every(term =>
+    String(row[NAMES.C.name] + " " + (row[NAMES.C.alt] || "")).toLowerCase().includes(term)))
+    .slice(0,8).map(row => ({ kind:"contact", id:String(row[NAMES.C.crd]), name:row[NAMES.C.name] })) : [];
+  return [...new Map([...national, ...local].map(person=>[person.id,person])).values()].slice(0,8);
+}
+
+ContactActivityView.setDefaults({
+  ownerEmail: owner => ContactActivityView.ownerEmail(owner, TERR),
+  me: () => ({ id:ME?.userDetails, name:ME?.userDetails }),
+  search: searchFieldAttendees, openMessage: showMailMessage,
+  followUp: (crd,name) => showFollowUp(crd,name,() => ContactActivityView.refresh($("sheetInner"),crd)),
+  confirmDnc: card => Dial.confirmGrave("do-not-call",{ name:card.name }),
+  didSuppress: () => { renderDial(); },
+});
+
 /* ---------- locating and searching --------------------------------------- */
 function within(rows, miles){
   return rows
@@ -2862,17 +2732,10 @@ document.addEventListener("click", (e) => {
   const call = e.target.closest("[data-call]");
   if (call) {
     const crd = String(call.dataset.call);
-    // Open the grid for when they come back. The tel: link hands off to the
-    // phone's dialer, so the rep leaves this page mid-call and returns to it --
-    // and returning to a card with the outcome buttons already showing is the
-    // difference between logging the call and meaning to.
-    outcomeOpen.add(crd);
-    logTouch(crd, "call", rowByCrd(crd));
-
-    const inSheet = !!e.target.closest("#sheetInner");
-    if (inSheet) {
-      const d = document.querySelector("#sheetInner .log-out");
-      if (d) d.open = true;
+    if (Dial.isDnc(crd)) { e.preventDefault(); return; }
+    const phone = call.getAttribute("href")?.replace(/^tel:/, "");
+    if (call.closest("#sheetInner")) {
+      ContactActivityView.dial($("sheetInner"), phone);
       return;
     }
 
@@ -2895,56 +2758,16 @@ document.addEventListener("click", (e) => {
     const slot = li && li.querySelector("[data-open]");
     const shown = $("list")._shown || [];
     const r = (slot && shown[Number(slot.dataset.open)]) || rowByCrd(crd);
-    if (r) openSheet(r);
-    return;
-  }
-
-  // Fetched on FIRST open only. `open` still holds the pre-click value here,
-  // so a falsy value means the browser is about to expand it.
-  const hf = e.target.closest(".hist-full > summary");
-  if (hf) {
-    const det = hf.parentElement;
-    if (!det.open && !det._loaded) {
-      det._loaded = true;
-      fillFullHistory(det.dataset.histfull, det.querySelector(".hist-body"));
+    if (r) {
+      openSheet(r);
+      ContactActivityView.dial($("sheetInner"), phone);
     }
-    return;
-  }
-
-  const mf = e.target.closest(".mail-full > summary");
-  if (mf) {
-    const det = mf.parentElement;
-    if (!det.open && !det._loaded) {
-      det._loaded = true;
-      fillMailActivity(det.dataset.mailfull, det.querySelector(".mail-body"));
-    }
-    return;
-  }
-
-  // Reading one message. Fetched only on the tap, never with the list: on a
-  // phone, on a car park signal, a timeline that dragged twenty message bodies
-  // down with it would be worse than no timeline.
-  const mv = e.target.closest("[data-mail-msg]");
-  if (mv) {
-    e.preventDefault();
-    showMailMessage(mv.dataset.mailCrd, mv.dataset.mailMsg);
-    return;
-  }
-
-  // Remembered, so re-rendering the sheet does not collapse it under the rep.
-  const toggle = e.target.closest(".log-out > summary");
-  if (toggle) {
-    const d = toggle.parentElement;
-    const crd = String((d.querySelector(".outcome") || {}).dataset
-                       ? d.querySelector(".outcome").dataset.crd : "");
-    // `open` still holds the PRE-click value here; the browser flips it after.
-    if (d.open) outcomeOpen.delete(crd); else outcomeOpen.add(crd);
     return;
   }
 
   const mail = e.target.closest("[data-mail]");
   if (mail) {
-    logTouch(mail.dataset.mail, "email", rowByCrd(mail.dataset.mail), adhocPurpose);
+    logTouch(mail.dataset.mail, "email", rowByCrd(mail.dataset.mail));
     return;
   }
 
@@ -3122,11 +2945,14 @@ document.addEventListener("click", (e) => {
       // nothing, which would read as a broken queue.
       const r = rowByCrd(crd);
       if (r) { workOpen = false; renderWork(); workReturnFocus = null; openSheet(r); }
-      else alert("Full details are in the tile for their area, which is not loaded here.");
+      else if (ActAddresses.isContactKey(crd)) {
+        closeWork();
+        ActAddresses.openByKey(crd).catch(error => window.alert(error.message));
+      } else alert("Full details are in the tile for their area, which is not loaded here.");
       return;
     }
-    const payload = action === "snooze"
-      ? { op: "queue_snooze", crd, days: Number(workAct.dataset.days || 30) }
+    const payload = action === "review_phone" ? { op:"resolve_phone_review", reviewId:workAct.dataset.review }
+      : action === "snooze" ? { op: "queue_snooze", crd, days: Number(workAct.dataset.days || 30) }
       : action === "dismiss_bounce"
         ? { op: "queue_dismiss_bounce", crd }
         : action === "mark_reviewed" || action === "done"
@@ -3136,7 +2962,7 @@ document.addEventListener("click", (e) => {
     if (!payload) return;
     const rowButtons = workAct.closest(".work-row").querySelectorAll("button");
     rowButtons.forEach(button => { button.disabled = true; });
-    fetch("/api/email", { method: "POST",
+    fetch(action === "review_phone" ? "/api/log" : "/api/email", { method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload) })
       // Checked, because it was not: a failed write used to reload the list as
@@ -3250,8 +3076,8 @@ document.addEventListener("click", (e) => {
   if (pchip) {
     const scope = pchip.closest("[data-purpose-scope]").dataset.purposeScope;
     const key = pchip.dataset.purpose;
-    const now = (scope === "sess" ? sessPurpose : adhocPurpose) === key ? "" : key;
-    if (scope === "sess") sessPurpose = now; else adhocPurpose = now;
+    const now = sessPurpose === key ? "" : key;
+    sessPurpose = now;
     [...pchip.parentElement.children].forEach((b) => {
       const on = b.dataset.purpose === now;
       b.classList.toggle("on", on);
@@ -3280,62 +3106,6 @@ document.addEventListener("click", (e) => {
   if (sOut) { recordOutcome(sOut.dataset.sessOutcome); return; }
 
   // Ad-hoc outcome from the detail sheet, outside any session.
-  const out = e.target.closest("[data-outcome]");
-  if (out) {
-    const crd = out.closest(".outcome").dataset.crd;
-    const r = rowByCrd(crd);
-    if (!Dial.confirmGrave(out.dataset.outcome,
-                           r ? { name: r[COL.name] } : { crd })) return;
-    [...out.parentElement.children].forEach((b) => b.classList.remove("on"));
-    out.classList.add("on");
-    // Read from the DOM as well as the mirror: a rep can finish typing and tap
-    // an outcome faster than the input event fires.
-    const box = document.getElementById("adhocNote");
-    const note = (box ? box.value : adhocNote).trim();
-    const det = out.closest(".log-out");
-    const slot = det.parentElement.querySelector(".log-out-note");
-    const label = Dial.outcomeLabel(out.dataset.outcome);
-
-    // CLOSE FIRST, THEN WAIT FOR THE SERVER.
-    //
-    // This used to close only once /api/log resolved, and that response is not
-    // fast: the request writes to Table Storage and then makes up to five
-    // sequential round trips to Act! -- authorize, schedule, clear, read back,
-    // sometimes delete -- before it answers. So the rep tapped "Attempted",
-    // nothing moved for a second or more, and the natural reading of a button
-    // that does nothing is that the tap missed. That is how a call gets logged
-    // twice.
-    //
-    // The tap is acknowledged immediately and the outcome is stated in words,
-    // because "closed" alone is not a claim about what was recorded. THE WRITE
-    // IS STILL AUTHORITATIVE: a failure reopens the block, restores the note
-    // and says so in the red slot below. Nothing here is optimistic about the
-    // SAVE -- only about the animation.
-    det.open = false;
-    outcomeOpen.delete(String(crd));
-    slot.className = "log-out-note";
-    slot.textContent = `Logging ${label}…`;
-
-    Dial.log({ ...(r ? snapshotOf(r) : { crd }), disposition: out.dataset.outcome,
-               note, purpose: adhocPurpose, kind: "outcome" })
-      .then((res) => {
-        adhocNote = "";
-        adhocPurpose = "";
-        slot.textContent = Dial.actNotice(res && res.act) || `Logged: ${label}.`;
-      })
-      .catch((err) => {
-        // Put the rep back exactly where they were, with their words intact.
-        out.classList.remove("on");
-        det.open = true;
-        outcomeOpen.add(String(crd));
-        const b2 = document.getElementById("adhocNote");
-        if (b2) b2.value = note;
-        adhocNote = note;
-        slot.className = "log-out-note bad";
-        slot.textContent = /saved/i.test(err.message)
-          ? err.message : `${err.message} Nothing was saved.`;
-      });
-  }
 });
 
 /* ---------- swipe to queue ------------------------------------------------
@@ -3435,7 +3205,6 @@ $("q").addEventListener("input", (e) => search(e.target.value));
 document.addEventListener("input", (e) => {
   if (!e.target) return;
   if (e.target.id === "sessNote") sessNote = e.target.value;
-  if (e.target.id === "adhocNote") adhocNote = e.target.value;
   if (e.target.id === "placeQ") {
     placeTerm = e.target.value;
     // Only the results are re-rendered; the box the rep is typing in is left

@@ -58,6 +58,7 @@
  */
 "use strict";
 
+const actDirectory = require("../shared/act-directory");
 const auth = require("../shared/email-auth");
 const store = require("../shared/email-store");
 const graph = require("../shared/graph-mail");
@@ -173,7 +174,11 @@ async function sweepMailbox(connection, context, deps) {
     : new Date(Date.now() - FIRST_RUN_HOURS * HOURS);
 
   const index = await deps.advisors.load();
-  const lookup = (address) => deps.advisors.classifyAddress(index, address);
+  const lookup = (address) => {
+    const matched = deps.advisors.classifyAddress(index, address);
+    if (!["unknown", "firm"].includes(matched.kind)) return matched;
+    return actDirectory.observedAddress(address) || matched;
+  };
 
   const started = new Date();
   const catchingUp = !!backfillUntil && watermark.toISOString() < backfillUntil;
@@ -242,6 +247,7 @@ async function sweepMailbox(connection, context, deps) {
             subject: item.subject, conversationId: verdict.conversationId,
             internetMessageId: verdict.internetMessageId, graphMessageId: item.id,
             campaignMessageId: verdict.appMessageId || "",
+            batchId: sent.get(verdict.internetMessageId)?.batchId || "",
             historicalImport: historic,
             seedBeforeUtc: backfillUntil || "",
           });

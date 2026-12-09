@@ -551,6 +551,7 @@ async function processFinalize(operation, deps) {
     const recorded = await deps.activityStore.recordActivity({
       userId: claimed.userId, direction: "outbound",
       source: claimed.kind === "reply" ? "app_reply" : "app_followup",
+      actMirrorKey: claimed.operationId,
       classification: "sent", route: "own_mailbox", recipientRole: "to",
       advisorCrd: claimed.advisorCrd, advisorEmail,
       occurredAt: message.sentDateTime, subject: message.subject || claimed.subject,

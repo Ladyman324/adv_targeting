@@ -1342,6 +1342,7 @@ async function recordActivity(entry) {
     internetMessageId: clean(entry.internetMessageId, 500),
     graphMessageId: clean(entry.graphMessageId, 500),
     batchId: clean(entry.batchId, 120), campaignMessageId: clean(entry.campaignMessageId, 120),
+    actMirrorKey: clean(entry.actMirrorKey, 160),
     // First observation owns import provenance. Re-reading current mail during
     // a later backfill must never retroactively make it historical.
     historicalImport: entry.historicalImport === true,

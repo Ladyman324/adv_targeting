@@ -138,12 +138,16 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
         AdvisorEmailData.recipientFor = async crd => { window.testEmailCrd = crd; return null; };
       });
       await call.tap();
-      await sheet.locator(".log-out[open]").waitFor();
+      await sheet.getByText("How did the call go?").waitFor();
+      const noAnswer = sheet.getByRole("button", { name: "No answer", exact:true });
+      assert.ok((await noAnswer.boundingBox()).height >= 44);
+      await sheet.getByRole("button", { name: /Didn.t call/ }).tap();
+      assert.equal(writes.length, 0, "dismissing the dial prompt does not log an outcome");
       await close.tap();
       await email.tap();
       await page.waitForFunction(crd => window.testEmailCrd === crd, advisor[0]);
       assert.equal(await sheet.isVisible(), false);
-      assert.equal(writes.shift()?.[0], "/api/log");
+      assert.equal(writes.length, 0);
 
       await page.locator("#workBtn").tap();
       const work = page.getByRole("dialog", { name: "Needs attention" });

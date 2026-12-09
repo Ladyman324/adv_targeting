@@ -1194,17 +1194,7 @@ function bookFor(advisorId){
  * print a confident $0.
  */
 function teamBook(crds){
-  if (!ACT_ASSETS || !ACT_ASSETS.accounts) return null;
-  const ids = new Set(crds.map(String));
-  const selected = AssetProductFilters.accountValues(ACT_ASSETS, ids);
-  if (!selected.size) return null;
-  const holders = [...ids].filter(id => AssetProductFilters.holder(ACT_ASSETS, id)).length;
-  let acv = 0, lcv = 0, mf = 0, midcap = 0, total = 0;
-  for (const a of selected.values()){
-    acv += a[0]; lcv += a[1]; mf += a[2]; midcap += a[3] || 0;
-    total += Number.isFinite(a[4]) ? a[4] : a[0] + a[1] + a[2] + (a[3] || 0);
-  }
-  return { total, acv, lcv, mf, midcap, accounts:selected.size, holders };
+  return AssetProductFilters.totals(ACT_ASSETS, crds);
 }
 
 // ---- who covers a state ----
@@ -1319,12 +1309,10 @@ function teammateList(rec, selfId, heading){
           data-teammate-state="${esc(st || "")}" title="Show ${esc(name)} on the map">${esc(name)}</button>
         ${status}${role}</div><div class="teammate-actions">${amount}${personActionButton(id, name, false)}</div></li>`;
   });
-  const missing = rec.sz ? rec.sz - 1 - others.length : 0;
-  const label = `${others.length} teammate${others.length === 1 ? "" : "s"}`
-    + (missing > 0 ? ` on file &middot; ${missing} not matched` : "");
+  const website = rec.u ? `<li><a href="${esc(rec.u)}" target="_blank" rel="noopener">Team website</a></li>` : "";
   return `<details class="teammates">
-    <summary class="contact-team-line">${teamName}<span class="teammates-count">${label}</span></summary>
-    <ul>${rows.join("")}</ul></details>`;
+    <summary class="contact-team-line">${teamName}<span aria-hidden="true">&#8250;</span></summary>
+    <ul>${website}${rows.join("")}</ul></details>`;
 }
 const REACHES_PERSON_KINDS = new Set(["direct", "extension"]);
 
@@ -1371,7 +1359,7 @@ function logContact(advisorId, kind, name){
     // WHICH draft was opened, not that anything was sent. The browser gets no
     // completion callback from a tel: action, so a log line saying
     // an email went out would assert something this click cannot know.
-    purpose: kind === "email" ? cardPurpose : "",
+    purpose: "",
   }).catch(() => {});
 }
 
@@ -1665,8 +1653,7 @@ function contactBlock(p){
     ? `<span class="contact-btn blocked" title="${esc(c.e)} — research-only address; confirm the identity before emailing.">&#9993; Email unavailable</span>`
     : `<a class="contact-btn"
       href="#"
-      data-contact="email" data-advisor="${esc(p.id)}" title="${esc(c.e)}">&#9993; Email${
-        cardPurpose ? " (" + esc(Dial.purposeLabel(cardPurpose)) + ")" : ""}</a>`);
+      data-contact="email" data-advisor="${esc(p.id)}" title="${esc(c.e)}">&#9993; Email</a>`);
   if (c.w){
     const k = PHONE_KIND[c.wk] || PHONE_KIND._;
     // The commas are dial pauses the handset honours, so the extension is
@@ -1748,16 +1735,9 @@ function contactBlock(p){
     ? teamBook([p.id, ...teamIds]) : null;
   let assets = "";
   if (hasTeam){
-    const size = roster?.sz > 1 ? ` &middot; ${roster.sz} people` : "";
-    const site = !team && practice?.u;
-    const name = team?.n || c.tn;
-    const named = site
-      ? `<a class="contact-team-link" href="${esc(site)}" target="_blank" rel="noopener"
-           title="Team website">${esc(name)}</a>`
-      : `<span class="contact-team-name">${esc(name)}</span>`;
-    const location = team?.c ? ` &middot; ${esc(team.c)}` : "";
-    const label = teamAssets ? "" : '<span class="contact-team-label">Team</span> ';
-    const heading = `${label}${named}${location}${size}`;
+    const name = team?.n || c.tn || practice?.n || "Team";
+    const count = roster?.sz || teamIds.length;
+    const heading = esc(name) + (count > 1 ? " (" + count + ")" : "");
     assets = `<div class="contact-team">${teammateList(roster, p.id, heading)}</div>`;
   }
 
@@ -1819,11 +1799,10 @@ function contactBlock(p){
   // can see "we think this is them" decides better than one shown nothing,
   // and hiding it would quietly drop a third of the matched contacts.
   const unsure = c.t === "review";
-  const prov = `<p class="contact-src${unsure ? " contact-src-review" : ""}">`
-    + (unsure ? "&#9888; Unconfirmed match &mdash; " : "")
-    + `Source: ${esc(c.src)}`
-    + (c.also && c.also.length ? ` (also ${esc(c.also.join(", "))})` : "")
-    + `</p>`;
+  const source = "Source: " + (c.src || "Unknown")
+    + (c.also?.length ? " (also " + c.also.join(", ") + ")" : "");
+  const sourceInfo = ContactActivityView.hint("ⓘ",
+    (unsure ? "Unconfirmed match. " : "") + source, "ca-source", "Data source");
 
   // Queueing sits with the other actions rather than in a menu: deciding to
   // call someone happens at the same moment as reading their number, and a rep
@@ -1850,92 +1829,23 @@ function contactBlock(p){
   rows.push(`<span class="contact-list-actions">${listActions.join("")}</span>`);
 
   return `<div class="contact-panel${unsure ? " contact-panel-review" : ""}">
-      ${owner}${title}
+      <div class="ca-source-row">${owner}${sourceInfo}</div>${title}
       <div class="contact-actions">${rows.join("")}</div>
       <p class="contact-meta">${c.e ? mailtoLink(c.e, emailConfirmed, p.id) : ""}${c.wd
           ? ` &middot; ${esc(c.wd)}${c.wx ? esc(" ext. " + c.wx) : ""} <span class="phone-kind">${esc((PHONE_KIND[c.wk] || PHONE_KIND._).tip)}</span>`
           : ""}${c.cd ? ` &middot; ${esc(c.cd)} mobile` : ""}</p>
       ${assets ? `<div class="contact-assets">${assets}</div>` : ""}${stateClash}${mover}
-      <p class="contact-hist" data-card-hist="${esc(p.id)}"></p>
-      <!-- The CRM's own record as well as ours. Collapsed and fetched only on
-           open: it costs a round trip to Act!, and most views of a card want
-           the phone number rather than the file. -->
-      <details class="hist-full" data-histfull="${esc(p.id)}">
-        <summary>Full history</summary>
-        <div class="hist-body"><p class="hist-foot">Loading…</p></div>
-      </details>
-      ${outcomeBlock(p.id)}
-      ${prov}
+      ${ContactActivityView.slot}
     </div>`;
 }
 
-function contactProductRow(label, book, total, note, warning = ""){
-  const hasTotal = total > 0;
-  const totalDetail = hasTotal ? exactMoney(total) + " in total EIC assets" : "No linked EIC assets";
-  const line = (name, amount, detail) =>
-    `<span class="prod" title="${esc(amount > 0 ? detail + " · " + exactMoney(amount) : detail)}"><i>${name}</i>`
-    + (amount > 0 ? `<b>${esc(money(amount))}</b>` : `<b class="none">&mdash;</b>`) + `</span>`;
-  return `<section class="contact-products" aria-label="${label === "With EIC" ? "Individual" : label} EIC assets">
-    <span class="contact-team-label" title="${esc(totalDetail)}">${label}
-      <b class="contact-asset-total${hasTotal ? "" : " none"}">${hasTotal ? esc(money(total)) : "&mdash;"}</b>
-    </span>
-    ${line("All-Cap", book.acv, "All-Cap Value SMA")}
-    ${line("Large-Cap", book.lcv, "Large-Cap Value SMA")}
-    ${line("EICIX", book.mf, "EICIX mutual fund")}
-    ${line("Mid-Cap", book.midcap || 0, "Mid-Cap / unallocated in ACT!")}
-    <small>${warning}${note}</small>
-  </section>`;
+function contactProductRow(label, book, total, note, warning = "") {
+  const kind = label === "Team" ? "TEAM" : "INDIV.";
+  const detail = label + ": " + (total > 0 ? exactMoney(total) : "No linked EIC assets")
+    + (note ? " ? " + note.replaceAll("&middot;", "?") : "");
+  return warning + ContactActivityView.assets(kind,book,total,detail,money);
 }
 
-/* Record a call that was not made from the queue.
- *
- * WHY THIS EXISTS AT ALL. The desktop could only log an outcome from inside a
- * dialer session, so the same rep doing the same thing got a CRM entry from
- * their phone and silence from their desk. That reads as an unreliable sync
- * rather than a missing feature, and it is the more damaging of the two.
- *
- * WHY IT IS NOT GATED ON HAVING TAPPED CALL. "Call received" would be
- * unreachable -- an inbound call has no preceding tap -- and so would a call
- * placed from a desk handset. Gating on the tap would make the CRM a record of
- * HOW a call was made rather than THAT it was made.
- *
- * COLLAPSED, because most views of a card are research rather than logging.
- * Opened automatically when the rep taps a number: the tel: link hands off to
- * the dialer, so they leave and come back, and coming back to a card with the
- * buttons already showing is the difference between logging the call and
- * meaning to.
- */
-function outcomeBlock(advisorId){
-  if (Dial.isDnc(advisorId)) return "";
-  const id = String(advisorId);
-  return `<details class="log-out"${cardOutcomeOpen.has(id) ? " open" : ""}>
-      <summary>Log an outcome</summary>
-      ${purposeRow("card", cardPurpose)}
-      <textarea class="card-note" id="cardNote" rows="2"
-        placeholder="Note — saved with the outcome">${esc(cardNote)}</textarea>
-      <div class="dial-outcomes card-outcomes" data-card-outcome="${esc(id)}">
-        ${Dial.OUTCOMES.map(o => `<button type="button" data-card-out="${o.key}"
-          class="${o.grave ? "grave" : ""}">${esc(o.label)}</button>`).join("")}
-      </div>
-    </details>
-    <!-- OUTSIDE the <details>. Logging collapses the block, and a confirmation
-         that collapses with it would leave the rep with no evidence anything
-         happened -- which is the same "did that take?" doubt the collapse is
-         meant to answer. -->
-    <p class="card-out-note"></p>`;
-}
-
-// Per-advisor rather than a single flag: the panel re-renders for whoever is
-// opened next, and a shared boolean would leave the grid hanging open on the
-// following advisor as though something were half-logged against them.
-const cardOutcomeOpen = new Set();
-// The note being typed against an off-queue call. Out here rather than read from
-// the textarea because the contact panel is rebuilt on re-render.
-let cardNote = "";
-// Why the call was made, for the card and for the dialer session. Same reason
-// as the note: the panel rebuilds and a selection held only as a CSS class
-// would vanish with it.
-let cardPurpose = "";
 let dialPurpose = "";
 
 /* The purpose chips, one line, shared by the card and the dialer session.
@@ -1965,8 +1875,8 @@ document.addEventListener("click", e => {
   if (!chip) return;
   const scope = chip.closest("[data-purpose-scope]").dataset.purposeScope;
   const key = chip.dataset.purpose;
-  const now = (scope === "card" ? cardPurpose : dialPurpose) === key ? "" : key;
-  if (scope === "card") cardPurpose = now; else dialPurpose = now;
+  const now = dialPurpose === key ? "" : key;
+  dialPurpose = now;
   [...chip.parentElement.children].forEach(b => {
     const on = b.dataset.purpose === now;
     b.classList.toggle("on", on);
@@ -1989,25 +1899,6 @@ document.addEventListener("click", e => {
     }
   }
 });
-
-// "Has anyone here already spoken to them?" — filled in after paint, because it
-// must never delay the phone number. Across every user: a colleague's call three
-// weeks ago is exactly what a per-browser log could never tell you, and exactly
-// what stops the second cold call to the same person.
-function fillCardHistory(advisorId){
-  const slot = document.querySelector(`[data-card-hist="${CSS.escape(String(advisorId))}"]`);
-  if (!slot) return;
-  Dial.history(advisorId, 5).then(events => {
-    // The panel may have moved on to someone else while this was in flight.
-    if (!slot.isConnected || !events.length) return;
-    const last = events[0];
-    slot.innerHTML = `&#9990; <b>${events.length}</b> previous `
-      + `${events.length === 1 ? "contact" : "contacts"} logged &middot; last `
-      + `${esc(String(last.at || "").slice(0, 10))} by ${esc(last.who || "someone")}`
-      + (last.disposition ? ` (${esc(Dial.outcomeLabel(last.disposition))})` : "")
-      + (last.note ? ` &mdash; &ldquo;${esc(last.note.slice(0, 120))}&rdquo;` : "");
-  }).catch(() => { /* history is a nicety; its absence is not an error */ });
-}
 
 // ---- pin badges ----
 // A rep planning a territory should not have to click a pin to learn whether
@@ -2038,132 +1929,13 @@ function contactDots(advisorId, includeOwner=true){
 document.addEventListener("click", e => {
   const btn = e.target.closest("[data-contact]");
   if (!btn) return;
-  // A tapped number opens the outcome grid for when they come back from the
-  // handoff. Only for the phone buttons -- opening it because someone followed
-  // a LinkedIn link would be noise.
   if (btn.dataset.contact === "work" || btn.dataset.contact === "cell") {
-    cardOutcomeOpen.add(String(btn.dataset.advisor));
-    const d = btn.closest(".contact-panel")?.querySelector(".log-out");
-    if (d) d.open = true;
+    if (Dial.isDnc(btn.dataset.advisor)) { e.preventDefault(); return; }
+    ContactActivityView.dial(btn.closest(".contact-panel"), btn.getAttribute("href")?.replace(/^tel:/, ""));
+    return;
   }
   logContact(btn.dataset.advisor, btn.dataset.contact,
              document.getElementById("firmOverviewName")?.textContent || "");
-});
-
-/* ---- the full history: ours and the CRM's, in one date-ordered list -------
- * De-duplicated server-side using our own actStatus column, so a local row is
- * hidden only where we recorded that Act! took a copy. A missed match can
- * therefore only ever show a row twice, never hide one -- the opposite of what
- * hunting our own writes inside Act!'s payload would risk.
- */
-function histRowHtml(r){
-  return `<li class="${r.crm ? "from-crm" : r.email ? "from-mail" : "from-app"}">
-    <span class="hist-when">${esc(r.at)}</span>
-    <span class="hist-what">${esc(r.what)}</span>
-    ${r.who ? `<span class="hist-who">${esc(r.who)}</span>` : ""}
-    ${r.text ? `<span class="hist-text">${esc(r.text)}</span>` : ""}
-  </li>`;
-}
-
-async function fillFullHistory(crd, body){
-  try {
-    const d = await Dial.fullHistory(crd, 40);
-    const { rows, notice } = Dial.describeHistory(d.events, d.crm, d.mail);
-    if (!body.isConnected) return;
-    body.innerHTML =
-      (notice ? `<p class="hist-notice">${esc(notice)}</p>` : "")
-      + (rows.length
-          ? `<ul class="hist-list">${rows.map(histRowHtml).join("")}</ul>`
-          : `<p class="hist-foot">Nothing recorded for this advisor.</p>`)
-      + (d.crm.ok ? `<p class="hist-foot">Includes ${d.crm.count}
-          ${d.crm.count === 1 ? "entry" : "entries"} from Act!.</p>` : "");
-  } catch (e) {
-    if (body.isConnected)
-      body.innerHTML = `<p class="hist-notice">History could not be loaded —
-        ${esc(e.message || "")}</p>`;
-  }
-}
-
-// Fetched on FIRST open only. `open` still holds the pre-click value here, so
-// a falsy value means the browser is about to expand it.
-document.addEventListener("click", e => {
-  const s = e.target.closest(".hist-full > summary");
-  if (!s) return;
-  const det = s.parentElement;
-  if (!det.open && !det._loaded) {
-    det._loaded = true;
-    fillFullHistory(det.dataset.histfull, det.querySelector(".hist-body"));
-  }
-});
-
-// Remembered across re-renders, which otherwise collapse it under the rep.
-document.addEventListener("click", e => {
-  const s = e.target.closest(".log-out > summary");
-  if (!s) return;
-  const grid = s.parentElement.querySelector("[data-card-outcome]");
-  if (!grid) return;
-  const id = String(grid.dataset.cardOutcome);
-  // `open` still holds the PRE-click value; the browser flips it afterwards.
-  if (s.parentElement.open) cardOutcomeOpen.delete(id); else cardOutcomeOpen.add(id);
-});
-
-/* An outcome logged from the card rather than from a session.
- *
- * DELIBERATELY DOES NOT TOUCH THE QUEUE. No advance, no requeue: there is no
- * cursor here to move, and a "Call back" from a card the rep opened by
- * searching should not silently reorder a list they are not working.
- *
- * It DOES fail loudly. This is a disposition -- the one thing in the whole
- * application a human authored and nothing can regenerate -- so a failed write
- * says so on the card instead of leaving a pressed button looking successful.
- */
-document.addEventListener("click", async e => {
-  const b = e.target.closest("[data-card-out]");
-  if (!b) return;
-  const grid = b.closest("[data-card-outcome]");
-  const crd = String(grid.dataset.cardOutcome);
-  const disposition = b.dataset.cardOut;
-  const c = contactFor(crd);
-  const name = advisorDisplayName(crd)
-    || document.getElementById("firmOverviewName")?.textContent || "";
-  if (!Dial.confirmGrave(disposition, { name, unconfirmed: !!(c && c.t === "review") })) return;
-
-  const det = b.closest(".log-out");
-  const slot = det.parentElement.querySelector(".card-out-note");
-  // Read from the DOM too: a rep can finish typing and hit an outcome before the
-  // input event lands.
-  const box = det.querySelector("#cardNote");
-  const note = (box ? box.value : cardNote).trim();
-  [...grid.children].forEach(x => { x.disabled = true; });
-  try {
-    const res = await Dial.log({
-      email: (c && c.e) || '',
-      crd, name, firm: (c && c.cn) || "", phone: (c && c.w) || "",
-      phoneKind: (c && c.wk) || "", disposition, note, purpose: cardPurpose,
-      kind: "outcome",
-    });
-    [...grid.children].forEach(x => x.classList.toggle("on", x === b));
-    slot.className = "card-out-note";
-    slot.textContent = Dial.actNotice(res.act)
-      || `Logged: ${Dial.outcomeLabel(disposition)}.`;
-    // COLLAPSE, on success only. Off-queue there is no next person to move to,
-    // so nothing else changes on screen -- and an outcome grid left standing
-    // open reads as "that did not take", which is how the same call gets logged
-    // twice. The confirmation line above stays visible under the closed
-    // summary -- it is a sibling of the block, not a child -- so the
-    // acknowledgement survives the collapse.
-    cardNote = "";
-    cardPurpose = "";
-    cardOutcomeOpen.delete(crd);
-    if (box) box.value = "";
-    det.open = false;
-  } catch (err) {
-    slot.className = "card-out-note bad";
-    slot.textContent = /saved/i.test(err.message) ? err.message
-                                                  : `${err.message} Nothing was saved.`;
-  } finally {
-    [...grid.children].forEach(x => { x.disabled = false; });
-  }
 });
 
 /* ============================ the dialer ================================= *
@@ -4347,12 +4119,15 @@ function queueActionKey(value){
  * here. Server additions are intersected with that table: an unknown action
  * must not turn into a destructive button merely because one client is old. */
 function queueActions(entry){
-  const allowed = QUEUE_ACTIONS[entry.reason] || [];
+  const allowed = entry.reason === "phone_review" ? ["review_phone"] : QUEUE_ACTIONS[entry.reason] || [];
   if (!Array.isArray(entry.actions)) return allowed;
   return [...new Set(entry.actions.map(queueActionKey).filter(a => allowed.includes(a)))];
 }
 
 function queueActionHtml(action, entry, label){
+  if (action === "review_phone") return `<button type="button" class="wq-act"
+    data-wq-action="review_phone" data-wq-crd="${esc(entry.advisorCrd)}"
+    data-wq-review="${esc(entry.reviewId)}">Mark number reviewed</button>`;
   if (action === "reconnect_mailbox") return `<button type="button" class="wq-act"
       data-wq-action="reconnect_mailbox" aria-label="Reconnect ${esc(label)}">Reconnect</button>`;
   if (action === "review_follow_up") return `<button type="button" class="wq-act"
@@ -4398,12 +4173,12 @@ function queueRowHtml(entry){
   const when = entry.lastReplyAt || entry.lastActivityAt;
   const name = advisorRow(entry.advisorCrd);
   const fallback = name && name[1] ? name[1] : (entry.advisorEmail || entry.advisorCrd);
-  const label = advisorDisplayName(entry.advisorCrd, fallback) || fallback;
+  const label = entry.advisorName || advisorDisplayName(entry.advisorCrd, fallback) || fallback;
   return `<li class="wq-row" data-wq-crd="${esc(entry.advisorCrd)}">
       <button type="button" class="wq-name" data-wq-action="open"
         data-wq-crd="${esc(entry.advisorCrd)}" aria-label="Open ${esc(label)}">${esc(label)}</button>
       ${personActionButton(entry.advisorCrd, label)}
-      <span class="wq-why wq-${esc(entry.reason)}">${esc(entry.reasonLabel)}</span>
+      <span class="wq-why wq-${esc(entry.reason)}">${esc(entry.reasonLabel)}${entry.reason === "phone_review" ? " · " + esc(entry.detail) : ""}</span>
       <span class="wq-when">${esc(when ? fmtDate(when) : "")}</span>
       <span class="wq-acts">${queueActions(entry)
         .map(action => queueActionHtml(action, entry, label)).join("")}</span></li>`;
@@ -4568,7 +4343,8 @@ async function openWorkQueue(){
       // c.cs is the CRM's state for this contact. The pin's own state is
       // unavailable here by definition -- the pin is not loaded, which is the
       // whole reason we are switching.
-      await openAdvisorAnywhere(crd, c.cs || "");
+      if (ActAddresses.isContactKey(crd)) await ActAddresses.openByKey(crd).catch(error => window.alert(error.message));
+      else await openAdvisorAnywhere(crd, c.cs || "");
       return;
     }
     if (action === "follow_up"){
@@ -4581,8 +4357,8 @@ async function openWorkQueue(){
       openFollowUp(crd, name);
       return;
     }
-    const payload = action === "snooze"
-      ? { op: "queue_snooze", crd: act.dataset.wqCrd, days: Number(act.dataset.wqDays || 30) }
+    const payload = action === "review_phone" ? { op:"resolve_phone_review", reviewId:act.dataset.wqReview }
+      : action === "snooze" ? { op: "queue_snooze", crd: act.dataset.wqCrd, days: Number(act.dataset.wqDays || 30) }
       : action === "dismiss_bounce"
         ? { op: "queue_dismiss_bounce", crd: act.dataset.wqCrd }
         : action === "mark_reviewed" || action === "done"
@@ -4593,7 +4369,7 @@ async function openWorkQueue(){
       const rowButtons = act.closest(".wq-row").querySelectorAll("button");
       rowButtons.forEach(button => { button.disabled = true; });
       try {
-        const r = await fetch("/api/email", { method: "POST",
+        const r = await fetch(action === "review_phone" ? "/api/log" : "/api/email", { method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload) });
         // Checked, because it was not: a 500 used to reload the list as though
@@ -4641,76 +4417,27 @@ function activityWhen(value){
     { hour: "numeric", minute: "2-digit" })}`;
 }
 
-function activityRow(entry, crd){
-  const arrow = entry.direction === "outbound" ? "→" : "←";
-  // A message this rep did not send cannot be opened by them: it lives in a
-  // colleague's mailbox and their delegated token does not reach it. The ROW is
-  // shown regardless, because "Kate already emailed them on Tuesday" is exactly
-  // what stops two reps working the same advisor in the same week.
-  const view = entry.mine && entry.id
-    ? `<button type="button" class="activity-view" data-activity-msg="${esc(entry.id)}"
-         data-activity-crd="${esc(crd)}">View</button>`
-    : `<span class="activity-elsewhere" title="This message is in another rep's mailbox.">—</span>`;
-  const flag = entry.ambiguous
-    ? ` <span class="activity-warn" title="Several advisors share this address, so this is not attributed to one person.">unattributed</span>`
-    : "";
-  return `<li class="activity-row activity-${esc(entry.direction)}">
-      <span class="activity-when">${esc(activityWhen(entry.occurredAt))}</span>
-      <span class="activity-what" title="${esc(entry.basis || "")}">${arrow} ${esc(entry.label)}${flag}</span>
-      <span class="activity-subject">${esc(entry.subject || "(no subject)")}</span>
-      ${view}</li>`;
-}
-
-function renderActivity(slot, data, crd){
-  /* One of our own people. Said plainly rather than shown as an empty list.
-   *
-   * These 18 are EIC's own registered reps, on the map because the SEC feed
-   * lists them. The timeline is firm-wide, so tracking them would let every rep
-   * read when their colleagues emailed each other -- so their addresses are
-   * excluded from the lookup entirely and nothing about their mail is recorded.
-   *
-   * An unexplained empty section looks like a bug and somebody would eventually
-   * try to fix it, which is why this says what it is. */
-  if (data.internal){
-    slot.innerHTML = `<p class="profile-empty">This is a colleague, not a prospect &mdash;
-      their email is not tracked here. Use Outlook.</p>`;
-    const act = slot.closest(".profile-section");
-    const btn = act && act.querySelector("[data-follow-open]");
-    if (btn) btn.closest(".profile-actions").hidden = true;
-    return;
-  }
-  if (!data.entries || !data.entries.length){
-    /* NOT "no activity". The sweep sees only connected mailboxes, only since it
-     * was switched on, and only addresses we hold for this advisor. Stating
-     * "none" would assert something we have not established, and a rep would
-     * reasonably act on it. */
-    slot.innerHTML = `<p class="profile-empty">No email activity recorded &mdash;
-      this is what has been observed, which is not the same as nothing having happened.</p>`;
-    return;
-  }
-  slot.innerHTML = `<ul class="activity-list">`
-    + data.entries.map(entry => activityRow(entry, crd)).join("")
-    + `</ul>`;
-}
-
 function loadActivity(crd){
-  const slot = document.getElementById("advisorActivity");
-  if (!slot || slot.dataset.for !== String(crd)) return;
-  const settle = (html) => {
-    // The rep may have opened another card while this was in flight. Drawing
-    // one advisor's correspondence into another advisor's panel would be a
-    // quiet, plausible, entirely wrong answer.
-    const now = document.getElementById("advisorActivity");
-    if (!now || now.dataset.for !== String(crd)) return null;
-    if (html) now.innerHTML = html;
-    return now;
-  };
-  fetch(`/api/email?op=activity&crd=${encodeURIComponent(crd)}`,
-        { headers: { Accept: "application/json" } })
-    .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
-    .then(data => { const slotNow = settle(null); if (slotNow) renderActivity(slotNow, data, crd); })
-    .catch(() => settle(`<p class="profile-empty">Email activity could not be loaded.</p>`));
+  ContactActivityView.refresh(document.getElementById("firmOverviewBody"), crd);
 }
+
+async function searchContactAttendees(query) {
+  const q = query.trim().toLowerCase();
+  await loadSearchManifest();
+  const first = shardSearch(q);
+  if (first.pending) await loadSearchShard(first.pending);
+  return shardSearch(q).rows.slice(0,8).map(row => ({
+    kind: "contact", id: String(row[0]), name: row[1], email: contactFor(row[0])?.e || "",
+  }));
+}
+
+ContactActivityView.setDefaults({
+  ownerEmail: owner => ContactActivityView.ownerEmail(owner, SALES_TERRITORY),
+  me: () => ({ id:ME?.userDetails, name:ME?.userDetails }),
+  search: searchContactAttendees, openMessage: showActivityMessage, followUp: openFollowUp,
+  confirmDnc: card => Dial.confirmGrave("do-not-call",{ name:card.name }),
+  didSuppress: () => { renderDialer(); },
+});
 
 // A confirmation resumed by email.js after a reload still refreshes the
 // visible relationship card. The event carries identifiers and status only.
@@ -10309,15 +10036,15 @@ function openAdvisorDetails(f, detailPush=true){
        </div>`
     : "";
   // Queued after the body is written, below.
-  const historyFor = p.id;
   const roleRows = elsewhereRoles.map(r =>
     `<button type="button" class="detail-row" data-firm-profile="${esc(r.firmCrd)}">` +
     `<span class="detail-row-main"><b>Also ${esc(r.title || "an owner")} at another firm</b>` +
     `<small>CRD ${esc(r.firmCrd)}${r.ctrl ? " · control person" : ""}</small></span>` +
     `<span class="detail-chevron">›</span></button>`).join("");
+  const contactMarkup = contactBlock(p);
   document.getElementById("firmOverviewBody").innerHTML = `
     ${ActAddresses.slot(p.id)}
-    ${contactBlock(p)}
+    ${contactMarkup}${contactMarkup.includes("data-contact-activity") ? "" : ContactActivityView.slot}
     ${barronsLine}
     ${forbesLine}
     ${roleLine}
@@ -10333,15 +10060,6 @@ function openAdvisorDetails(f, detailPush=true){
     <section class="profile-section"><h3>History${infoBox(
       "Current registration facts and registration history as filed with the SEC. Dates can differ by days from the advisor's actual start and finish.")}</h3>
       <div id="advisorHistory" data-for="${esc(p.id)}"><p class="profile-empty">Loading history…</p></div></section>
-    <section class="profile-section"><h3>Email activity${infoBox(
-      "Email observed between this firm and this advisor — sent from the emailer or from Outlook, and anything they sent back. "
-      + "It covers connected mailboxes only, and only since reply tracking was switched on, so an empty list means nothing has been observed rather than that nothing happened. "
-      + "A message can only be opened by the rep whose mailbox holds it.")}</h3>
-      <div id="advisorActivity" data-for="${esc(p.id)}"><p class="profile-empty">Loading email activity…</p></div>
-      <div class="profile-actions">
-        <button type="button" data-follow-open="${esc(p.id)}"
-          data-follow-name="${esc(p.n || "")}">Send a follow-up</button>
-      </div></section>
     ${p.g ? `<section class="profile-section"><h3>Designations</h3><p>${esc(p.g.split("|").join(", "))}</p></section>` : ""}
     <section class="profile-section"><h3>Disclosures${infoBox(
       "Categories as reported on Form ADV / BrokerCheck. A disclosure is not by itself a finding — open IAPD for the underlying event detail.")}</h3>
@@ -10362,9 +10080,19 @@ function openAdvisorDetails(f, detailPush=true){
       </div>
     </section>`;
   selectBuilding(buildingForRecord(at));
-  fillCardHistory(historyFor);
+  const activity = document.querySelector("#firmOverviewBody [data-contact-activity]");
+  const contact = contactFor(p.id);
+  const activityTeam = teamFor(contact) || practiceFor(contact);
+  ContactActivityView.mount(activity, { crd:p.id, name:contact?.n || p.n, email:contact?.e,
+    phone:contact?.wd || contact?.w || contact?.cd, teamName:activityTeam?.n,
+    team:(activityTeam?.m || []).filter(([id]) => String(id) !== String(p.id)).map(([id]) => {
+      const mate = contactFor(id);
+      return { kind:"contact", id:String(id), name:mate?.n || "CRD " + id, email:mate?.e || "" };
+    }),
+    reviewOwner:ContactActivityView.ownerEmail(contact?.o, SALES_TERRITORY),
+    confirmDnc: card => Dial.confirmGrave("do-not-call",{ name:card.name, unconfirmed:contact?.t === "review" }),
+  });
   historyShard(p.id).then(shard => renderAdvisorHistory(p, shard[String(p.id)]));
-  loadActivity(p.id);
   // the out-of-scope offices need the national index; fill them in when it
   // arrives rather than making the panel wait for it
   loadAdvisorIndex().then(() => {
