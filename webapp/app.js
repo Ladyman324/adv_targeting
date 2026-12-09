@@ -1304,8 +1304,10 @@ function teammateList(rec, selfId, heading){
   const rows = others.map(([id, st]) => {
     const t = contactFor(id);
     const name = t?.n || ("CRD " + id);
-    const role = t?.ti ? ` <span class="teammate-title">${esc(t.ti)}</span>` : "";
+    const role = t?.ti ? `<span class="teammate-title" title="${esc(t.ti)}">${esc(t.ti)}</span>` : "";
     const reach = t && REACHES_PERSON_KINDS.has(t.wk) ? ' <span class="teammate-dot" title="direct line on file">&#9679;</span>' : "";
+    const flags = flagGlyphs(id);
+    const status = reach || flags ? `<span class="teammate-status">${reach}${flags}</span>` : "";
     const total = teamBook([id])?.total || 0;
     const amount = ACT_ASSETS?.accounts
       ? `<strong class="teammate-assets${total > 0 ? "" : " none"}"
@@ -1315,7 +1317,7 @@ function teammateList(rec, selfId, heading){
     return `<li><div class="teammate-info">
         <button type="button" class="teammate" data-teammate="${esc(id)}"
           data-teammate-state="${esc(st || "")}" title="Show ${esc(name)} on the map">${esc(name)}</button>
-        ${personActionButton(id, name)}${role}${reach}</div>${amount}</li>`;
+        ${status}${role}</div><div class="teammate-actions">${amount}${personActionButton(id, name, false)}</div></li>`;
   });
   const missing = rec.sz ? rec.sz - 1 - others.length : 0;
   const label = `${others.length} teammate${others.length === 1 ? "" : "s"}`
@@ -1741,6 +1743,9 @@ function contactBlock(p){
   const practice = practiceFor(c);
   const roster = team || practice;
   const hasTeam = !!(team || c.tn);
+  const teamIds = (roster?.m || []).map(m => String(m[0]));
+  const teamAssets = hasTeam && teamIds.some(id => id !== String(p.id))
+    ? teamBook([p.id, ...teamIds]) : null;
   let assets = "";
   if (hasTeam){
     const size = roster?.sz > 1 ? ` &middot; ${roster.sz} people` : "";
@@ -1749,15 +1754,13 @@ function contactBlock(p){
     const named = site
       ? `<a class="contact-team-link" href="${esc(site)}" target="_blank" rel="noopener"
            title="Team website">${esc(name)}</a>`
-      : esc(name);
+      : `<span class="contact-team-name">${esc(name)}</span>`;
     const location = team?.c ? ` &middot; ${esc(team.c)}` : "";
-    const heading = `<span class="contact-team-label">Team</span> ${named}${location}${size}`;
+    const label = teamAssets ? "" : '<span class="contact-team-label">Team</span> ';
+    const heading = `${label}${named}${location}${size}`;
     assets = `<div class="contact-team">${teammateList(roster, p.id, heading)}</div>`;
   }
 
-  const teamIds = (roster?.m || []).map(m => String(m[0]));
-  const teamAssets = hasTeam && teamIds.some(id => id !== String(p.id))
-    ? teamBook([p.id, ...teamIds]) : null;
   if (teamAssets){
     const count = teamAssets.accounts;
     assets += contactProductRow("Team", teamAssets,
@@ -1851,7 +1854,7 @@ function contactBlock(p){
       <p class="contact-meta">${c.e ? mailtoLink(c.e, emailConfirmed, p.id) : ""}${c.wd
           ? ` &middot; ${esc(c.wd)}${c.wx ? esc(" ext. " + c.wx) : ""} <span class="phone-kind">${esc((PHONE_KIND[c.wk] || PHONE_KIND._).tip)}</span>`
           : ""}${c.cd ? ` &middot; ${esc(c.cd)} mobile` : ""}</p>
-      ${assets}${stateClash}${mover}
+      ${assets ? `<div class="contact-assets">${assets}</div>` : ""}${stateClash}${mover}
       <p class="contact-hist" data-card-hist="${esc(p.id)}"></p>
       <!-- The CRM's own record as well as ours. Collapsed and fetched only on
            open: it costs a round trip to Act!, and most views of a card want
@@ -1870,12 +1873,12 @@ function contactProductRow(label, book, note, warning = ""){
     `<span class="prod" title="${esc(amount > 0 ? detail + " · " + exactMoney(amount) : detail)}"><i>${name}</i>`
     + (amount > 0 ? `<b>${esc(money(amount))}</b>` : `<b class="none">&mdash;</b>`) + `</span>`;
   return `<section class="contact-products" aria-label="${label === "With EIC" ? "Individual" : label} EIC assets">
-    <span class="contact-team-label">${label}${warning}</span>
+    <span class="contact-team-label">${label}</span>
     ${line("All-Cap", book.acv, "All-Cap Value SMA")}
     ${line("Large-Cap", book.lcv, "Large-Cap Value SMA")}
     ${line("EICIX", book.mf, "EICIX mutual fund")}
     ${line("Mid-Cap", book.midcap || 0, "Mid-Cap / unallocated in ACT!")}
-    <small>${note}</small>
+    <small>${warning}${note}</small>
   </section>`;
 }
 
