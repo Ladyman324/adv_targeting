@@ -338,8 +338,6 @@ body{
 .mates>summary{cursor:pointer; color:var(--accent); font-weight:650; font-size:13px;
   list-style:none}
 .mates>summary::-webkit-details-marker{display:none}
-.mates>summary::after{content:" +"; color:var(--muted)}
-.mates[open]>summary::after{content:" 2"; color:var(--muted)}
 .mates ul{margin:8px 0 0; padding:0 0 0 10px; list-style:none;
   border-left:1px solid var(--hair)}
 .mates li{display:flex; align-items:baseline; gap:7px; flex-wrap:wrap;

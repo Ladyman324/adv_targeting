@@ -21,15 +21,51 @@ const timestamp = value => Date.parse(value || "") || 0;
 const error = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const isInternal = value => /^[^@\s]+@eicatlanta\.com$/i.test(value);
 
+const DAY_MS = 86400000;
+const MEETING_LOOKBACK_DAYS = 14;
+const ACTIVITY_TIME_ZONE = "America/New_York";
+
+function isoDay(at, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(at);
+  const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return value.year + "-" + value.month + "-" + value.day;
+}
+
+function occurrenceDate(body, kind, now) {
+  if (body.occurredOn !== undefined) {
+    const day = text(body.occurredOn, 20);
+    // The calendar day drives display. This stable timestamp is used for sorting and storage.
+    const at = Date.parse(day + "T12:00:00Z");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(at)
+        || new Date(at).toISOString().slice(0, 10) !== day)
+      throw error("Enter a valid activity date.");
+    let today;
+    try { today = isoDay(now, text(body.timeZone, 80) || ACTIVITY_TIME_ZONE); }
+    catch { throw error("Enter a valid activity time zone."); }
+    if (day > today) throw error("Choose a date on or before today.");
+    if (kind === "meeting" && Date.parse(today) - Date.parse(day) > MEETING_LOOKBACK_DAYS * DAY_MS)
+      throw error("Meetings can only be logged for the past 14 days.");
+    return { at: new Date(at).toISOString(), occurredOn: day };
+  }
+  const at = timestamp(body.occurredAt);
+  if (!at || at > now + 60000) throw error("Enter a valid time for an activity that already happened.");
+  // Older clients still submit a timestamp. Apply the same calendar limit in EIC's time zone.
+  if (kind === "meeting" && Date.parse(isoDay(now, ACTIVITY_TIME_ZONE)) -
+      Date.parse(isoDay(at, ACTIVITY_TIME_ZONE)) > MEETING_LOOKBACK_DAYS * DAY_MS)
+    throw error("Meetings can only be logged for the past 14 days.");
+  return { at: new Date(at).toISOString() };
+}
+
 function validate(who, body, now = Date.now()) {
   const id = text(body.id);
   const key = text(body.crd);
   const kind = text(body.activityType);
   const result = text(body.result);
-  const at = timestamp(body.occurredAt);
   if (!UUID.test(id) || !CONTACT.test(key) || !["call", "meeting"].includes(kind))
     throw error("Choose a contact and a call or meeting.");
-  if (!at || at > now + 60000) throw error("Enter a valid time for an activity that already happened.");
+  const occurrence = occurrenceDate(body, kind, now);
   if (kind === "meeting" ? result !== "" : !Object.hasOwn(RESULTS, result) || result === "attempted" || result === "gatekeeper")
     throw error("Choose a valid call result.");
   if (result === "do-not-call" && body.confirmedDoNotCall !== true)
@@ -50,17 +86,19 @@ function validate(who, body, now = Date.now()) {
     const known = type === "contact" && directory.isContactKey(id) ? directory.get(id) : null;
     if (directory.isContactKey(id) && !known) throw error("This ACT! contact is no longer available.");
     attendees.set(type + ":" + id.toLowerCase(), { kind: type, id: id.toLowerCase(),
-      name: text(known?.name || candidate.name || id), email: email(known?.email || candidate.email) });
+      name: text(type === "internal_user" ? act.activityStaffName(id, candidate.name || id)
+        : known?.name || candidate.name || id),
+      email: email(known?.email || candidate.email) });
   }
   const card = directory.isContactKey(key) ? directory.get(key) : null;
   if (directory.isContactKey(key) && !card) throw error("This ACT! contact is no longer available.");
   attendees.set("contact:" + key, { kind: "contact", id: key, name: text(card?.name || body.name || key),
     email: email(card?.email || body.email) });
   const me = email(who.name);
-  if (isInternal(me)) attendees.set("internal_user:" + me, { kind: "internal_user", id: me, name: me });
+  if (isInternal(me)) attendees.set("internal_user:" + me, { kind: "internal_user", id: me, name: act.activityStaffName(me) });
   const owner = email(body.reviewOwner);
   const reviewOwner = isInternal(owner) ? owner : me;
-  return { id, key, kind, result, reviewOwner, at: new Date(at).toISOString(),
+  return { id, key, kind, result, reviewOwner, ...occurrence,
     products: [...new Set(body.products)], attendees: [...attendees.values()], note: text(body.note, 4000), phone,
     source: body.source === "dialer_prompt" && kind === "call" ? "dialer_prompt" : "manual" };
 }
@@ -95,7 +133,14 @@ async function save(who, body, deps = { store, act }) {
   } catch (e) {
     if (e.statusCode !== 409) throw e;
     const saved = await getOptional(client, who.id, record.rowKey);
-    if (!saved || saved.data !== record.data) throw error("This activity ID was already used. Close the form and try again.", 409);
+    if (!saved) throw error("This activity ID was already used. Close the form and try again.", 409);
+    const previous = JSON.parse(saved.data);
+    // Older clients saved the EIC login or formal ACT! name on the same attendee.
+    for (const person of previous.attendees) {
+      if (person.kind === "internal_user") person.name = act.activityStaffName(person.id, person.name);
+    }
+    if (JSON.stringify(previous) !== record.data)
+      throw error("This activity ID was already used. Close the form and try again.", 409);
     const dnc = activity.result === "do-not-call" ? await deps.store.ensureActivityDnc(who, activity) : null;
     return { activity: decode(saved), dnc };
   }
@@ -132,15 +177,18 @@ async function recordsFor(key, limit, st) {
 function legacyRow(row) {
   if (row.kind !== "outcome" || row.disposition === "skipped") return null;
   return { id: "call:" + row.partitionKey + ":" + row.rowKey, kind: "call", at: row.atUtc,
-    label: RESULTS[row.disposition] || row.disposition || "Logged call", by: row.userName,
+    label: RESULTS[row.disposition] || row.disposition || "Logged call", by: act.activityStaffName(row.userName),
     note: row.note, legacyTag: row.purpose, source: "Map", status: row.actStatus };
 }
 
 function cardRow(activity, contactKey) {
-  return { id: "activity:" + activity.id, kind: activity.kind, at: activity.at, by: activity.by,
+  return { id: "activity:" + activity.id, kind: activity.kind, at: activity.at,
+    occurredOn: activity.occurredOn, by: act.activityStaffName(activity.by),
     label: activity.kind === "meeting" ? "Meeting held" : RESULTS[activity.result],
     note: activity.note, products: activity.products, source: "Map", status: activity.syncStatus,
-    attendees: activity.attendees.map(({ id, kind, name }) => ({ id, kind, name })),
+    attendees: activity.attendees.map(({ id, kind, name }) => ({
+      id, kind, name: kind === "internal_user" ? act.activityStaffName(id, name) : name,
+    })),
     phoneReview: activity.result === "wrong-number" && activity.key === contactKey ? activity.phone : "" };
 }
 
@@ -160,7 +208,7 @@ function merge(contactKey, records, calls, crm, messages) {
       continue;
     }
     const automated = ["auto_reply", "bounce"].includes(msg.classification);
-    const display = { id: k, kind: "email", at: msg.occurredAt, by: msg.who, note: msg.subject,
+    const display = { id: k, kind: "email", at: msg.occurredAt, by: act.activityStaffName(msg.who), note: msg.subject,
       label: msg.label, source: "Outlook", automated, direction: msg.direction,
       messageId: msg.mine ? msg.id : "", canReply: msg.mine && !!msg.id && msg.direction === "inbound" && !automated };
     exactMail.set(k, display);
@@ -180,7 +228,7 @@ function merge(contactKey, records, calls, crm, messages) {
     if (/^e-?mail\b/i.test(type)) kind = "email";
     else if (/^call\b/i.test(type)) kind = "call";
     else if (/^(?:meeting|appointment)\b/i.test(type)) kind = "meeting";
-    rows.push({ id: "act:" + id, kind, at: h.at, label: type || "ACT! history", by: h.who,
+    rows.push({ id: "act:" + id, kind, at: h.at, label: type || "ACT! history", by: act.activityStaffName(h.who),
       note: [h.subject, details.replace(EMAIL_MARKER, "").replace(LOG_MARKER, "")].filter(Boolean).join("\n"),
       source: "ACT!" });
   }
@@ -198,7 +246,7 @@ async function timeline(who, key, full, deps = { store, act, mail }) {
   const partial = result.some(r => r.status === "rejected") || (!crm?.ok && !["off", "no-contact"].includes(crm?.why));
   const rows = merge(key, saved || [], calls || [], crm?.events || [], emails?.entries || []);
   const meaningful = rows.filter(row => !row.automated && row.kind !== "other");
-  return { rows: full ? rows : meaningful.slice(0, 3), last: meaningful[0]?.at || "", partial };
+  return { rows: full ? rows : meaningful.slice(0, 3), last: meaningful[0]?.at || "", lastDay: meaningful[0]?.occurredOn || "", partial };
 }
 
 async function recentCalls(who, team, deps = store) {

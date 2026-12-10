@@ -2,10 +2,10 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { save, merge, validate } = require("../shared/contact-activity");
-const { logContactActivity } = require("../shared/act");
+const { activityStaffName, logContactActivity } = require("../shared/act");
 
 const user = { id:"rep-1",name:"rep@eicatlanta.com" };
-const date = "2026-11-16T17:45:12Z";
+const date = new Date().toISOString();
 const draft = (overrides = {}) => ({ id:"12345678-1234-4234-9234-123456789abc", crd:"1234567",
   activityType:"meeting", result:"", occurredAt:date, name:"Alex Advisor", note:"Reviewed mandate",
   products:["ACV","EICIX"], attendees:[{ kind:"contact",id:"7654321",name:"River Advisor" }], ...overrides });
@@ -36,15 +36,21 @@ test("one durable meeting is shared with every attendee and mirrors only once on
   let mirrors = 0;
   const deps = { store:{ contactActivityTable:async () => table },
     act:{ logContactActivity:async () => { mirrors++; return { status:"written",historyIds:["act-meeting"] }; } } };
-  const first = await save(user,draft(),deps);
-  const second = await save(user,draft(),deps);
-  assert.deepEqual(first, second);
+  const staff = { ...user, name:"bladyman@eicatlanta.com" };
+  const first = await save(staff,draft(),deps);
+  const stored = [...table.data.values()].find(row => row.rowKey.startsWith("activity-"));
+  const previous = JSON.parse(stored.data);
+  previous.attendees.find(person => person.kind === "internal_user").name = staff.name;
+  stored.data = JSON.stringify(previous);
+  const second = await save(staff,draft(),deps);
+  assert.equal(second.activity.id, first.activity.id);
+  assert.equal(second.activity.syncStatus, "written");
   assert.equal(mirrors,1);
   assert.equal(table.data.size,3);
   const refs = [...table.data.values()].filter(row => row.contactKey);
   assert.deepEqual(refs.map(row => row.contactKey).sort(),["1234567","7654321"]);
   assert.equal(refs[0].activityKey,refs[1].activityKey);
-  await assert.rejects(save(user,draft({ note:"changed" }),deps), /already used/);
+  await assert.rejects(save(staff,draft({ note:"changed" }),deps), /already used/);
 });
 
 test("do-not-call requires explicit confirmation, and Wrong number requires an actual number", () => {
@@ -74,6 +80,7 @@ test("ACT! Meeting Held uses the live catalog result, preserves time, and verifi
   const historyId = "history-1";
   const activity = validate(user,draft());
   const activities = [];
+  let historyStart;
   const request = async (method,path,body) => {
     activities.push({ method,path,body });
     if (path==="api/task-types") return [{ id:21,name:"Meeting" }];
@@ -81,18 +88,52 @@ test("ACT! Meeting Held uses the live catalog result, preserves time, and verifi
     if (method==="POST") return { id:"task-1" };
     if (method==="PUT") return {};
     if (path.endsWith("/history")) return [{ id:historyId, historyType:{ id:33 }, recordManager:"Rep",
-      details:"AdvisorMapActivity:"+activity.id }];
+      startTime:historyStart, details:"AdvisorMapActivity:"+activity.id }];
     throw Error(path);
   };
   const deps = { request, configured:() => true, activityTarget:async attendee => "valid-" + attendee.id,
     userIdFor:async () => ({ id:"rep",name:"Rep" }) };
   assert.deepEqual(await logContactActivity(user,activity,deps),{ status:"written",historyIds:[historyId] });
   const task = activities.find(c => c.method==="POST").body;
-  assert.equal(task.startTime,"2026-11-16T17:45:12.000Z");
+  assert.equal(task.startTime,date);
   assert.equal(task.activityTypeId,21);
   assert.equal(task.contacts.length,2);
   assert.deepEqual(activities.find(c => c.method==="PUT").body.result,{ id:33,name:"Meeting Held" });
   assert.equal(activities.filter(c=>c.path.endsWith("/history")).length,2);
+
+  activities.length = 0;
+  const day = activity.at.slice(0,10);
+  historyStart = day + "T00:00:00Z";
+  const timeless = { ...activity, at:day + "T12:00:00.000Z", occurredOn:day };
+  assert.equal((await logContactActivity(user,timeless,deps)).status,"written");
+  assert.equal(activities.find(c => c.method==="POST").body.isTimeless,true);
+});
+
+test("date-only meetings allow the last fourteen calendar days and reject older and future dates", () => {
+  const now = Date.parse("2026-11-02T04:30:00Z"); // November 1 in California after the DST change.
+  const day = occurredOn => draft({ occurredOn, timeZone:"America/Los_Angeles" });
+  const boundary = validate(user,day("2026-10-18"),now);
+  assert.equal(boundary.occurredOn,"2026-10-18");
+  assert.equal(boundary.at,"2026-10-18T12:00:00.000Z");
+  assert.equal(validate(user,day("2026-11-01"),now).occurredOn,"2026-11-01");
+  assert.throws(() => validate(user,day("2026-10-17"),now), /past 14 days/);
+  assert.throws(() => validate(user,day("2026-11-02"),now), /on or before today/);
+  assert.throws(() => validate(user,day("2026-02-30"),now), /valid activity date/);
+  assert.throws(() => validate(user,draft({ occurredAt:"2026-10-17T18:00:00Z" }),now), /past 14 days/);
+  assert.equal(validate(user,{ ...day("2026-10-17"), activityType:"call",result:"connected" },now).occurredOn,"2026-10-17");
+});
+
+test("known EIC users use preferred staff names in the activity and history", () => {
+  const staff = { id:"rep-1",name:"bladyman@eicatlanta.com" };
+  const activity = validate(staff,draft({ attendees: [
+    { kind:"internal_user",id:"dmckinney@eicatlanta.com",name:"Mr. Dennis McKinney" },
+  ] }));
+  assert.equal(activityStaffName("bladyman"),"Bo Ladyman");
+  assert.equal(activityStaffName("Dr. Alex Example"),"Alex Example");
+  assert.deepEqual(activity.attendees.filter(a => a.kind === "internal_user").map(a => a.name),
+    ["Dennis McKinney","Bo Ladyman"]);
+  const rows = merge("1234567",[{ ...activity, by:staff.name }],[],[],[]);
+  assert.equal(rows[0].by,"Bo Ladyman");
 });
 
 test("ACT! unknown meeting result leaves both the calendar and history untouched", async () => {

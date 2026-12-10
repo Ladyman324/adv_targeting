@@ -691,13 +691,9 @@ body.scope-pending #map{cursor:progress}
   border:1px solid color-mix(in srgb,var(--m-low) 45%,transparent);
   background:color-mix(in srgb,var(--m-low) 12%,transparent)}
 
-/* ---- contact panel ----
-   Sits at the top of the advisor card because it is the action, not a detail.
-   Uses the accent, which is this app's "do something" colour, unlike the
-   ranking and ownership badges that only report a fact. */
+/* ---- contact panel ---- */
 .contact-panel{margin:0 0 14px;padding:10px 12px;border-radius:11px;
-  border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);
-  background:color-mix(in srgb,var(--accent) 10%,transparent)}
+  border:1px solid var(--hair);background:var(--panel)}
 .contact-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .contact-list-actions{display:inline-flex;align-items:center;gap:3px;flex:none}
 .contact-list-actions .person-quick{margin:0}
@@ -725,9 +721,9 @@ body.scope-pending #map{cursor:progress}
 .contact-btn-link{background:transparent;color:var(--muted);
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--muted) 35%,transparent)}
 .contact-btn-link:hover{color:var(--ink)}
-.contact-team-line{display:flex;align-items:baseline;justify-content:space-between;gap:4px 8px;flex-wrap:wrap}
-.contact-team-heading{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
-.teammates>summary{cursor:pointer;list-style:none}
+.contact-team-line{display:flex;align-items:baseline;gap:4px 6px}
+.contact-team-heading{min-width:0;overflow-wrap:anywhere}
+.teammates>summary{cursor:pointer;list-style:none;width:fit-content;color:var(--accent);font-weight:650}
 .teammates>summary::-webkit-details-marker{display:none}
 .teammates-count{color:var(--accent);font-weight:650;font-size:10.5px;letter-spacing:.02em}
 .teammates-count::after{content:" +";color:var(--muted)}

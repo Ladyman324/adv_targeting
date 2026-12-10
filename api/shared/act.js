@@ -493,7 +493,7 @@ async function logContactActivity(who, entry, deps = {
   const task = await request("POST", "api/organizers/" + encodeURIComponent(rep.id) + "/tasks", {
     subject, details, ...times, scheduledForId: rep.id, scheduledFor: rep.name,
     activityTypeId: resultInfo.type, contacts: linked.map(id => ({ id })),
-    isPrivate: false, isTimeless: false,
+    isPrivate: false, isTimeless: Boolean(entry.occurredOn),
   });
   const taskId = (task && task.id) || (typeof task === "string" ? task : "");
   if (!taskId) return { status: "needs-review" };
@@ -515,7 +515,9 @@ async function logContactActivity(who, entry, deps = {
       : addressKey(resultName) === addressKey(resultInfo.result.name);
     const sameManager = addressKey(row.recordManager) === addressKey(rep.name);
     const started = Date.parse(row.startTime || "");
-    const sameTime = !Number.isFinite(started) || Math.abs(started - when.getTime()) < 60000;
+    const sameTime = !Number.isFinite(started) || (entry.occurredOn
+      ? new Date(started).toISOString().slice(0, 10) === entry.occurredOn
+      : Math.abs(started - when.getTime()) < 60000);
     return !sameResult || !sameManager || !sameTime;
   });
   if (mismatches.length) return { status: "needs-review" };
@@ -523,14 +525,33 @@ async function logContactActivity(who, entry, deps = {
   return { status: linked.length === attendees.length ? "written" : "partial", historyIds: ids };
 }
 
+const staffNames = new Map();
+for (const person of Object.values(require("./signature-photos/seed.json").photos)) {
+  for (const address of person.emails || []) {
+    const id = addressKey(address);
+    staffNames.set(id, person.name);
+    staffNames.set(id.split("@")[0], person.name);
+  }
+}
+
+function activityStaffName(value, fallback = value) {
+  return staffNames.get(addressKey(value))
+    || String(fallback || "").trim().replace(/^(?:mr|mrs|ms|miss|dr|prof)\.?\s+/i, "");
+}
+
 async function activityStaff() {
   if (!configured()) return [];
   const users = readRows(await call("GET", "api/users"));
   return users.flatMap(user => {
     if (!user || user.isActive === false) return [];
-    const id = [user.username, user.userName, user.email, user.loginName].map(addressKey)
-      .find(value => /^[^@\s]+@eicatlanta\.com$/.test(value));
-    return id ? [{ kind: "internal_user", id, name: user.displayName || user.fullName || id }] : [];
+    const emails = [user.username, user.userName, user.email, user.loginName].map(addressKey)
+      .filter(value => /^[^@\s]+@eicatlanta\.com$/.test(value));
+    if (!emails.length) return [];
+    const preferred = emails.find(address => staffNames.has(address));
+    const formal = user.displayName || user.fullName || "";
+    const name = preferred ? staffNames.get(preferred) : activityStaffName(formal) || emails[0];
+    return [{ kind: "internal_user", id: emails[0], name,
+      aliases: [...new Set([formal, user.fullName, ...emails].filter(Boolean))] }];
   });
 }
 
@@ -1059,7 +1080,7 @@ async function addContact(crd, draft) {
   return call("GET", "api/contacts/" + encodeURIComponent(id), undefined, 0, 20000);
 }
 
-module.exports = { configured, logContactActivity, activityStaff, logCall, logEmail, historyFor, diagnose, contactStatus,
+module.exports = { configured, logContactActivity, activityStaff, activityStaffName, logCall, logEmail, historyFor, diagnose, contactStatus,
   markDoNotEmail, markHardBounce, actFields, actContact, setMailCode, MAIL_CODE_RANK,
   addressRecord, findContactDuplicates, addContact,
                    RESULTS, PURPOSES };

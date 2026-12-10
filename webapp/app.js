@@ -1309,7 +1309,7 @@ function teammateList(rec, selfId, heading){
           data-teammate-state="${esc(st || "")}" title="Show ${esc(name)} on the map">${esc(name)}</button>
         ${status}${role}</div><div class="teammate-actions">${amount}${personActionButton(id, name, false)}</div></li>`;
   });
-  const website = rec.u ? `<li><a href="${esc(rec.u)}" target="_blank" rel="noopener">Team website</a></li>` : "";
+  const website = rec.u ? `<li><a class="team-website" href="${esc(rec.u)}" target="_blank" rel="noopener">Team website</a></li>` : "";
   return `<details class="teammates">
     <summary class="contact-team-line">${teamName}<span aria-hidden="true">&#8250;</span></summary>
     <ul>${website}${rows.join("")}</ul></details>`;

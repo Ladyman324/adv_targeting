@@ -52,7 +52,10 @@ module.exports = async function (context, req) {
     const who = store.identity(req);
 
     if (req.method === "GET") {
-      if (req.query?.staff === "1") return store.ok(context, { people: await actSync.activityStaff() });
+      if (req.query?.staff === "1") {
+        const people = await actSync.activityStaff().catch(() => null);
+        return store.ok(context, { people, self: { id: who.name, name: actSync.activityStaffName(who.name) } });
+      }
       if (req.query?.timeline === "1")
         return store.ok(context, await activities.timeline(who, String(req.query.crd || ""), req.query.full === "1"));
       const crd = (req.query && req.query.crd) || "";

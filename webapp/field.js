@@ -417,8 +417,9 @@ function teammateHtml(rec, selfCrd){
       : `<li><span class="mate-far">${label}</span>
            <span class="mate-sub">${esc(st || "")}</span></li>`;
   }).join("");
-  return `<details class="mates"><summary>${esc(rec.n || "Team")} (${rec.sz || others.length+1}) &#8250;</summary>
-      <ul>${items}</ul></details>`;
+  const website = rec.u ? `<li><a class="team-website" href="${esc(rec.u)}" target="_blank" rel="noopener">Team website</a></li>` : "";
+  return `<details class="mates"><summary>${esc(rec.n || "Team")} (${rec.sz || others.length+1}) <span aria-hidden="true">&#8250;</span></summary>
+      <ul>${website}${items}</ul></details>`;
 }
 
 function withEic(r, practice) {
