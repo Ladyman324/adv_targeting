@@ -2347,7 +2347,7 @@ def _act_lookup():
     """
     import pandas as pd                                   # noqa: PLC0415
     from collections import Counter                       # noqa: PLC0415
-    from build_act_lookup import activity_pairs             # noqa: PLC0415
+    from build_act_lookup import activity_pairs, crm_activity_routes, source_rows  # noqa: PLC0415
     from contact_provenance import sha256_file             # noqa: PLC0415
     from identity_schema import (IDENTITY_DIRNAME, LINKS_FILENAME,
                                  MANIFEST_FILENAME, content_hash)  # noqa: PLC0415
@@ -2392,6 +2392,14 @@ def _act_lookup():
     expected_activity = activity_pairs(manifest, expected)
     if artifact.get('activity_contacts') != expected_activity:
         problems.append('exact-email activity routes differ from pinned ACT/map inputs')
+
+    directory = artifact.get('crm_directory') or {'contacts': []}
+    expected_ids, expected_addresses = crm_activity_routes(directory, source_rows(manifest),
+                                                         read(contact_path)['advisors'])
+    if artifact.get('crm_contact_ids') != expected_ids or artifact.get('crm_contact_emails') != expected_addresses:
+        problems.append('ACT-only history routes differ from the pinned contact directory')
+    if set(expected_ids.values()).intersection(str(value).lower() for value in shipped.values()):
+        problems.append('an ACT-only history route is already linked to a CRD')
 
     return (not problems,
             f"{len(shipped):,} approved Act routes of {len(links):,} ledger rows; "
@@ -2808,31 +2816,17 @@ def _purposes():
             + ("; " + "; ".join(problems) if problems else ""))
 
 
-# ---------------------------------------------------------------------------
-# 36. Logging off-queue in the field view acknowledges the tap BEFORE the write
-#
-# THE BUG THIS ENCODES: the ad-hoc outcome block closed only once /api/log had
-# resolved, and that response is not fast -- the request writes to Table
-# Storage and then makes up to five sequential round trips to Act! before it
-# answers. So the rep tapped "Attempted" and nothing moved for a second or
-# more. The natural reading of a button that does nothing is that the tap
-# missed, and the natural response is to tap again, which is how one call
-# becomes two rows in the CRM.
-#
-# The acknowledgement is allowed to be optimistic; the SAVE is not. So this
-# checks both halves: the block closes before the request is issued, AND the
-# failure path puts it back.
-# ---------------------------------------------------------------------------
-@check("the field view acknowledges an off-queue outcome before awaiting the write")
+@check("the Activity card acknowledges a save and retains the form on failure")
 def _adhoc_ack():
-    src = text(WEB / "field.js")
-    body = src.split('const out = e.target.closest("[data-outcome]")', 1)[-1][:3000]
-    close_at = body.find("det.open = false")
-    log_at = body.find("Dial.log(")
-    reopens = "det.open = true" in body
-    ok = 0 <= close_at < log_at and reopens
-    return (ok, f"closes before the write={0 <= close_at < log_at}, "
-                f"reopens on failure={reopens}")
+    src = text(WEB / "contact-activity.js")
+    handler = src.split("async function save(", 1)[-1].split("function pick(", 1)[0]
+    pending = handler.find('showStatus("Saving ')
+    request = handler.find('await request("/api/log"')
+    close = handler.find("closeForm()")
+    retained = 'showStatus(error.message, true)' in handler and "renderForm()" in handler
+    ok = 0 <= pending < request < close and retained and "if (saving" in handler
+    return (ok, f"pending before write={0 <= pending < request}, "
+                f"closes on success={request < close}, displays failures={retained}")
 
 
 # ---------------------------------------------------------------------------
@@ -2968,7 +2962,7 @@ def _email_optin():
 @check("Act! history notes are parsed to plain text before display")
 def _crm_plaintext():
     src = text(WEB / "contact-activity.js")
-    body = src.split("function plainText(", 1)[-1].split("\\n  }", 1)[0]
+    body = src.split("function plainText(", 1)[-1].split("\n  }", 1)[0]
     renderer = src.split("function renderRows(", 1)[-1].split("function hint(", 1)[0]
     parsed = "DOMParser" in body
     strips_noise = "style" in body and "script" in body
