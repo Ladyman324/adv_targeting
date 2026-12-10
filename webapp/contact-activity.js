@@ -96,8 +96,10 @@
     return rows.map(row => {
       const date = new Date(row.at);
       const when = Number.isFinite(date.getTime()) ? dateText.format(date) + " · " + clockText.format(date) : "";
-      const meta = [when, nameBy(row.by)].filter(Boolean).join(" · ");
-      const type = row.kind === "call" ? "Call · " + row.label : row.label;
+      const by = row.source === "ACT!" ? plainText(row.by) : row.by;
+      const label = row.source === "ACT!" ? plainText(row.label) : row.label;
+      const meta = [when, nameBy(by)].filter(Boolean).join(" · ");
+      const type = row.kind === "call" ? "Call · " + label : label;
       const tags = [...(row.products || []), row.legacyTag, row.phoneReview && "Number reported: " + row.phone,
         row.kind === "email" && row.source.startsWith("Outlook") && "Auto-captured"].filter(Boolean);
       const note = row.source === "ACT!" ? plainText(row.note) : String(row.note || "");

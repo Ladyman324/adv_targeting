@@ -2617,56 +2617,22 @@ def _approved_recipient_registry():
             + ("; " + "; ".join(problems) if problems else ""))
 
 
-@check("both views can log an outcome off-queue, from the shared vocabulary")
+@check("desktop, field, and ACT-only cards share off-queue activity logging")
 def _offqueue():
-    """THE BUG THIS ENCODES: for months the desktop could only record an outcome
-    from inside a dialer session, while the field view could also do it from an
-    advisor's card. So the same rep doing the same thing got a CRM entry from
-    their phone and silence from their desk.
-
-    Nothing errored. The desktop simply had no button, which reads as an
-    unreliable sync rather than a missing feature -- and the instinct that
-    follows is to distrust the whole integration.
-
-    Two things are asserted. Each view has an off-queue outcome grid at all, and
-    each builds it from Dial.OUTCOMES rather than from a hand-written list --
-    because a literal list is how the two drift apart again, quietly, the next
-    time a button is added.
-    """
-    problems = []
-    views = {
-        # file, the marker for its off-queue grid, and the session-only one it
-        # must not be confused with.
-        "app.js":   ("data-card-outcome", "dialerSession"),
-        "field.js": ("data-crd", "sess-out"),
-    }
-    for fname, (marker, _session) in views.items():
-        src = text(WEB / fname)
-        block = src.split("outcomeBlock", 1)[-1] if fname == "app.js" else src
-        if marker not in src:
-            problems.append(f"{fname} has no off-queue outcome grid ({marker})")
-            continue
-        # The grid must be generated, not typed out.
-        near = src.split(marker, 1)[1][:600]
-        if "Dial.OUTCOMES" not in near:
-            problems.append(f"{fname}'s off-queue grid does not map Dial.OUTCOMES "
-                            f"-- a hand-written list will drift from the buttons")
-        if "log-out" not in src:
-            problems.append(f"{fname} does not wrap the grid in a collapsible "
-                            f"<details class='log-out'>")
-        del block
-
-    # An off-queue outcome must not move a queue the rep is not working.
-    app = text(WEB / "app.js")
-    handler = app.split("[data-card-out]", 1)[-1].split("\n});", 1)[0]
-    for bad in ("Dial.advance", "Dial.requeue"):
-        if bad in handler:
-            problems.append(f"the card outcome handler calls {bad}, which would "
-                            f"reorder a list the rep is not working")
-
-    return (not problems,
-            "app.js and field.js both log off-queue from Dial.OUTCOMES"
-            + ("; " + "; ".join(problems) if problems else ""))
+    """A call logged from a card is recorded without advancing a call queue."""
+    shared = text(WEB / "contact-activity.js")
+    server = text(API / "shared" / "contact-activity.js")
+    route = text(API / "log" / "index.js")
+    views = ("app.js", "field.js", "act-addresses.js")
+    mounted = all("ContactActivityView.mount" in text(WEB / name) for name in views)
+    loaded = all("contact-activity.js?v=" in text(WEB / name) for name in ("index.html", "field.html"))
+    actions = all(label in shared for label in ("Log call", "Log meeting", "How did the call go?"))
+    gate = ('body.op === "contact_activity"' in route and 'Object.hasOwn(RESULTS, result)' in server)
+    dnc = 'body.confirmedDoNotCall !== true' in server
+    queue_safe = not any(token in shared for token in ("Dial.advance(", "Dial.requeue(", "Dial.start("))
+    ok = mounted and loaded and actions and gate and dnc and queue_safe
+    return (ok, f"shared card={mounted}, versioned={loaded}, logging actions={actions}, "
+                f"server outcomes={gate}, suppression confirmation={dnc}, queue isolated={queue_safe}")
 
 
 @check("no syncable match disagrees with the SEC record on the first name")
@@ -3001,20 +2967,16 @@ def _email_optin():
 # ---------------------------------------------------------------------------
 @check("Act! history notes are parsed to plain text before display")
 def _crm_plaintext():
-    src = text(WEB / "dial.js")
-    body = src.split("function plainText(", 1)[-1].split("\n  }", 1)[0]
+    src = text(WEB / "contact-activity.js")
+    body = src.split("function plainText(", 1)[-1].split("\\n  }", 1)[0]
+    renderer = src.split("function renderRows(", 1)[-1].split("function hint(", 1)[0]
     parsed = "DOMParser" in body
-    # <style>/<script> hold text that is not content; textContent would return
-    # the CSS of a pasted Outlook signature verbatim.
     strips_noise = "style" in body and "script" in body
-    # Every field shown from a CRM row has to go through it, not just details.
-    desc = src.split("function describeHistory(", 1)[-1].split("\n    });", 1)[0]
-    covered = all(f"plainText(e.{f})" in desc for f in ("subject", "note", "who", "type"))
-    # And the views must still escape what comes back.
-    escaped = all("esc(r.text)" in text(WEB / f) for f in ("field.js", "app.js"))
+    covered = all(f"plainText(row.{name})" in renderer for name in ("note", "by", "label"))
+    escaped = all(f"escape({name})" in renderer for name in ("note", "meta", "type"))
     ok = parsed and strips_noise and covered and escaped
     return (ok, f"parser={parsed}, drops style/script={strips_noise}, "
-                f"all CRM fields cleaned={covered}, still escaped={escaped}")
+                f"CRM display fields cleaned={covered}, still escaped={escaped}")
 
 
 # ---------------------------------------------------------------------------
