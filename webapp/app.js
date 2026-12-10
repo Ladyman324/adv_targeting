@@ -4172,8 +4172,8 @@ function queueRowHtml(entry){
   }
   const when = entry.lastReplyAt || entry.lastActivityAt;
   const name = advisorRow(entry.advisorCrd);
-  const fallback = name && name[1] ? name[1] : (entry.advisorEmail || entry.advisorCrd);
-  const label = entry.advisorName || advisorDisplayName(entry.advisorCrd, fallback) || fallback;
+  const fallback = name && name[1] ? name[1] : (entry.advisorName || entry.advisorEmail || entry.advisorCrd);
+  const label = advisorDisplayName(entry.advisorCrd, fallback);
   return `<li class="wq-row" data-wq-crd="${esc(entry.advisorCrd)}">
       <button type="button" class="wq-name" data-wq-action="open"
         data-wq-crd="${esc(entry.advisorCrd)}" aria-label="Open ${esc(label)}">${esc(label)}</button>
