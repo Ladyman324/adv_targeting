@@ -1,7 +1,7 @@
 ﻿"use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { save, merge, validate } = require("../shared/contact-activity");
+const { save, merge, validate, recentColleagues, recentTeammates } = require("../shared/contact-activity");
 const { activityStaffName, logContactActivity } = require("../shared/act");
 
 const user = { id:"rep-1",name:"rep@eicatlanta.com" };
@@ -136,6 +136,53 @@ test("known EIC users use preferred staff names in the activity and history", ()
   assert.equal(rows[0].by,"Bo Ladyman");
 });
 
+test("the new form uses server save time and retries keep the first timestamp", async () => {
+  const now = Date.parse("2026-12-10T20:21:15Z");
+  const body = draft({ occurredAt:undefined });
+  assert.equal(validate(user,body,now).at,"2026-12-10T20:21:15.000Z");
+  const table = fakeTable();
+  let writes = 0;
+  const deps = { store:{ contactActivityTable:async () => table },
+    act:{ logContactActivity:async () => { writes++; return { status:"written" }; } } };
+  await save(user,body,deps);
+  const stored = [...table.data.values()].find(row => row.rowKey.startsWith("activity-"));
+  const old = { ...JSON.parse(stored.data), at:"2026-12-10T20:21:15.000Z" };
+  stored.data = JSON.stringify(old);
+  assert.equal((await save(user,body,deps)).activity.at,old.at);
+  assert.equal(writes,1);
+  await assert.rejects(save(user,{ ...body, note:"A different meeting" },deps), /already used/);
+});
+
+test("colleague suggestions use only the signed-in rep's saved attendee history", async () => {
+  const attendee = { kind:"internal_user",id:"dennis@eicatlanta.com" };
+  const self = { kind:"internal_user",id:user.name };
+  const external = { kind:"contact",id:"7654321" };
+  const rows = [
+    { loggedAt:"2026-12-09T20:00:00Z", data:JSON.stringify({ at:"2026-12-06T15:00:00Z", attendees:[attendee,self,external] }) },
+    { timestamp:"2026-12-10T17:00:00Z", data:JSON.stringify({ at:"2026-12-05T15:00:00Z", attendees:[attendee,self] }) },
+  ];
+  assert.deepEqual(await recentColleagues(user,{ contactActivityTable:async () => ({
+    async *listEntities({ queryOptions }) {
+      assert.match(queryOptions.filter,/PartitionKey eq 'rep-1'/);
+      assert.match(queryOptions.filter,/RowKey ge 'activity-'/);
+      yield* rows;
+    },
+  }) }),[[attendee.id,"2026-12-10T17:00:00.000Z"]]);
+});
+
+test("teammate suggestions use the latest meaningful entry in each existing timeline", async () => {
+  const asked = [];
+  const recent = await recentTeammates(user,["1234567","7654321","1234567"],async (who,key,full) => {
+    assert.equal(who,user);
+    assert.equal(full,false);
+    asked.push(key);
+    return { last:key === "1234567" ? date : "" };
+  });
+  assert.deepEqual(asked,["1234567","7654321"]);
+  assert.deepEqual(recent,[["1234567",date]]);
+  await assert.rejects(recentTeammates(user,["not-an-id"]),/valid teammates/);
+});
+
 test("ACT! unknown meeting result leaves both the calendar and history untouched", async () => {
   const request = async (method,path) => {
     assert.equal(method,"GET");
@@ -185,4 +232,19 @@ test("a confirmed do-not-call flag is available on retry without another ACT! hi
   assert.deepEqual((await save(user,entry,deps)).dnc,dnc);
   assert.equal(count,1);
   assert.equal(calls,2);
+});
+
+test("the unified timeline exposes email and ACT! subjects separately from note text", () => {
+  const rows = merge("1234567",[],[],[
+    { id:"crm-note", at:date, type:"Meeting Held", subject:"Portfolio review", details:"First line\nSecond line" },
+  ],[
+    { id:"email-note", occurredAt:date, direction:"outbound", label:"Email sent", subject:"Follow-up" },
+  ]);
+  const meeting = rows.find(row=>row.kind==="meeting");
+  const email = rows.find(row=>row.kind==="email");
+  assert.equal(meeting.subject,"Portfolio review");
+  assert.equal(meeting.noteBody,"First line\nSecond line");
+  assert.equal(meeting.note,"Portfolio review\nFirst line\nSecond line");
+  assert.equal(email.subject,"Follow-up");
+  assert.equal(email.note,"Follow-up");
 });

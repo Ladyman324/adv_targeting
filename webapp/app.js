@@ -4428,9 +4428,11 @@ async function searchContactAttendees(query) {
   await loadSearchManifest();
   const first = shardSearch(q);
   if (first.pending) await loadSearchShard(first.pending);
-  return shardSearch(q).rows.slice(0,8).map(row => ({
-    kind: "contact", id: String(row[0]), name: row[1], email: contactFor(row[0])?.e || "",
-  }));
+  return shardSearch(q).rows.slice(0,8).map(row => {
+    const contact = contactFor(row[0]);
+    return { kind:"contact", id:String(row[0]), name:advisorDisplayName(row[0], row[1]),
+      email:contact?.e || "", usedName:contact?.sal || "", subtitle:contact?.ti || searchFirm(row[2]) };
+  });
 }
 
 ContactActivityView.setDefaults({
@@ -10086,10 +10088,11 @@ function openAdvisorDetails(f, detailPush=true){
   const contact = contactFor(p.id);
   const activityTeam = teamFor(contact) || practiceFor(contact);
   ContactActivityView.mount(activity, { crd:p.id, name:contact?.n || p.n, email:contact?.e,
-    phone:contact?.wd || contact?.w || contact?.cd, teamName:activityTeam?.n,
+    usedName:contact?.sal, phone:contact?.wd || contact?.w || contact?.cd, teamName:activityTeam?.n,
     team:(activityTeam?.m || []).filter(([id]) => String(id) !== String(p.id)).map(([id]) => {
       const mate = contactFor(id);
-      return { kind:"contact", id:String(id), name:mate?.n || "CRD " + id, email:mate?.e || "" };
+      return { kind:"contact", id:String(id), name:mate?.n || "CRD " + id, email:mate?.e || "",
+        usedName:mate?.sal || "", subtitle:mate?.ti || mate?.cn || p.f };
     }),
     reviewOwner:ContactActivityView.ownerEmail(contact?.o, SALES_TERRITORY),
     confirmDnc: card => Dial.confirmGrave("do-not-call",{ name:card.name, unconfirmed:contact?.t === "review" }),

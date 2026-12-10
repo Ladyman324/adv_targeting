@@ -254,7 +254,7 @@
       <p class="act-result" role="status"></p>`;
     refreshAssetDisplay();
     root.ContactActivityView.mount(body.querySelector("[data-contact-activity]"), {
-      crd:key, name:contact.name, phone:contact.phone, email:contact.email, owner:contact.owner,
+      crd:key, name:contact.name, usedName:contact.greeting, phone:contact.phone, email:contact.email, owner:contact.owner,
       ...(contact.emailApproved ? {} : { followUp:null }),
     });
     const status = body.querySelector(".act-result");

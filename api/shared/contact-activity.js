@@ -34,6 +34,8 @@ function isoDay(at, timeZone) {
 }
 
 function occurrenceDate(body, kind, now) {
+  if (body.occurredOn === undefined && body.occurredAt === undefined)
+    return { at: new Date(now).toISOString(), automatic: true };
   if (body.occurredOn !== undefined) {
     const day = text(body.occurredOn, 20);
     // The calendar day drives display. This stable timestamp is used for sorting and storage.
@@ -117,7 +119,7 @@ async function save(who, body, deps = { store, act }) {
   const activity = validate(who, body);
   const client = await deps.store.contactActivityTable();
   const record = { partitionKey: who.id, rowKey: "activity-" + activity.id,
-    data: JSON.stringify(activity), by: who.name, syncStatus: "pending" };
+    data: JSON.stringify(activity), by: who.name, loggedAt: new Date().toISOString(), syncStatus: "pending" };
   const occurrence = String(9999999999999 - timestamp(activity.at)).padStart(13, "0");
   const refs = activity.attendees.filter(a => a.kind === "contact").map(a => ({
     partitionKey: who.id, rowKey: occurrence + "-" + activity.id + "-" + a.id,
@@ -135,6 +137,8 @@ async function save(who, body, deps = { store, act }) {
     const saved = await getOptional(client, who.id, record.rowKey);
     if (!saved) throw error("This activity ID was already used. Close the form and try again.", 409);
     const previous = JSON.parse(saved.data);
+    // Retrying an automatic save keeps the timestamp of the first durable write.
+    if (previous.automatic && activity.automatic) previous.at = activity.at;
     // Older clients saved the EIC login or formal ACT! name on the same attendee.
     for (const person of previous.attendees) {
       if (person.kind === "internal_user") person.name = act.activityStaffName(person.id, person.name);
@@ -208,7 +212,7 @@ function merge(contactKey, records, calls, crm, messages) {
       continue;
     }
     const automated = ["auto_reply", "bounce"].includes(msg.classification);
-    const display = { id: k, kind: "email", at: msg.occurredAt, by: act.activityStaffName(msg.who), note: msg.subject,
+    const display = { id: k, kind: "email", at: msg.occurredAt, by: act.activityStaffName(msg.who), note: msg.subject, subject: msg.subject,
       label: msg.label, source: "Outlook", automated, direction: msg.direction,
       messageId: msg.mine ? msg.id : "", canReply: msg.mine && !!msg.id && msg.direction === "inbound" && !automated };
     exactMail.set(k, display);
@@ -228,8 +232,9 @@ function merge(contactKey, records, calls, crm, messages) {
     if (/^e-?mail\b/i.test(type)) kind = "email";
     else if (/^call\b/i.test(type)) kind = "call";
     else if (/^(?:meeting|appointment)\b/i.test(type)) kind = "meeting";
+    const noteBody = details.replace(EMAIL_MARKER, "").replace(LOG_MARKER, "");
     rows.push({ id: "act:" + id, kind, at: h.at, label: type || "ACT! history", by: act.activityStaffName(h.who),
-      note: [h.subject, details.replace(EMAIL_MARKER, "").replace(LOG_MARKER, "")].filter(Boolean).join("\n"),
+      note: [h.subject, noteBody].filter(Boolean).join("\n"), subject: h.subject, noteBody,
       source: "ACT!" });
   }
   return rows.sort((a, b) => timestamp(b.at) - timestamp(a.at) || a.id.localeCompare(b.id));
@@ -263,6 +268,38 @@ async function recentCalls(who, team, deps = store) {
   return Array.from(best, ([id, [at, by]]) => team ? [id, at, by] : [id, at]);
 }
 
+async function recentColleagues(who, st = store) {
+  const client = await st.contactActivityTable();
+  const latest = new Map();
+  const me = email(who.name);
+  const filter = odata`PartitionKey eq ${who.id} and RowKey ge ${"activity-"} and RowKey lt ${"activity."}`;
+  for await (const row of client.listEntities({ queryOptions: { filter, select: ["data", "loggedAt", "Timestamp"] } })) {
+    const activity = JSON.parse(row.data);
+    const when = timestamp(row.loggedAt || row.timestamp || activity.at);
+    for (const person of activity.attendees) {
+      const id = email(person.id);
+      if (person.kind !== "internal_user" || !isInternal(id) || id === me || !when) continue;
+      if (when > (latest.get(id) || 0)) latest.set(id, when);
+    }
+  }
+  return Array.from(latest, ([id, when]) => [id, new Date(when).toISOString()]);
+}
+
+async function recentTeammates(who, keys, readTimeline = timeline) {
+  if (keys.length > 12 || keys.some(key => !CONTACT.test(key)))
+    throw error("Choose up to 12 valid teammates per request.");
+  const latest = [];
+  const batch = [...new Set(keys)];
+  for (let i = 0; i < batch.length; i += 4) {
+    const rows = await Promise.allSettled(batch.slice(i, i + 4).map(async key => {
+      const activity = await readTimeline(who, key, false);
+      return [key, activity.last];
+    }));
+    latest.push(...rows.filter(row => row.status === "fulfilled" && row.value[1]).map(row => row.value));
+  }
+  return latest;
+}
+
 async function reviewRows(who, st, id) {
   const account = email(who.name);
   if (!isInternal(account)) return [];
@@ -293,4 +330,4 @@ async function resolvePhoneReview(who, id, st = store) {
   return { ok: true };
 }
 
-module.exports = { save, timeline, recentCalls, merge, validate, phoneReviews, resolvePhoneReview };
+module.exports = { save, timeline, recentCalls, merge, validate, recentColleagues, recentTeammates, phoneReviews, resolvePhoneReview };

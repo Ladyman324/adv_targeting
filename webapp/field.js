@@ -560,6 +560,7 @@ function openSheet(r){
         ContactActivityView.setTeam(activityHost, (rec.m || [])
           .filter(([id]) => String(id) !== String(r[COL.crd])).map(([id,name]) => ({
             kind:"contact", id:String(id), name:name || "CRD " + id, email:rowByCrd(id)?.[COL.email] || "",
+            subtitle:rowByCrd(id)?.[COL.title] || rowByCrd(id)?.[COL.firm] || r[COL.firm],
           })));
       }
     });
@@ -2308,11 +2309,19 @@ async function searchFieldAttendees(query) {
   const local = [...TILE_CACHE.values()].flat()
     .filter(row => terms.every(term => String(row[COL.name]).toLowerCase().includes(term)))
     .slice(0,8).map(row => ({ kind:"contact", id:String(row[COL.crd]),
-      name:row[COL.name], email:row[COL.email] || "" }));
+      name:row[COL.name], email:row[COL.email] || "", subtitle:row[COL.title] || row[COL.firm] || "" }));
   const national = key ? (await loadShard(key)).filter(row => terms.every(term =>
     String(row[NAMES.C.name] + " " + (row[NAMES.C.alt] || "")).toLowerCase().includes(term)))
-    .slice(0,8).map(row => ({ kind:"contact", id:String(row[NAMES.C.crd]), name:row[NAMES.C.name] })) : [];
-  return [...new Map([...national, ...local].map(person=>[person.id,person])).values()].slice(0,8);
+    .slice(0,8) : [];
+  const near = new Map(local.map(person => [person.id, person]));
+  const matches = await Promise.all(national.map(async row => {
+    const id = String(row[NAMES.C.crd]);
+    if (near.has(id)) return near.get(id);
+    const contact = await hydrate(id, row[NAMES.C.cell]).catch(() => null);
+    return { kind:"contact", id, name:row[NAMES.C.name], email:contact?.[COL.email] || "",
+      subtitle:contact?.[COL.title] || contact?.[COL.firm] || "" };
+  }));
+  return [...new Map([...matches, ...local].map(person=>[person.id,person])).values()].slice(0,8);
 }
 
 ContactActivityView.setDefaults({

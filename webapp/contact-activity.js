@@ -23,17 +23,15 @@
   const recent = new Map();
   let nextForm = 0;
   let staff;
+  let colleagueRequest;
+  const colleagueActivity = new Map();
+  const teammateActivity = new Map();
+  const teammatePending = new Set();
+  let positionOpenPicker;
   let defaults = {};
   const dateText = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   const clockText = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const dateOnlyText = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
-  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const MEETING_LOOKBACK_DAYS = 14;
-  function localDay(time = Date.now(), offset = 0) {
-    const date = new Date(time);
-    date.setDate(date.getDate() + offset);
-    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  }
   const searchKey = value => String(value || "").normalize("NFD").replace(/\p{M}/gu, "")
     .toLowerCase().trim();
   const staffKey = value => searchKey(value).replace(/^(?:mr|mrs|ms|miss|dr|prof)\.?\s+/i, "");
@@ -74,7 +72,26 @@
       .trim();
   }
 
-  const matchKey = person => person.kind + ":" + person.id;
+  const matchKey = person => person.kind + ":" + String(person.id).toLowerCase();
+
+  function shortName(fullName, usedName) {
+    const shown = String(fullName || "").trim();
+    const alias = shown.match(/\(([^()]+)\)/)?.[1]?.trim().split(/\s+/)[0];
+    const parts = shown.replace(/\([^()]*\)/g, "").trim().split(/\s+/);
+    if (parts.length > 2 && /^(?:jr|sr|ii|iii|iv|v)\.?$/i.test(parts.at(-1))) parts.pop();
+    if (parts.length < 2 || shown.includes("@")) return shown;
+    const given = usedName || alias || parts.slice(0, -1).find(part => /^\p{L}{2}/u.test(part)) || parts[0];
+    const last = Array.from(parts.at(-1))[0];
+    return given + " " + last.toUpperCase() + ".";
+  }
+
+  function attendeeChip(fullName, removeKey, usedName) {
+    const label = escape(shortName(fullName, usedName));
+    const title = escape(fullName);
+    return removeKey ? `<button type="button" data-ca-remove="${escape(removeKey)}" class="ca-chip"
+      title="${title}" aria-label="Remove ${title}">${highlight}${label}<span aria-hidden="true">×</span></button>`
+      : `<span class="ca-chip" title="${title}">${highlight}${label}</span>`;
+  }
   const staticSlot = '<section class="ca" data-contact-activity aria-label="Contact activity"></section>';
   const highlight = '<span class="ca-check" aria-hidden="true">✓</span>';
 
@@ -93,6 +110,42 @@
     return staff;
   }
 
+  function rememberColleagues(entries) {
+    for (const [id, at] of entries) {
+      if (id && at && (!colleagueActivity.has(id) || at > colleagueActivity.get(id)))
+        colleagueActivity.set(id, at);
+    }
+  }
+
+  function loadColleagueActivity() {
+    if (!colleagueRequest) colleagueRequest = request("/api/log?attendee_recents=1&colleagues=1")
+      .then(data => rememberColleagues(data.colleagues || []))
+      .catch(() => { colleagueRequest = null; });
+    return colleagueRequest;
+  }
+
+  async function loadTeammateActivity(team, onUpdate) {
+    const keys = [...new Set(team.map(person => String(person.id)))].filter(key => key
+      && !teammatePending.has(key) && (!teammateActivity.has(key) || Date.now() - teammateActivity.get(key).checkedAt > 120000));
+    for (const key of keys) teammatePending.add(key);
+    try {
+      for (let i = 0; i < keys.length; i += 12) {
+        const batch = keys.slice(i, i + 12);
+        const params = new URLSearchParams({ attendee_recents:"1", teammates:batch.join(",") });
+        const data = await request("/api/log?" + params).catch(() => null);
+        if (!data) continue;
+        const latest = new Map(data.teammates || []);
+        for (const key of batch) {
+          if (teammateActivity.size >= 240) teammateActivity.delete(teammateActivity.keys().next().value);
+          teammateActivity.set(key, { at:latest.get(key) || "", checkedAt:Date.now() });
+        }
+        onUpdate();
+      }
+    } finally {
+      for (const key of keys) teammatePending.delete(key);
+    }
+  }
+
   function ago(value) {
     const at = new Date(value);
     if (!Number.isFinite(at.getTime())) return "";
@@ -108,37 +161,66 @@
     return value.endsWith("@eicatlanta.com") ? value.slice(0, -15) : value;
   }
 
-  function renderRows(rows, full = false, personName = nameBy) {
+  function renderRows(rows, full, personName, expandedNotes) {
     return rows.map(row => {
       const date = new Date(row.at);
       const when = Number.isFinite(date.getTime()) ? row.occurredOn
         ? dateOnlyText.format(new Date(row.occurredOn + "T12:00:00Z"))
-        : dateText.format(date) + " · " + clockText.format(date) : "";
+        : dateText.format(date) : "";
       const by = row.source === "ACT!" ? plainText(row.by) : row.by;
       const label = row.source === "ACT!" ? plainText(row.label) : row.label;
       const meta = [when, personName(by)].filter(Boolean).join(" · ");
+      const exactTime = Number.isFinite(date.getTime()) && !row.occurredOn ? clockText.format(date) : "";
+      const detail = [when, exactTime, personName(by)].filter(Boolean).join(" · ");
+      const captured = row.kind === "email" && String(row.source || "").startsWith("Outlook");
       let type = label;
-      if (row.kind === "call" && !/^call/i.test(label)) type = "Call · " + label;
-      if (row.kind === "email" && !row.automated && row.direction)
-        type = row.direction === "inbound" ? "Email received" : "Email sent";
-      const tags = [...(row.products || []), row.legacyTag, row.phoneReview && "Number reported: " + row.phoneReview,
-        row.kind === "email" && row.source.startsWith("Outlook") && "Auto-captured"].filter(Boolean);
-      const note = row.source === "ACT!" ? plainText(row.note) : String(row.note || "");
+      if (row.kind === "meeting") type = "Meeting";
+      if (row.kind === "email") type = "Email";
+      if (row.kind === "call") {
+        const result = String(label || "").replace(/^call[\s·:-]*/i, "");
+        type = result ? "Call · " + (result.toLowerCase() === "completed" ? "Connected" :
+          result.charAt(0).toUpperCase() + result.slice(1)) : "Call";
+      }
+      const tags = [...(row.products || []), row.legacyTag, row.phoneReview && "Number reported: " + row.phoneReview].filter(Boolean);
+      const rawNote = row.source === "ACT!" ? plainText(row.note) : String(row.note || "");
+      const subject = (row.source === "ACT!" ? plainText(row.subject) : String(row.subject || ""))
+        || (captured ? rawNote : "");
+      const note = row.noteBody !== undefined ? plainText(row.noteBody) : captured ? "" : rawNote;
+      const expanded = expandedNotes.has(row.id);
       const attendeeNames = (row.attendees || []).map(person =>
         person.kind === "internal_user" ? personName(person.name) : person.name);
-      return `<li class="ca-row" data-activity-kind="${escape(row.kind)}">
+      return `<li class="ca-row" data-activity-kind="${escape(row.kind)}" data-ca-entry="${escape(row.id)}">
         <span class="ca-row-icon">${icon(row.kind)}</span>
         <div class="ca-row-content">
-          <div class="ca-row-line"><strong>${escape(type)}</strong><span>${escape(meta)}</span></div>
-          ${note ? `<p${full ? "" : ' class="ca-preview-note"'} title="${escape(note)}">${escape(note)}</p>` : ""}
+          <div class="ca-row-line"><span class="ca-row-type" title="${escape(label)}"><strong>${escape(type)}</strong>${captured
+            ? '<span class="ca-captured"> · auto-captured</span>' : ""}</span>
+            <span class="ca-row-date" title="${escape(detail)}">${escape(meta)}</span></div>
+          ${subject ? `<p class="ca-row-subject">${escape(subject)}</p>` : ""}
+          ${note ? `<p class="ca-row-note${expanded ? " ca-note-expanded" : ""}">${escape(note)}</p>
+            <button type="button" class="ca-note-toggle" data-ca-note-toggle aria-expanded="${expanded}"${expanded ? "" : " hidden"}>
+              ${expanded ? "Less" : "More"}</button>` : ""}
           ${full ? `<div class="ca-row-meta">${escape([row.source, ...tags,
             attendeeNames.join(", ")].filter(Boolean).join(" · "))}</div>` : ""}
+          ${row.messageId ? `<button type="button" class="ca-text ca-view" data-ca-message="${escape(row.messageId)}"
+            aria-label="${row.canReply ? "Open email and reply" : "Open email"}">${row.canReply ? "Reply" : "View"}</button>` : ""}
         </div>
-        ${row.messageId ? `<button type="button" class="ca-text ca-view" data-ca-message="${escape(row.messageId)}"
-          aria-label="${row.canReply ? "Open email and reply" : "Open email"}">${row.canReply ? "Reply" : "View"}</button>` : ""}
       </li>`;
     }).join("");
   }
+
+  function fitNoteLinks(container) {
+    for (const button of container.querySelectorAll("[data-ca-note-toggle]")) {
+      const note = button.previousElementSibling;
+      button.hidden = button.getAttribute("aria-expanded") !== "true" && note.scrollHeight <= note.clientHeight + 1;
+    }
+  }
+
+  const notesSizer = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      if (target.isConnected) fitNoteLinks(target);
+      else notesSizer.unobserve(target);
+    }
+  });
 
   function hint(label, message, className = "", accessibleName = message) {
     return `<details class="ca-hint ${className}">
@@ -185,6 +267,7 @@
     let searchToken = 0;
     let searchTimer;
     let choices = [];
+    const expandedGroups = new Set();
     let otherContacts = [];
     let contactSearchPending = false;
     let contactSearchUnavailable = false;
@@ -195,6 +278,7 @@
       <div class="ca-actions" role="group" aria-label="Log activity">
         <button type="button" data-ca-open="call" aria-pressed="false">${icon("call")} Log call</button>
         <button type="button" data-ca-open="meeting" aria-pressed="false">${icon("meeting")} Log meeting</button>
+        <span class="ca-action-divider" aria-hidden="true"></span>
       </div>
       <div data-ca-form></div><p class="ca-status" role="status" hidden></p>
       <div data-ca-recent><p class="ca-empty">Loading activity…</p></div>
@@ -210,7 +294,7 @@
         <div class="ca-picker-heading"><h4>Add attendees</h4>
           <button type="button" class="ca-picker-done" data-ca-done>Done</button>
         </div>
-        <input type="search" data-ca-search aria-label="Search attendees" placeholder="Search by name or email" autocomplete="off">
+        <input type="search" data-ca-search aria-label="Search people" placeholder="Search people" autocomplete="off" autofocus>
         <div class="ca-picker-results" data-ca-choices></div>
         <p class="ca-picker-status" data-ca-picker-status role="status" hidden></p>
       </dialog>`;
@@ -235,6 +319,9 @@
     const full = host.querySelector(".ca-full");
     const status = host.querySelector(".ca-status");
     const activeRequests = new Set();
+    const expandedNotes = new Set();
+    notesSizer.observe(feed);
+    notesSizer.observe(history);
 
     function showStatus(message, isError = false) {
       status.hidden = !message;
@@ -249,8 +336,7 @@
         const shared = state?.mode === "form" && !dial ? state : null;
         state = { id: crypto.randomUUID(), kind, mode: dial ? "prompt" : "form",
           result: "", products: shared?.products || new Set(), attendees: shared?.attendees || new Map(),
-          note: shared?.note || "", day: shared?.day || localDay(dial?.at),
-          exactTime: dial ? new Date(dial.at).toISOString() : "",
+          note: shared?.note || "", dialedAt: dial?.at,
           phone: dial?.phone || config.phone || "", source: dial ? "dialer_prompt" : "manual",
           more: false };
         if (kind === "meeting") state.phone = "";
@@ -283,7 +369,6 @@
           ${state.result && !["connected","voicemail","no-answer"].includes(state.result)
             ? highlight + escape(results[state.result]) : "More ▾"}</button>
       </div>
-      <p class="ca-result-hint">Voicemail and No answer save immediately.</p>
       ${state.more ? `<div class="ca-results-more">
         ${["callback","wrong-number","received","do-not-call"].map(key =>
           `<button type="button" data-ca-result="${key}" class="${key === "do-not-call" ? "ca-danger" : ""}">
@@ -304,83 +389,115 @@
       cancelButton.disabled = saving;
       if (state.mode === "prompt") {
         region.innerHTML = `<div class="ca-form">
-          <div class="ca-prompt-head"><strong>How did the call go?</strong><span>Dialed ${escape(clockText.format(new Date(state.exactTime)))}</span></div>
+          <div class="ca-prompt-head"><strong>How did the call go?</strong><span>Dialed ${escape(clockText.format(state.dialedAt))}</span></div>
           ${resultControls()}
           <button type="button" class="ca-text" data-ca-cancel>Didn’t call — dismiss</button>
         </div>`;
         return;
       }
       const selected = [...state.attendees.values()];
-      const today = localDay();
-      const oldest = state.kind === "meeting" ? localDay(Date.now(), -MEETING_LOOKBACK_DAYS) : "";
+      const placeholder = state.kind === "meeting" ? "Note on meeting" : "Note on call";
       region.innerHTML = `<form class="ca-form" id="${formId}">
-        ${state.kind === "call" ? `<div class="ca-group"><span class="ca-label">Result</span>${resultControls()}</div>` : ""}
-        <div class="ca-group"><span class="ca-label">Products discussed</span>
-          <div class="ca-product-grid" role="group" aria-label="Products discussed">
-          ${products.map(([code,name]) => `<button type="button" data-ca-product="${code}"
-            title="${escape(name)}" aria-label="${escape(name)} (${code})" aria-pressed="${state.products.has(code)}">
-            ${state.products.has(code) ? highlight : ""}${code}</button>`).join("")}
+        ${state.kind === "call" ? `<div class="ca-group">${resultControls()}</div>` : ""}
+        <div class="ca-inline"><span class="ca-label">Products</span>
+          <div class="ca-product-grid" role="group" aria-label="Products">
+          ${products.map(([code, fullName]) => {
+            const name = code === "EICIX" ? "EIC Value Fund" : fullName;
+            return `<button type="button" data-ca-product="${code}"
+              title="${escape(name)}" aria-label="${escape(name)} (${code})" aria-pressed="${state.products.has(code)}">
+              ${state.products.has(code) ? highlight : ""}${code}</button>`;
+          }).join("")}
           </div>
         </div>
-        <div class="ca-group"><span class="ca-label">Who was there</span>
+        <div class="ca-inline"><span class="ca-label">Attendees</span>
           <div class="ca-attendees">
-            <span class="ca-chip">✓ ${escape(card.name)}</span>
-            <span class="ca-chip" data-ca-self>✓ ${escape(selfName())}</span>
-            ${selected.map(person => `<button type="button" data-ca-remove="${escape(matchKey(person))}" class="ca-chip"
-              aria-label="Remove ${escape(person.name)}">${escape(person.name)} ×</button>`).join("")}
+            ${attendeeChip(card.name, "", config.usedName)}
+            <span data-ca-self>${attendeeChip(selfName())}</span>
+            ${selected.map(person => attendeeChip(person.name, matchKey(person), person.usedName)).join("")}
+            <button type="button" class="ca-add" data-ca-picker aria-haspopup="dialog"
+              aria-expanded="${picker.open}">+ Add</button>
           </div>
-          <button type="button" class="ca-add" data-ca-picker aria-haspopup="dialog"
-            aria-expanded="${picker.open}">+ Add attendees</button>
         </div>
-        <label class="ca-group ca-note"><span class="ca-label">Note</span>
-          <textarea rows="2" maxlength="4000" data-ca-note placeholder="${state.kind === "meeting"
-            ? "Takeaways, objections, who to loop in" : "Add a note about the call"}">${escape(state.note)}</textarea>
-        </label>
-        <label class="ca-time ca-group"><span class="ca-label">Activity date</span>
-          <input type="date" data-ca-day value="${escape(state.day)}" max="${today}"
-            ${oldest ? `min="${oldest}"` : ""} required></label>
+        <textarea class="ca-note" rows="2" maxlength="4000" data-ca-note aria-label="${placeholder}"
+          placeholder="${placeholder}">${escape(state.note)}</textarea>
       </form>`;
       if (saving) region.querySelectorAll("button, textarea, input").forEach(el => { el.disabled = true; });
+    }
+
+    function positionPicker() {
+      if (!picker.open || !host.isConnected) return;
+      const anchor = region.querySelector("[data-ca-picker]");
+      if (!anchor) return;
+      const bounds = anchor.getBoundingClientRect();
+      const view = root.visualViewport;
+      const top = (view?.offsetTop || 0) + 8;
+      const left = (view?.offsetLeft || 0) + 8;
+      const width = (view?.width || root.innerWidth) - 16;
+      const height = (view?.height || root.innerHeight) - 16;
+      const below = top + height - bounds.bottom - 6;
+      const above = bounds.top - top - 6;
+      const belowAnchor = below >= 170 || below >= above;
+      picker.style.width = Math.min(300, width) + "px";
+      picker.style.maxHeight = Math.min(360, height, Math.max(170, belowAnchor ? below : above)) + "px";
+      const box = picker.getBoundingClientRect();
+      const y = belowAnchor ? bounds.bottom + 6 : bounds.top - box.height - 6;
+      picker.style.left = Math.max(left, Math.min(bounds.left, left + width - box.width)) + "px";
+      picker.style.top = Math.max(top, Math.min(y, top + height - box.height)) + "px";
     }
 
     function renderChoices() {
       if (!picker.open || !state) return;
       const terms = searchKey(search.value).split(/\s+/).filter(Boolean);
-      const seen = new Set([matchKey(card), "internal_user:" + searchKey(me().id)]);
+      const account = searchKey(me().id);
+      const excluded = new Set([matchKey(card), "internal_user:" + account, ...state.attendees.keys()]);
       const directoryMatches = new Set(otherContacts.map(matchKey));
-      const activeIndex = picker.contains(document.activeElement) ? document.activeElement.dataset.caChoice : undefined;
+      const previous = picker.contains(document.activeElement) ? document.activeElement.dataset : {};
+      const activeKey = choices[Number(previous.caChoice)] && matchKey(choices[Number(previous.caChoice)]);
+      const activeIndex = Number(previous.caChoice);
       const groups = [
-        ["Teammates", team],
-        ["EIC colleagues", staffData?.people || []],
+        ["Teammates", team, person => teammateActivity.get(String(person.id))?.at || ""],
+        ["EIC colleagues", staffData?.people || [], person => colleagueActivity.get(searchKey(person.id)) || ""],
         ["Other contacts", otherContacts],
       ];
       choices = [];
-      slot.innerHTML = groups.map(([label, people]) => {
+      slot.innerHTML = groups.map(([label, people, activity]) => {
         const matches = [];
         for (const person of people) {
           const key = matchKey(person);
+          if (!person.id || excluded.has(key) || (person.kind === "internal_user"
+            && account && (person.aliases || []).some(alias => searchKey(alias) === account))) continue;
+          excluded.add(key);
           const haystack = searchKey([person.name, person.id, person.email, ...(person.aliases || [])].join(" "));
-          if (!person.id || seen.has(key)) continue;
-          seen.add(key);
           if (directoryMatches.has(key) || terms.every(term => haystack.includes(term))) matches.push(person);
         }
-        if (people !== otherContacts) matches.sort((a, b) => a.name.localeCompare(b.name));
         if (!matches.length) return "";
-        return `<section class="ca-picker-group"><h5>${label}</h5>${matches.slice(0, terms.length ? 12 : 3).map(person => {
+        if (activity) matches.sort((a, b) => activity(b).localeCompare(activity(a)) || a.name.localeCompare(b.name));
+        const expanded = expandedGroups.has(label);
+        const visible = expanded ? matches : matches.slice(0, 8);
+        const rows = visible.map(person => {
           const index = choices.push(person) - 1;
-          const selected = state.attendees.has(matchKey(person));
-          return `<button type="button" data-ca-choice="${index}" aria-pressed="${selected}">
-            <span class="ca-picker-mark" aria-hidden="true">${selected ? "✓" : "+"}</span>${escape(person.name)}</button>`;
-        }).join("")}</section>`;
+          return `<button type="button" data-ca-choice="${index}">
+            <span>${escape(person.name)}</span>${person.subtitle ? `<small>${escape(person.subtitle)}</small>` : ""}</button>`;
+        }).join("");
+        const showAll = activity && !expanded && matches.length > 8
+          ? `<button type="button" class="ca-show-all" data-ca-show="${label}">Show all (${matches.length})</button>` : "";
+        return `<section class="ca-picker-group"><h5>${label}</h5>${rows}${showAll}</section>`;
       }).join("");
-      if (activeIndex !== undefined) slot.querySelector(`[data-ca-choice="${activeIndex}"]`)?.focus({ preventScroll:true });
+      if (activeKey) {
+        const index = choices.findIndex(person => matchKey(person) === activeKey);
+        const next = index >= 0 ? index : Math.min(activeIndex, choices.length - 1);
+        (slot.querySelector(`[data-ca-choice="${next}"]`) || search).focus({ preventScroll:index >= 0 });
+      } else if (previous.caShow) {
+        slot.querySelector(`[data-ca-show="${previous.caShow}"]`)?.focus({ preventScroll:true });
+      }
       const message = contactSearchPending ? "Searching contacts…"
         : contactSearchUnavailable ? "Other contacts are temporarily unavailable."
         : staffData && !Array.isArray(staffData.people) ? "EIC colleagues are temporarily unavailable."
         : choices.length ? ""
-        : terms.length ? "No matching attendees." : "Search by name or email to find an attendee.";
+        : terms.length ? "No matching attendees." : "Search people to find an attendee.";
       pickerStatus.hidden = !message;
       pickerStatus.textContent = message;
+      positionPicker();
     }
 
     async function findPeople(query, token) {
@@ -389,6 +506,7 @@
         Promise.resolve().then(() => config.search?.(query) || []),
         request("/api/contact-address?" + params).then(value => value.contacts.map(person => ({
           kind: "contact", id: person.contactKey, name: person.name, email: person.email,
+          subtitle: person.title || person.firm || person.company || "", usedName: person.greeting || "",
         }))),
       ]);
       if (!picker.open || token !== searchToken || !host.isConnected) return;
@@ -401,15 +519,16 @@
     function openPicker(anchor) {
       search.value = "";
       otherContacts = [];
+      expandedGroups.clear();
       contactSearchPending = false;
       contactSearchUnavailable = false;
-      const bounds = anchor.getBoundingClientRect();
-      picker.style.setProperty("--ca-anchor-left", bounds.left + "px");
-      picker.style.setProperty("--ca-anchor-top", bounds.bottom + 6 + "px");
       picker.showModal();
+      positionOpenPicker = positionPicker;
       anchor.setAttribute("aria-expanded", "true");
       renderChoices();
-      if (!root.matchMedia("(pointer:coarse), (max-width: 600px)").matches) search.focus();
+      search.focus();
+      loadColleagueActivity().then(renderChoices);
+      loadTeammateActivity(team, renderChoices);
       if (!Array.isArray(staffData?.people)) loadStaff().then(payload => {
         staffData = payload;
         renderChoices();
@@ -422,8 +541,10 @@
     function summary() {
       if (!data) return;
       last.textContent = data.last ? "Last touch " + ago(data.lastDay ? data.lastDay + "T00:00:00" : data.last) : "";
-      const preview = state ? data.rows.slice(0, 1) : data.rows;
-      feed.innerHTML = preview.length ? '<ul class="ca-rows">' + renderRows(preview, false, personName) + '</ul>'         : '<p class="ca-empty">' + (data.partial ? "Some history is unavailable." : "No recent activity recorded.") + '</p>';
+      const preview = data.rows.slice(0, 3);
+      feed.innerHTML = preview.length ? '<ul class="ca-rows">' + renderRows(preview, false, personName, expandedNotes) + '</ul>'
+        : '<p class="ca-empty">' + (data.partial ? "Some history is unavailable." : "No recent activity recorded.") + '</p>';
+      fitNoteLinks(feed);
       if (data.partial && data.rows.length)
         feed.insertAdjacentHTML("beforeend", '<p class="ca-empty">Some history is unavailable.</p>');
     }
@@ -432,9 +553,10 @@
       if (!fullData) { history.innerHTML = '<p class="ca-empty">Loading history…</p>'; return; }
       const rows = fullData.rows.filter(row => filter === "all" || row.kind === filter);
       history.innerHTML = (fullData.partial ? '<p class="ca-empty">Some history is unavailable.</p>' : "")
-        + (rows.length ? '<ul class="ca-rows">' + renderRows(rows, true, personName) + '</ul>'
+        + (rows.length ? '<ul class="ca-rows">' + renderRows(rows, true, personName, expandedNotes) + '</ul>'
           : '<p class="ca-empty">No matching activity recorded.</p>')
         + (filter === "email" && config.followUp ? '<button type="button" class="ca-text" data-ca-follow>Send a follow-up</button>' : "");
+      fitNoteLinks(history);
     }
 
     async function load(fullHistory = false, force = false) {
@@ -464,9 +586,6 @@
     async function save(confirmedDoNotCall = false) {
       if (saving || !state || (state.kind === "call" && !state.result)) return;
       const chosen = state;
-      const dayInput = region.querySelector("[data-ca-day]");
-      if (dayInput && !dayInput.reportValidity()) return;
-      const occurrence = chosen.exactTime ? { occurredAt: chosen.exactTime } : { occurredOn: chosen.day, timeZone };
       if (chosen.result === "wrong-number" && chosen.phone.replace(/\D/g, "").length < 5) {
         showStatus("There’s no phone number on this activity to flag.", true); return;
       }
@@ -479,7 +598,7 @@
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ op: "contact_activity", id: chosen.id, crd, name: card.name,
             email: card.email, activityType: chosen.kind, result: chosen.result,
-            ...occurrence, phone: chosen.phone,
+            phone: chosen.phone,
             products: [...chosen.products], attendees: [...chosen.attendees.values()], note: chosen.note,
             source: chosen.source, reviewOwner, confirmedDoNotCall }),
         });
@@ -491,6 +610,16 @@
           cardHost?.querySelectorAll('[data-call], [data-contact="work"], [data-contact="cell"], [data-act-call]')
             .forEach(link => { link.removeAttribute("href"); link.setAttribute("aria-disabled", "true"); });
           root.Dial.dropSuppressed().catch(() => {}).finally(() => config.didSuppress?.());
+        }
+        const attendees = [...chosen.attendees.values()];
+        rememberColleagues(attendees.filter(person => person.kind === "internal_user")
+          .map(person => [searchKey(person.id), result.activity.at]));
+        for (const person of [card, ...attendees]) {
+          if (person.kind === "contact" && result.activity.at) {
+            const at = teammateActivity.get(person.id)?.at || "";
+            if (result.activity.at > at)
+              teammateActivity.set(person.id, { at:result.activity.at, checkedAt:Date.now() });
+          }
         }
         closeForm();
         const statusMap = {
@@ -515,15 +644,13 @@
     function pick(person) {
       if (!person || !state) return;
       const key = matchKey(person);
-      if (state.attendees.has(key)) state.attendees.delete(key);
-      else {
-        if (state.attendees.size >= 23) {
-          pickerStatus.hidden = false;
-          pickerStatus.textContent = "Choose up to 24 attendees.";
-          return;
-        }
-        state.attendees.set(key, person);
+      if (state.attendees.has(key)) return;
+      if (state.attendees.size >= 23) {
+        pickerStatus.hidden = false;
+        pickerStatus.textContent = "Choose up to 24 attendees.";
+        return;
       }
+      state.attendees.set(key, person);
       renderForm();
       renderChoices();
     }
@@ -541,6 +668,22 @@
         return;
       }
       if (d.caRetry) { load(d.caRetry === "full", true); return; }
+      if ("caNoteToggle" in d) {
+        const key = button.closest("[data-ca-entry]").dataset.caEntry;
+        const expanded = !expandedNotes.has(key);
+        if (expanded) expandedNotes.add(key);
+        else expandedNotes.delete(key);
+        for (const row of host.querySelectorAll("[data-ca-entry]")) {
+          if (row.dataset.caEntry !== key) continue;
+          row.querySelector(".ca-row-note")?.classList.toggle("ca-note-expanded", expanded);
+          const toggle = row.querySelector("[data-ca-note-toggle]");
+          toggle?.setAttribute("aria-expanded", String(expanded));
+          if (toggle) toggle.textContent = expanded ? "Less" : "More";
+        }
+        fitNoteLinks(feed);
+        fitNoteLinks(history);
+        return;
+      }
       if (saving) return;
       if (d.caOpen) { begin(d.caOpen); return; }
       if (!state) return;
@@ -583,6 +726,7 @@
       host.querySelector(`[data-ca-open="${kind}"]`)?.focus({ preventScroll:true });
     });
     picker.addEventListener("close", () => {
+      if (positionOpenPicker === positionPicker) positionOpenPicker = null;
       searchToken++;
       clearTimeout(searchTimer);
       const anchor = region.querySelector("[data-ca-picker]");
@@ -596,12 +740,39 @@
       if (outside || event.target.closest("[data-ca-done]")) picker.close();
       else {
         const choice = event.target.closest("[data-ca-choice]");
+        const more = event.target.closest("[data-ca-show]");
         if (choice) pick(choices[Number(choice.dataset.caChoice)]);
+        else if (more) {
+          const section = more.closest(".ca-picker-group");
+          const previousCount = section.querySelectorAll("[data-ca-choice]").length;
+          const heading = more.dataset.caShow;
+          expandedGroups.add(heading);
+          renderChoices();
+          const group = [...slot.querySelectorAll(".ca-picker-group")]
+            .find(group => group.querySelector("h5")?.textContent === heading);
+          group?.querySelectorAll("[data-ca-choice]")[previousCount]?.focus();
+        }
       }
     });
     picker.addEventListener("keydown", event => {
-      if (event.key === "Escape") event.stopPropagation();
-      if (event.key === "Enter" && event.target === search) event.preventDefault();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        picker.close();
+        return;
+      }
+      const options = [...slot.querySelectorAll("[data-ca-choice], [data-ca-show]")];
+      if (event.key === "Enter" && event.target === search) {
+        event.preventDefault();
+        slot.querySelector("[data-ca-choice]")?.click();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (!options.length) return;
+        const index = options.indexOf(event.target);
+        if (event.key === "ArrowUp" && index === 0) search.focus();
+        else options[index < 0 ? (event.key === "ArrowUp" ? options.length - 1 : 0)
+          : Math.min(options.length - 1, index + (event.key === "ArrowDown" ? 1 : -1))].focus();
+      }
     });
     search.addEventListener("input", () => {
       const query = search.value.trim().toLowerCase();
@@ -621,9 +792,6 @@
         state.note = target.value;
         target.style.height = "auto";
         target.style.height = Math.max(48, Math.min(target.scrollHeight + 2, 220)) + "px";
-      } else if (target.matches("[data-ca-day]")) {
-        state.day = target.value;
-        state.exactTime = "";
       }
     });
     full.addEventListener("toggle", () => {
@@ -634,7 +802,11 @@
         begin("call", { phone, at: Date.now() });
         region.scrollIntoView({ block:"nearest" });
       },
-      team(next) { team = next; renderChoices(); },
+      team(next) {
+        team = next;
+        if (picker.open) loadTeammateActivity(team, renderChoices);
+        renderChoices();
+      },
       refresh(key) {
         if (crd !== String(key)) return;
         recent.delete(crd + ":recent"); recent.delete(crd + ":full");
@@ -649,7 +821,7 @@
       if (!host.isConnected) return;
       staffData = payload;
       const self = region.querySelector("[data-ca-self]");
-      if (self) self.textContent = "✓ " + selfName();
+      if (self) self.innerHTML = attendeeChip(selfName());
       renderChoices();
       summary();
       if (fullData) renderHistory();
@@ -677,6 +849,7 @@
       const css = document.documentElement.style;
       css.setProperty("--ca-viewport-height", viewport.height + "px");
       css.setProperty("--ca-keyboard", Math.max(0, root.innerHeight - viewport.height - viewport.offsetTop) + "px");
+      positionOpenPicker?.();
     };
     viewport.addEventListener("resize", syncViewport);
     viewport.addEventListener("scroll", syncViewport);
@@ -736,7 +909,7 @@
     event.stopImmediatePropagation();
   }, true);
   root.addEventListener("scroll", hideIconTip, true);
-  root.addEventListener("resize", hideIconTip);
+  root.addEventListener("resize", () => { hideIconTip(); positionOpenPicker?.(); });
 
   root.ContactActivityView = { ownerEmail,
     slot: staticSlot, mount, assets, hint,

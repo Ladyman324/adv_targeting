@@ -551,6 +551,7 @@ async function activityStaff() {
     const formal = user.displayName || user.fullName || "";
     const name = preferred ? staffNames.get(preferred) : activityStaffName(formal) || emails[0];
     return [{ kind: "internal_user", id: emails[0], name,
+      subtitle: user.jobTitle || user.title || "EIC",
       aliases: [...new Set([formal, user.fullName, ...emails].filter(Boolean))] }];
   });
 }

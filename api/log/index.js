@@ -56,6 +56,14 @@ module.exports = async function (context, req) {
         const people = await actSync.activityStaff().catch(() => null);
         return store.ok(context, { people, self: { id: who.name, name: actSync.activityStaffName(who.name) } });
       }
+      if (req.query?.attendee_recents === "1") {
+        const keys = String(req.query.teammates || "").split(",").filter(Boolean);
+        const [teammates, colleagues] = await Promise.all([
+          keys.length ? activities.recentTeammates(who, keys) : [],
+          req.query.colleagues === "1" ? activities.recentColleagues(who) : [],
+        ]);
+        return store.ok(context, { teammates, colleagues });
+      }
       if (req.query?.timeline === "1")
         return store.ok(context, await activities.timeline(who, String(req.query.crd || ""), req.query.full === "1"));
       const crd = (req.query && req.query.crd) || "";
