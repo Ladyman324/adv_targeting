@@ -692,8 +692,7 @@ body.scope-pending #map{cursor:progress}
   background:color-mix(in srgb,var(--m-low) 12%,transparent)}
 
 /* ---- contact panel ---- */
-.contact-panel{margin:0 0 14px;padding:10px 12px;border-radius:11px;
-  border:1px solid var(--hair);background:var(--panel)}
+.contact-panel{margin:0 0 14px}
 .contact-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .contact-list-actions{display:inline-flex;align-items:center;gap:3px;flex:none}
 .contact-list-actions .person-quick{margin:0}
@@ -926,8 +925,7 @@ body.scope-pending #map{cursor:progress}
   background:color-mix(in srgb,var(--muted) 22%,transparent);color:var(--ink)}
 /* An unconfirmed match is marked by a dashed border AND by the warning glyph
    in the text, never by colour alone. */
-.contact-panel-review{border-style:dashed;
-  border-color:color-mix(in srgb,var(--m-fund) 55%,transparent);
+.contact-panel-review{padding-inline-start:8px;border-inline-start:2px solid color-mix(in srgb,var(--m-fund) 55%,transparent);
   background:color-mix(in srgb,var(--m-fund) 8%,transparent)}
 .contact-src-review{color:var(--m-fund)}
 /* A move is a prospecting signal, not an error -- styled as information. */

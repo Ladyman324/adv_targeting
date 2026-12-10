@@ -19,8 +19,8 @@
     for (const field of root.document.querySelectorAll("[data-act-assets]")) {
       const book = root.AssetProductFilters?.totals(assetBook?.(), [field.dataset.actAssets]);
       field.hidden = !book;
-      field.innerHTML = book ? root.ContactActivityView.assets("INDIV.",book,book.total,
-        book.accounts + " ACT! accounts", value => new Intl.NumberFormat(undefined, {
+      field.innerHTML = book ? root.ContactActivityView.assets([{ label:"INDIV.", book, total:book.total,
+        detail:book.accounts + " ACT! accounts" }], value => new Intl.NumberFormat(undefined, {
           style:"currency", currency:"USD", notation:"compact", maximumFractionDigits:1,
         }).format(value)) : "";
     }
@@ -30,7 +30,7 @@
     const label = states[state] || "Checking ACT!";
     const tone = state === "linked" || state === "added" ? " linked" : state === "unlinked" ? " unlinked" : "";
     return `<span class="act-badge${tone}" ${crd ? `data-act-badge="${esc(crd)}"` : ""}
-      title="${label}" role="img" aria-label="${label}"><img src="act-icon.png" alt=""></span>`;
+      title="${label}" role="img" aria-label="${label}" data-card-icon-label tabindex="0"><img src="act-icon.png" alt=""></span>`;
   }
 
   function badgeSlot(crd) {

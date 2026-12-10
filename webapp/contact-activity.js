@@ -21,6 +21,7 @@
   const controllers = new WeakMap();
   const drafts = new Map();
   const recent = new Map();
+  let nextForm = 0;
   let staff;
   let defaults = {};
   const dateText = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -145,14 +146,19 @@
       <span class="ca-hint-text">${escape(message)}</span></details>`;
   }
 
-  function assets(label, book, total, detail, money) {
-    const amount = total > 0 ? escape(money(total)) : "&mdash;";
-    const totalLabel = `<small>${escape(label)}</small><b>${amount}</b>`;
-    return `<div class="ca-assets" aria-label="${escape(label)} EIC assets">
-      ${hint(totalLabel, detail, "ca-asset-total")}
-      ${products.map(([code, name, field]) =>
-        `<div class="ca-asset" title="${escape(name)}"><small>${code}</small><b>${book[field] > 0
-          ? escape(money(book[field])) : "&mdash;"}</b></div>`).join("")}</div>`;
+  function assets(rows, money) {
+    if (!rows.length) return "";
+    const amount = value => value > 0 ? escape(money(value)) : "&mdash;";
+    return `<table class="ca-assets" aria-label="EIC assets">
+      <thead><tr><th scope="col"><span class="ca-sr">Scope</span></th>
+        <th scope="col" class="ca-assets-total-col">Total</th>
+        ${products.map(([code, name]) => `<th scope="col" title="${escape(name)}">
+          <abbr title="${escape(name)}">${code}</abbr></th>`).join("")}</tr></thead>
+      <tbody>${rows.map(({ label, book, total, detail, warning = "" }) => `<tr>
+        <th scope="row">${escape(label)}${warning}</th>
+        <td class="ca-assets-total-col">${hint(amount(total), detail, "ca-asset-total")}</td>
+        ${products.map(([, , field]) => `<td>${amount(book[field])}</td>`).join("")}</tr>`).join("")}</tbody>
+    </table>`;
   }
 
   function mount(host, options) {
@@ -179,9 +185,14 @@
     let searchToken = 0;
     let searchTimer;
     let choices = [];
+    let otherContacts = [];
+    let contactSearchPending = false;
+    let contactSearchUnavailable = false;
     let team = config.team || [];
+    const formId = "ca-form-" + ++nextForm;
+    const panel = host.closest(".firm-overview-body, #sheetInner, .act-dialog-body") || host;
     host.innerHTML = `<div class="ca-heading"><h3>Activity</h3><span data-ca-last></span></div>
-      <div class="ca-actions">
+      <div class="ca-actions" role="group" aria-label="Log activity">
         <button type="button" data-ca-open="call" aria-pressed="false">${icon("call")} Log call</button>
         <button type="button" data-ca-open="meeting" aria-pressed="false">${icon("meeting")} Log meeting</button>
       </div>
@@ -194,7 +205,29 @@
              aria-pressed="${String(!i)}">${label}</button>`).join("")}
         </div>
         <div data-ca-history></div>
-      </details>`;
+      </details>
+      <dialog class="ca-picker" aria-label="Add attendees">
+        <div class="ca-picker-heading"><h4>Add attendees</h4>
+          <button type="button" class="ca-picker-done" data-ca-done>Done</button>
+        </div>
+        <input type="search" data-ca-search aria-label="Search attendees" placeholder="Search by name or email" autocomplete="off">
+        <div class="ca-picker-results" data-ca-choices></div>
+        <p class="ca-picker-status" data-ca-picker-status role="status" hidden></p>
+      </dialog>`;
+    const footer = document.createElement("div");
+    footer.className = "ca-footer";
+    footer.hidden = true;
+    footer.innerHTML = `<span class="ca-footer-status" data-ca-footer-status aria-hidden="true"></span>
+      <button type="button" class="ca-cancel">Cancel</button>
+      <button type="submit" class="ca-save" form="${formId}"></button>`;
+    panel.append(footer);
+    const saveButton = footer.querySelector(".ca-save");
+    const footerStatus = footer.querySelector("[data-ca-footer-status]");
+    const cancelButton = footer.querySelector(".ca-cancel");
+    const picker = host.querySelector(".ca-picker");
+    const search = picker.querySelector("[data-ca-search]");
+    const slot = picker.querySelector("[data-ca-choices]");
+    const pickerStatus = picker.querySelector("[data-ca-picker-status]");
     const region = host.querySelector("[data-ca-form]");
     const feed = host.querySelector("[data-ca-recent]");
     const history = host.querySelector("[data-ca-history]");
@@ -207,6 +240,8 @@
       status.hidden = !message;
       status.textContent = message;
       status.classList.toggle("ca-error", isError);
+      footerStatus.textContent = message;
+      footer.classList.toggle("ca-footer-error", isError);
     }
 
     function begin(kind, dial) {
@@ -217,7 +252,7 @@
           note: shared?.note || "", day: shared?.day || localDay(dial?.at),
           exactTime: dial ? new Date(dial.at).toISOString() : "",
           phone: dial?.phone || config.phone || "", source: dial ? "dialer_prompt" : "manual",
-          more: false, picker: "", query: "" };
+          more: false };
         if (kind === "meeting") state.phone = "";
         drafts.set(crd, state);
       } else {
@@ -230,7 +265,7 @@
     function closeForm() {
       drafts.delete(crd);
       state = null;
-      choices = [];
+      if (picker.open) picker.close();
       renderForm();
     }
 
@@ -241,13 +276,14 @@
     }
 
     function resultControls() {
-      return `<div class="ca-result-grid">
+      return `<div class="ca-result-grid" role="group" aria-label="Call result">
         ${["connected","voicemail","no-answer"].map(selectedResult).join("")}
         <button type="button" data-ca-more aria-expanded="${state.more}"
           class="${state.result && !["connected","voicemail","no-answer"].includes(state.result) ? "ca-selected" : ""}">
           ${state.result && !["connected","voicemail","no-answer"].includes(state.result)
             ? highlight + escape(results[state.result]) : "More ▾"}</button>
       </div>
+      <p class="ca-result-hint">Voicemail and No answer save immediately.</p>
       ${state.more ? `<div class="ca-results-more">
         ${["callback","wrong-number","received","do-not-call"].map(key =>
           `<button type="button" data-ca-result="${key}" class="${key === "do-not-call" ? "ca-danger" : ""}">
@@ -261,7 +297,11 @@
         button.setAttribute("aria-pressed", String(button.dataset.caOpen === state?.kind));
         button.disabled = saving;
       });
+      footer.hidden = state?.mode !== "form";
       if (!state) { region.replaceChildren(); return; }
+      saveButton.textContent = saving ? "Saving…" : "Save " + state.kind;
+      saveButton.disabled = saving || (state.kind === "call" && !state.result);
+      cancelButton.disabled = saving;
       if (state.mode === "prompt") {
         region.innerHTML = `<div class="ca-form">
           <div class="ca-prompt-head"><strong>How did the call go?</strong><span>Dialed ${escape(clockText.format(new Date(state.exactTime)))}</span></div>
@@ -271,10 +311,9 @@
         return;
       }
       const selected = [...state.attendees.values()];
-      const teammateNames = team.filter(person => !state.attendees.has(matchKey(person)));
       const today = localDay();
       const oldest = state.kind === "meeting" ? localDay(Date.now(), -MEETING_LOOKBACK_DAYS) : "";
-      region.innerHTML = `<form class="ca-form">
+      region.innerHTML = `<form class="ca-form" id="${formId}">
         ${state.kind === "call" ? `<div class="ca-group"><span class="ca-label">Result</span>${resultControls()}</div>` : ""}
         <div class="ca-group"><span class="ca-label">Products discussed</span>
           <div class="ca-product-grid" role="group" aria-label="Products discussed">
@@ -290,77 +329,94 @@
             ${selected.map(person => `<button type="button" data-ca-remove="${escape(matchKey(person))}" class="ca-chip"
               aria-label="Remove ${escape(person.name)}">${escape(person.name)} ×</button>`).join("")}
           </div>
-          <div class="ca-attendee-actions">
-            ${teammateNames.length ? `<button type="button" data-ca-picker="team"
-              aria-expanded="${state.picker === "team"}">Add teammate</button>` : ""}
-            <button type="button" data-ca-picker="colleague" aria-expanded="${state.picker === "colleague"}">Add colleague</button>
-            <button type="button" data-ca-picker="contact" aria-expanded="${state.picker === "contact"}">Add contact</button>
-          </div>
-          ${state.picker === "team" && teammateNames.length ? `<div class="ca-attendee-options">${teammateNames.map(person =>
-            `<button type="button" data-ca-teammate="${escape(person.id)}">+ ${escape(person.name)}</button>`).join("")}</div>` : ""}
-          ${state.picker && state.picker !== "team" ? `<label class="ca-search-label">
-              ${state.picker === "colleague" ? "Search EIC colleagues" : "Search advisors or ACT! contacts"}
-              <input type="search" data-ca-search value="${escape(state.query)}" autocomplete="off"></label>
-              <div class="ca-attendee-options" data-ca-choices></div>` : ""}
+          <button type="button" class="ca-add" data-ca-picker aria-haspopup="dialog"
+            aria-expanded="${picker.open}">+ Add attendees</button>
         </div>
         <label class="ca-group ca-note"><span class="ca-label">Note</span>
           <textarea rows="2" maxlength="4000" data-ca-note placeholder="${state.kind === "meeting"
             ? "Takeaways, objections, who to loop in" : "Add a note about the call"}">${escape(state.note)}</textarea>
         </label>
-        <div class="ca-footer">
-          <label class="ca-time"><span class="ca-sr">Activity date</span>
-            <input type="date" data-ca-day value="${escape(state.day)}" max="${today}"
-              ${oldest ? `min="${oldest}"` : ""} required></label>
-          <button type="button" class="ca-text" data-ca-cancel>Cancel</button>
-          <button type="submit" class="ca-save"${state.kind === "call" && !state.result ? " disabled" : ""}>
-            Save ${state.kind}</button>
-        </div>
+        <label class="ca-time ca-group"><span class="ca-label">Activity date</span>
+          <input type="date" data-ca-day value="${escape(state.day)}" max="${today}"
+            ${oldest ? `min="${oldest}"` : ""} required></label>
       </form>`;
-      if (state.picker) renderChoices();
       if (saving) region.querySelectorAll("button, textarea, input").forEach(el => { el.disabled = true; });
     }
 
     function renderChoices() {
-      const slot = region.querySelector("[data-ca-choices]");
-      if (!slot) return;
-      slot.innerHTML = choices.map((person, i) => state.attendees.has(matchKey(person)) || person.id === crd ? ""
-        : `<button type="button" data-ca-choice="${i}">+ ${escape(person.name)}</button>`).join("");
+      if (!picker.open || !state) return;
+      const terms = searchKey(search.value).split(/\s+/).filter(Boolean);
+      const seen = new Set([matchKey(card), "internal_user:" + searchKey(me().id)]);
+      const directoryMatches = new Set(otherContacts.map(matchKey));
+      const activeIndex = picker.contains(document.activeElement) ? document.activeElement.dataset.caChoice : undefined;
+      const groups = [
+        ["Teammates", team],
+        ["EIC colleagues", staffData?.people || []],
+        ["Other contacts", otherContacts],
+      ];
+      choices = [];
+      slot.innerHTML = groups.map(([label, people]) => {
+        const matches = [];
+        for (const person of people) {
+          const key = matchKey(person);
+          const haystack = searchKey([person.name, person.id, person.email, ...(person.aliases || [])].join(" "));
+          if (!person.id || seen.has(key)) continue;
+          seen.add(key);
+          if (directoryMatches.has(key) || terms.every(term => haystack.includes(term))) matches.push(person);
+        }
+        if (people !== otherContacts) matches.sort((a, b) => a.name.localeCompare(b.name));
+        if (!matches.length) return "";
+        return `<section class="ca-picker-group"><h5>${label}</h5>${matches.slice(0, terms.length ? 12 : 3).map(person => {
+          const index = choices.push(person) - 1;
+          const selected = state.attendees.has(matchKey(person));
+          return `<button type="button" data-ca-choice="${index}" aria-pressed="${selected}">
+            <span class="ca-picker-mark" aria-hidden="true">${selected ? "✓" : "+"}</span>${escape(person.name)}</button>`;
+        }).join("")}</section>`;
+      }).join("");
+      if (activeIndex !== undefined) slot.querySelector(`[data-ca-choice="${activeIndex}"]`)?.focus({ preventScroll:true });
+      const message = contactSearchPending ? "Searching contacts…"
+        : contactSearchUnavailable ? "Other contacts are temporarily unavailable."
+        : staffData && !Array.isArray(staffData.people) ? "EIC colleagues are temporarily unavailable."
+        : choices.length ? ""
+        : terms.length ? "No matching attendees." : "Search by name or email to find an attendee.";
+      pickerStatus.hidden = !message;
+      pickerStatus.textContent = message;
     }
 
-    async function findPeople(query, token, picker) {
-      const q = String(query || "").trim().toLowerCase();
-      const terms = searchKey(q).split(/\s+/).filter(Boolean);
-      if (picker === "contact" && q.length < 2) return;
-      let matches;
-      let unavailable = false;
-      if (picker === "colleague") {
-        const directory = await loadStaff().catch(() => null);
-        unavailable = !Array.isArray(directory?.people);
-        matches = (directory?.people || []).filter(person => {
-          const haystack = searchKey([person.name, person.id, ...(person.aliases || [])].join(" "));
-          return terms.every(term => haystack.includes(term));
-        }).sort((a, b) => a.name.localeCompare(b.name));
-      } else {
-        const params = new URLSearchParams({ mode: "person", search: q });
-        const responses = await Promise.allSettled([
-          Promise.resolve().then(() => config.search?.(q) || []),
-          request("/api/contact-address?" + params).then(value => value.contacts.map(person => ({
-            kind: "contact", id: person.contactKey, name: person.name, email: person.email,
-          }))),
-        ]);
-        unavailable = responses.every(response => response.status === "rejected");
-        matches = responses.flatMap(response => response.status === "fulfilled" ? response.value : []);
-      }
-      if (state?.picker !== picker || token !== searchToken || !host.isConnected) return;
-      const selectedIds = new Set([crd, searchKey(me().id)]);
-      choices = [...new Map(matches.map(person => [matchKey(person), person])).values()]
-        .filter(person => person.id && !selectedIds.has(searchKey(person.id)) && !state.attendees.has(matchKey(person)))
-        .slice(0, picker === "colleague" ? 50 : 12);
+    async function findPeople(query, token) {
+      const params = new URLSearchParams({ mode: "person", search: query });
+      const responses = await Promise.allSettled([
+        Promise.resolve().then(() => config.search?.(query) || []),
+        request("/api/contact-address?" + params).then(value => value.contacts.map(person => ({
+          kind: "contact", id: person.contactKey, name: person.name, email: person.email,
+        }))),
+      ]);
+      if (!picker.open || token !== searchToken || !host.isConnected) return;
+      otherContacts = responses.flatMap(response => response.status === "fulfilled" ? response.value : []);
+      contactSearchPending = false;
+      contactSearchUnavailable = responses.every(response => response.status === "rejected");
       renderChoices();
-      const slot = region.querySelector("[data-ca-choices]");
-      if (!choices.length && slot) slot.textContent = unavailable
-        ? (picker === "colleague" ? "Colleague directory unavailable." : "Contact search unavailable.")
-        : "No matching attendees.";
+    }
+
+    function openPicker(anchor) {
+      search.value = "";
+      otherContacts = [];
+      contactSearchPending = false;
+      contactSearchUnavailable = false;
+      const bounds = anchor.getBoundingClientRect();
+      picker.style.setProperty("--ca-anchor-left", bounds.left + "px");
+      picker.style.setProperty("--ca-anchor-top", bounds.bottom + 6 + "px");
+      picker.showModal();
+      anchor.setAttribute("aria-expanded", "true");
+      renderChoices();
+      if (!root.matchMedia("(pointer:coarse), (max-width: 600px)").matches) search.focus();
+      if (!Array.isArray(staffData?.people)) loadStaff().then(payload => {
+        staffData = payload;
+        renderChoices();
+      }).catch(() => {
+        staffData = { people:null };
+        renderChoices();
+      });
     }
 
     function summary() {
@@ -442,6 +498,7 @@
           partial: "Saved. ACT! history synced for linked attendees.", pending: "Saved. ACT! confirmation is pending.",
         };
         showStatus(statusMap[result.activity.syncStatus] || "Saved in Advisor Map. ACT! history needs review.");
+        status.scrollIntoView({ block:"nearest" });
         recent.delete(crd + ":recent");
         recent.delete(crd + ":full");
         loading++;
@@ -456,10 +513,19 @@
     }
 
     function pick(person) {
-      if (!person) return;
-      if (state.attendees.size >= 23) { showStatus("Choose up to 24 attendees.", true); return; }
-      state.attendees.set(matchKey(person), person);
+      if (!person || !state) return;
+      const key = matchKey(person);
+      if (state.attendees.has(key)) state.attendees.delete(key);
+      else {
+        if (state.attendees.size >= 23) {
+          pickerStatus.hidden = false;
+          pickerStatus.textContent = "Choose up to 24 attendees.";
+          return;
+        }
+        state.attendees.set(key, person);
+      }
       renderForm();
+      renderChoices();
     }
 
     host.addEventListener("click", event => {
@@ -504,24 +570,50 @@
         region.querySelector('[data-ca-product="' + d.caProduct + '"]')?.focus();
       } else if (d.caRemove) {
         state.attendees.delete(d.caRemove); renderForm();
-      } else if (d.caPicker) {
-        state.picker = state.picker === d.caPicker ? "" : d.caPicker;
-        state.query = "";
-        choices = [];
-        const token = ++searchToken;
-        clearTimeout(searchTimer);
-        renderForm();
-        region.querySelector("[data-ca-search]")?.focus();
-        if (state.picker === "colleague") findPeople("", token, state.picker);
-      } else if (d.caTeammate) {
-        pick(team.find(person => person.id === d.caTeammate));
-      } else if (d.caChoice !== undefined) pick(choices[Number(d.caChoice)]);
+      } else if ("caPicker" in d) {
+        openPicker(button);
+      }
     });
 
-    host.addEventListener("submit", event => { event.preventDefault(); save(); });
-    host.addEventListener("keydown", event => {
-      if (event.key === "Enter" && event.target.matches("[data-ca-search]")) event.preventDefault();
+    cancelButton.addEventListener("click", () => {
+      if (saving) return;
+      const kind = state?.kind;
+      closeForm();
+      showStatus("");
+      host.querySelector(`[data-ca-open="${kind}"]`)?.focus({ preventScroll:true });
     });
+    picker.addEventListener("close", () => {
+      searchToken++;
+      clearTimeout(searchTimer);
+      const anchor = region.querySelector("[data-ca-picker]");
+      anchor?.setAttribute("aria-expanded", "false");
+      anchor?.focus({ preventScroll:true });
+    });
+    picker.addEventListener("click", event => {
+      const bounds = picker.getBoundingClientRect();
+      const outside = event.target === picker && (event.clientX < bounds.left || event.clientX > bounds.right
+        || event.clientY < bounds.top || event.clientY > bounds.bottom);
+      if (outside || event.target.closest("[data-ca-done]")) picker.close();
+      else {
+        const choice = event.target.closest("[data-ca-choice]");
+        if (choice) pick(choices[Number(choice.dataset.caChoice)]);
+      }
+    });
+    picker.addEventListener("keydown", event => {
+      if (event.key === "Escape") event.stopPropagation();
+      if (event.key === "Enter" && event.target === search) event.preventDefault();
+    });
+    search.addEventListener("input", () => {
+      const query = search.value.trim().toLowerCase();
+      const token = ++searchToken;
+      clearTimeout(searchTimer);
+      otherContacts = [];
+      contactSearchPending = query.length >= 2;
+      contactSearchUnavailable = false;
+      renderChoices();
+      if (contactSearchPending) searchTimer = setTimeout(() => findPeople(query, token), 200);
+    });
+    host.addEventListener("submit", event => { event.preventDefault(); save(); });
     host.addEventListener("input", event => {
       if (!state) return;
       const target = event.target;
@@ -532,14 +624,6 @@
       } else if (target.matches("[data-ca-day]")) {
         state.day = target.value;
         state.exactTime = "";
-      } else if (target.matches("[data-ca-search]")) {
-        state.query = target.value.trim();
-        const token = ++searchToken;
-        choices = [];
-        renderChoices();
-        clearTimeout(searchTimer);
-        const { query, picker } = state;
-        searchTimer = setTimeout(() => findPeople(query, token, picker), 200);
       }
     });
     full.addEventListener("toggle", () => {
@@ -550,20 +634,7 @@
         begin("call", { phone, at: Date.now() });
         region.scrollIntoView({ block:"nearest" });
       },
-      team(next) {
-        team = next;
-        if (!state || saving) return;
-        const focused = document.activeElement;
-        const selector = focused?.matches("[data-ca-search]") ? "[data-ca-search]"
-          : focused?.matches("[data-ca-note]") ? "[data-ca-note]" : "";
-        const selection = selector ? [focused.selectionStart, focused.selectionEnd] : [];
-        renderForm();
-        const replacement = selector && region.querySelector(selector);
-        if (replacement) {
-          replacement.focus({ preventScroll: true });
-          replacement.setSelectionRange(...selection);
-        }
-      },
+      team(next) { team = next; renderChoices(); },
       refresh(key) {
         if (crd !== String(key)) return;
         recent.delete(crd + ":recent"); recent.delete(crd + ":full");
@@ -579,6 +650,7 @@
       staffData = payload;
       const self = region.querySelector("[data-ca-self]");
       if (self) self.textContent = "✓ " + selfName();
+      renderChoices();
       summary();
       if (fullData) renderHistory();
     }).catch(() => {});
@@ -598,6 +670,73 @@
     return [...Object.values(territory?.states || {}), ...national].find(rep =>
       [rep.c, rep.n].some(key => String(key || "").toLowerCase() === value))?.e || "";
   }
+
+  const viewport = root.visualViewport;
+  if (viewport) {
+    const syncViewport = () => {
+      const css = document.documentElement.style;
+      css.setProperty("--ca-viewport-height", viewport.height + "px");
+      css.setProperty("--ca-keyboard", Math.max(0, root.innerHeight - viewport.height - viewport.offsetTop) + "px");
+    };
+    viewport.addEventListener("resize", syncViewport);
+    viewport.addEventListener("scroll", syncViewport);
+    syncViewport();
+  }
+
+  let iconTip;
+  let iconTarget;
+  const iconSelector = "#firmOverviewName .flag-mark, .field-sheet-heading .flag-mark, [data-card-icon-label]";
+  const hideIconTip = () => {
+    if (iconTip) iconTip.hidden = true;
+    iconTarget = null;
+  };
+  function showIconTip(target) {
+    if (!target) return;
+    const label = target.getAttribute("aria-label");
+    if (!label) return;
+    target.removeAttribute("title");
+    if (!iconTip) {
+      iconTip = document.createElement("span");
+      iconTip.className = "ca-icon-tip";
+      iconTip.setAttribute("aria-hidden", "true"); // The control already exposes the same text.
+    }
+    const layer = target.closest("dialog") || document.body;
+    if (iconTip.parentNode !== layer) layer.append(iconTip);
+    iconTarget = target;
+    iconTip.textContent = label;
+    iconTip.hidden = false;
+    const anchor = target.getBoundingClientRect();
+    const bounds = iconTip.getBoundingClientRect();
+    const left = Math.max(8, Math.min(anchor.left + (anchor.width - bounds.width) / 2,
+      root.innerWidth - bounds.width - 8));
+    const top = anchor.bottom + 6 + bounds.height <= root.innerHeight - 8
+      ? anchor.bottom + 6 : Math.max(8, anchor.top - bounds.height - 6);
+    iconTip.style.left = left + "px";
+    iconTip.style.top = top + "px";
+  }
+  document.addEventListener("pointerover", event => {
+    if (iconTarget && !iconTarget.isConnected) hideIconTip();
+    if (event.pointerType !== "touch") showIconTip(event.target.closest(iconSelector));
+  });
+  document.addEventListener("pointerout", event => {
+    if (iconTarget?.contains(event.target) && !iconTarget.contains(event.relatedTarget)
+        && !iconTarget.matches(":focus-visible")) hideIconTip();
+  });
+  document.addEventListener("focusin", event => showIconTip(event.target.closest(iconSelector)));
+  document.addEventListener("focusout", event => { if (event.target === iconTarget) hideIconTip(); });
+  document.addEventListener("click", event => {
+    const target = event.target.closest(iconSelector);
+    if (target) showIconTip(target);
+    else hideIconTip();
+  }, true);
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !iconTarget || !iconTarget.isConnected) return;
+    hideIconTip();
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  root.addEventListener("scroll", hideIconTip, true);
+  root.addEventListener("resize", hideIconTip);
 
   root.ContactActivityView = { ownerEmail,
     slot: staticSlot, mount, assets, hint,

@@ -1734,6 +1734,7 @@ function contactBlock(p){
   const teamAssets = hasTeam && teamIds.some(id => id !== String(p.id))
     ? teamBook([p.id, ...teamIds]) : null;
   let assets = "";
+  const assetRows = [];
   if (hasTeam){
     const name = team?.n || c.tn || practice?.n || "Team";
     const count = roster?.sz || teamIds.length;
@@ -1743,8 +1744,8 @@ function contactBlock(p){
 
   if (teamAssets){
     const count = teamAssets.accounts;
-    assets += contactProductRow("Team", teamAssets, teamAssets.total,
-      `${count} account${count === 1 ? "" : "s"} across ${teamAssets.holders} member${teamAssets.holders === 1 ? "" : "s"} &middot; shared accounts counted once`);
+    assetRows.push(contactProductRow("Team", teamAssets, teamAssets.total,
+      `${count} account${count === 1 ? "" : "s"} across ${teamAssets.holders} member${teamAssets.holders === 1 ? "" : "s"} &middot; shared accounts counted once`));
   }
   if (book || teamAssets){
     const shared = book?.sh ? ` &middot; ${book.sh} of ${book.n} shared with teammates` : "";
@@ -1756,8 +1757,9 @@ function contactBlock(p){
       : "";
     const note = book ? `${book.n} account${book.n === 1 ? "" : "s"}${shared}${economic}` : "No linked EIC accounts";
     const total = book ? teamBook([p.id])?.total : undefined;
-    assets += contactProductRow(hasTeam ? "Individual" : "With EIC", book || {}, total, note, hedge);
+    assetRows.push(contactProductRow(hasTeam ? "Individual" : "With EIC", book || {}, total, note, hedge));
   }
+  assets += ContactActivityView.assets(assetRows, money);
 
   // A contact record that names a DIFFERENT firm than the SEC currently files
   // this person under is almost always a move. That is a prospecting signal,
@@ -1843,7 +1845,7 @@ function contactProductRow(label, book, total, note, warning = "") {
   const kind = label === "Team" ? "TEAM" : "INDIV.";
   const detail = label + ": " + (total > 0 ? exactMoney(total) : "No linked EIC assets")
     + (note ? " ? " + note.replaceAll("&middot;", "?") : "");
-  return warning + ContactActivityView.assets(kind,book,total,detail,money);
+  return { label:kind, book, total, detail, warning };
 }
 
 let dialPurpose = "";

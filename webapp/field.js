@@ -432,9 +432,11 @@ function withEic(r, practice) {
     + (b.sh ? " ? " + b.sh + " shared with teammates" : "")
     + (b.t === "high" ? " ? inferred ACT economic link" : b.t === "review" ? " ? Unconfirmed identity match" : "")
     : "No linked EIC accounts";
-  const teamRow = team ? ContactActivityView.assets("TEAM",team,team.total,
-    team.accounts + " accounts across " + team.holders + " members ? shared accounts counted once",money) : "";
-  return teamRow + (b || team ? ContactActivityView.assets("INDIV.",b || {},total,detail,money) : "");
+  if (!b && !team) return "";
+  const rows = team ? [{ label:"TEAM", book:team, total:team.total,
+    detail:team.accounts + " accounts across " + team.holders + " members · shared accounts counted once" }] : [];
+  rows.push({ label:"INDIV.", book:b || {}, total, detail });
+  return ContactActivityView.assets(rows, money);
 }
 
 // Whose patch this advisor sits in. NOT a claim that a relationship exists --
