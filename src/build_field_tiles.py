@@ -87,7 +87,7 @@ COLUMNS = ["crd", "name", "title", "firm", "city", "state", "lat", "lon",
            # differs for about 2,550 people, so the column is empty almost
            # everywhere and costs a comma. Those 2,550 are precisely the ones
            # being greeted wrongly today -- Christopher Tolman, who is Chris.
-           "sal", "ranked_year"]
+           "sal", "ranked_year", "linkedin", "working_address"]
 
 
 def cell_of(lat: float, lon: float) -> str:
@@ -104,7 +104,7 @@ def load_positions(interim=None) -> pd.DataFrame:
     """
     interim = INTERIM if interim is None else interim
     frames = [pd.read_parquet(p, columns=["advisor_crd", "firm_crd", "lat", "lon",
-                                          "branch_street1", "branch_city",
+                                          "branch_street1", "branch_street2", "branch_city",
                                           "branch_state", "branch_postal"])
               for p in glob.glob(str(interim / "branch_geocoded_*.parquet"))]
     geo = pd.concat(frames, ignore_index=True).dropna(subset=["lat", "lon"])
@@ -143,7 +143,7 @@ def load_positions(interim=None) -> pd.DataFrame:
         "advisor_crd", keep="first")
     print(f"[*] positions: {len(merged):,} advisors with a placed location")
     return merged[["advisor_crd", "lat", "lon", "branch_city", "branch_state",
-                   "addr_key"]]
+                   "addr_key", "branch_street1", "branch_street2", "branch_postal"]]
 
 
 def load_ranked() -> set:
@@ -242,9 +242,13 @@ def main() -> None:
     print(f"[*] {len(pos):,} of those have contact detail AND a location")
 
     buckets: dict = collections.defaultdict(list)
-    for crd, lat, lon, city, state, office in zip(
-            pos["advisor_crd"], pos["lat"], pos["lon"], pos["branch_city"],
-            pos["branch_state"], pos["addr_key"]):
+    position_columns = ["advisor_crd", "lat", "lon", "branch_city", "branch_state",
+                        "addr_key", "branch_street1", "branch_street2", "branch_postal"]
+    for crd, lat, lon, city, state, office, street, suite, postal in (
+            pos[position_columns].fillna("").itertuples(index=False, name=None)):
+        city_state = ", ".join(part for part in (str(city).strip().title(), str(state).strip().upper()) if part)
+        locality = " ".join(part for part in (city_state, str(postal).strip()) if part)
+        working_address = ", ".join(part for part in (str(street).strip(), str(suite).strip(), locality) if part)
         c = advisors[crd]
         team = c.get("tn", "")
         # How many people are in it. A team NAME tells a rep nothing about
@@ -306,6 +310,8 @@ def main() -> None:
                 str(c.get("sal", "") or "").strip(),
                 formal_name or "x"),
             ranked_years.get(crd),
+            c.get("li", ""),
+            working_address,
         ])
 
     if TILES.exists():

@@ -83,9 +83,9 @@ test('Field failed extras clear an active EIC Assets filter', async () => {
 test('Field shows the four compact filters in the same group', () => {
   const html = web('field.html');
   const group = html.match(/<div id="chips"[^>]*>([\s\S]*?)<\/div>/)[1];
-  assert.deepEqual([...group.matchAll(/data-chip="([^"]+)"[^>]*>([^<]+)<\/button>/g)]
-    .map(([, key, label]) => [key, label]), [
-    ['direct', 'Direct line'], ['crm', 'In ACT!'], ['assets', 'EIC Assets'], ['ranked', 'Ranked'],
+  assert.deepEqual([...group.matchAll(/data-chip="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)]
+    .map(([, key, label]) => [key, label.replace(/<[^>]+>/g, '').trim()]), [
+    ['direct', 'Direct'], ['crm', 'In ACT!'], ['assets', 'EIC Assets'], ['ranked', 'Ranked'],
   ]);
   assert.doesNotMatch(html, /data-asset-product|assetProductsHelp/);
 });

@@ -481,7 +481,8 @@ test("desktop keeps Lists and email history beside Settings in the header", () =
   assert.match(desktop, /<header>[\s\S]*?id="listsBtn"[\s\S]*?data-email="history"[\s\S]*?id="settingsBtn"[\s\S]*?<\/header>/);
   assert.equal((desktop.match(/id="settingsBtn"/g) || []).length, 1);
   const field = fs.readFileSync(path.resolve(__dirname, "../../webapp/field.html"), "utf8");
-  assert.match(field, /id="listsBtn"[\s\S]*?data-email="history"[\s\S]*?id="settingsBtn"/);
+  assert.match(field, /<header[^>]*>[\s\S]*?id="settingsBtn"[\s\S]*?<\/header>/);
+  assert.match(field, /<nav[^>]*aria-label="Field navigation"[\s\S]*?id="listsBtn"[\s\S]*?data-email="history"[\s\S]*?<\/nav>/);
   assert.equal((field.match(/id="settingsBtn"/g) || []).length, 1);
 });
 

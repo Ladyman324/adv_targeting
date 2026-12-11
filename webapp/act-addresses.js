@@ -138,10 +138,21 @@
     if (element.dataset.actMounted) return;
     element.dataset.actMounted = "1";
     const crd = element.dataset.actProfile;
-    const office = element.parentElement.querySelector(`[data-act-office="${crd}"]`);
+    const card = element.closest("#sheetInner") || element.parentElement;
+    const office = card.querySelector(`[data-act-office="${crd}"]`);
+    const workingAddress = card.querySelector("[data-field-working-address]");
     const update = (value) => {
       if (!element.isConnected) return;
       element.innerHTML = render(value);
+      if (workingAddress && ["linked", "added"].includes(value.status) && value.primary) {
+        const primary = value.primary;
+        const locality = [place(primary), primary.postalCode].filter(Boolean).join(" ");
+        const current = [primary.line1, primary.line2, primary.line3, locality].filter(Boolean).join(", ");
+        if (current) {
+          workingAddress.textContent = current;
+          workingAddress.closest("section").hidden = false;
+        }
+      }
       if (office) {
         office.innerHTML = renderOffices(value);
         office.hidden = !value.candidates?.length && !(value.status === "linked" && value.notice);

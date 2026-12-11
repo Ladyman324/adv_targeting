@@ -474,14 +474,16 @@ async function logContactActivity(who, entry, deps = {
   if (!resultInfo?.result) return { status: "result-unavailable" };
   const rep = await deps.userIdFor(who.name);
   if (!rep || !rep.name) return { status: "no-act-user" };
-  const attendees = entry.attendees.filter(person => person.kind === "contact" &&
-    (entry.result !== "do-not-call" || person.id === entry.key));
-  const resolved = await Promise.all(attendees.map(person => deps.activityTarget(person, request)));
+  // The card still owns the history record when its contact wasn't an attendee.
+  const targets = entry.attendees.filter(person => person.kind === "contact");
+  if (entry.primaryContact) targets.push(entry.primaryContact);
+  const contacts = targets.filter(person => entry.result !== "do-not-call" || person.id === entry.key);
+  const resolved = await Promise.all(contacts.map(person => deps.activityTarget(person, request)));
   const linked = [...new Set(resolved.filter(Boolean))];
   if (!linked.length) return { status: "no-contact" };
   const when = new Date(entry.at);
   const end = new Date(when.getTime() + 60000);
-  const primary = attendees.find(person => person.id === entry.key);
+  const primary = contacts.find(person => person.id === entry.key);
   const subject = (meeting ? "Meeting" : "Call") + " — " + (primary?.name || entry.key);
   const marker = "AdvisorMapActivity:" + entry.id;
   const details = [resultInfo.result.note, entry.note,
@@ -522,7 +524,7 @@ async function logContactActivity(who, entry, deps = {
   });
   if (mismatches.length) return { status: "needs-review" };
   if (matched.length !== linked.length || !ids.length) return { status: "unverified", historyIds: ids };
-  return { status: linked.length === attendees.length ? "written" : "partial", historyIds: ids };
+  return { status: linked.length === contacts.length ? "written" : "partial", historyIds: ids };
 }
 
 const staffNames = new Map();

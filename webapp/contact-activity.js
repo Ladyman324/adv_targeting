@@ -4,6 +4,7 @@
     ["ACV", "All-Cap Value", "acv"], ["LCV", "Large-Cap Value", "lcv"],
     ["EICIX", "EIC Value Fund — Institutional Class", "mf"], ["MCV", "Mid-Cap Value", "midcap"],
   ];
+  const discussionProducts = [...products, ["ETF", "Exchange-traded fund"]];
   const results = {
     connected: "Connected", voicemail: "Voicemail", "no-answer": "No answer",
     callback: "Call back requested", "wrong-number": "Wrong number",
@@ -13,6 +14,8 @@
     call: '<path d="M5 4h4l2 5-2 2c1 3 2 4 5 5l2-2 4 2v4C9 22 2 12 5 4z"/>',
     meeting: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',
     email: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>',
+    search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+    mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6"/>',
     other: '<path d="M6 4h12v16H6zM9 9h6m-6 4h6"/>',
   };
   const escape = value => String(value ?? "").replace(/[&<>"']/g,
@@ -32,6 +35,9 @@
   const dateText = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   const clockText = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const dateOnlyText = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+  const months = new Intl.DateTimeFormat(undefined, { month: "long" });
+  const monthsWithYear = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+  const historyTabs = [["all","All"],["call","Calls"],["meeting","Meetings"],["email","Emails"]];
   const searchKey = value => String(value || "").normalize("NFD").replace(/\p{M}/gu, "")
     .toLowerCase().trim();
   const staffKey = value => searchKey(value).replace(/^(?:mr|mrs|ms|miss|dr|prof)\.?\s+/i, "");
@@ -161,7 +167,7 @@
     return value.endsWith("@eicatlanta.com") ? value.slice(0, -15) : value;
   }
 
-  function renderRows(rows, full, personName, expandedNotes) {
+  function renderRows(rows, full, personName, expandedNotes, freshId, fieldKey) {
     return rows.map(row => {
       const date = new Date(row.at);
       const when = Number.isFinite(date.getTime()) ? row.occurredOn
@@ -169,7 +175,10 @@
         : dateText.format(date) : "";
       const by = row.source === "ACT!" ? plainText(row.by) : row.by;
       const label = row.source === "ACT!" ? plainText(row.label) : row.label;
-      const meta = [when, personName(by)].filter(Boolean).join(" · ");
+      const fresh = row.id === freshId;
+      const author = personName(by);
+      const meta = fresh ? ["Just now", shortName(author)].filter(Boolean).join(" · ")
+        : [when, author].filter(Boolean).join(" · ");
       const exactTime = Number.isFinite(date.getTime()) && !row.occurredOn ? clockText.format(date) : "";
       const detail = [when, exactTime, personName(by)].filter(Boolean).join(" · ");
       const captured = row.kind === "email" && String(row.source || "").startsWith("Outlook");
@@ -189,7 +198,11 @@
       const expanded = expandedNotes.has(row.id);
       const attendeeNames = (row.attendees || []).map(person =>
         person.kind === "internal_user" ? personName(person.name) : person.name);
-      return `<li class="ca-row" data-activity-kind="${escape(row.kind)}" data-ca-entry="${escape(row.id)}">
+      const fieldAttendees = fieldKey ? (row.attendees || []).filter(person =>
+        person.id !== fieldKey && personName(person.name) !== author).map(person => shortName(personName(person.name))) : [];
+      const fieldTags = [...(row.products || []),
+        fieldAttendees.length ? "with " + fieldAttendees.join(", ") : row.contactLabel && "with " + row.contactLabel].filter(Boolean);
+      return `<li class="ca-row${fresh ? " ca-row-fresh" : ""}" data-activity-kind="${escape(row.kind)}" data-ca-entry="${escape(row.id)}">
         <span class="ca-row-icon">${icon(row.kind)}</span>
         <div class="ca-row-content">
           <div class="ca-row-line"><span class="ca-row-type" title="${escape(label)}"><strong>${escape(type)}</strong>${captured
@@ -199,7 +212,8 @@
           ${note ? `<p class="ca-row-note${expanded ? " ca-note-expanded" : ""}">${escape(note)}</p>
             <button type="button" class="ca-note-toggle" data-ca-note-toggle aria-expanded="${expanded}"${expanded ? "" : " hidden"}>
               ${expanded ? "Less" : "More"}</button>` : ""}
-          ${full ? `<div class="ca-row-meta">${escape([row.source, ...tags,
+          ${fieldKey && fieldTags.length ? `<p class="ca-row-meta">${escape(fieldTags.join(" · "))}</p>` : ""}
+          ${full && !fieldKey ? `<div class="ca-row-meta">${escape([row.source, ...tags,
             attendeeNames.join(", ")].filter(Boolean).join(" · "))}</div>` : ""}
           ${row.messageId ? `<button type="button" class="ca-text ca-view" data-ca-message="${escape(row.messageId)}"
             aria-label="${row.canReply ? "Open email and reply" : "Open email"}">${row.canReply ? "Reply" : "View"}</button>` : ""}
@@ -231,13 +245,14 @@
   function assets(rows, money) {
     if (!rows.length) return "";
     const amount = value => value > 0 ? escape(money(value)) : "&mdash;";
-    return `<table class="ca-assets" aria-label="EIC assets">
-      <thead><tr><th scope="col"><span class="ca-sr">Scope</span></th>
+    const field = document.body.classList.contains("field-app");
+    return `<table class="ca-assets${field ? " ca-assets-field" : ""}" aria-label="EIC assets">
+      <thead><tr><th scope="col">${field ? "Assets" : '<span class="ca-sr">Scope</span>'}</th>
         <th scope="col" class="ca-assets-total-col">Total</th>
         ${products.map(([code, name]) => `<th scope="col" title="${escape(name)}">
           <abbr title="${escape(name)}">${code}</abbr></th>`).join("")}</tr></thead>
       <tbody>${rows.map(({ label, book, total, detail, warning = "" }) => `<tr>
-        <th scope="row">${escape(label)}${warning}</th>
+        <th scope="row">${escape(field ? label[0] + label.slice(1).toLowerCase() : label)}${warning}</th>
         <td class="ca-assets-total-col">${hint(amount(total), detail, "ca-asset-total")}</td>
         ${products.map(([, , field]) => `<td>${amount(book[field])}</td>`).join("")}</tr>`).join("")}</tbody>
     </table>`;
@@ -248,6 +263,8 @@
     const config = { ...defaults, ...options };
     const reviewOwner = config.reviewOwner || config.ownerEmail?.(config.owner);
     const crd = String(config.crd);
+    const field = document.body.classList.contains("field-app");
+    host.classList.toggle("ca-field", field);
     let staffData;
     const me = () => staffData?.self?.id ? staffData.self : config.me?.() || {};
     function personName(value) {
@@ -262,7 +279,12 @@
     let data;
     let fullData;
     let filter = "all";
+    let historyExpanded = false;
+    let historyQuery = "";
     let saving = false;
+    let savedPreview;
+    let savedTimer;
+    let openedFrom;
     let loading = 0;
     let searchToken = 0;
     let searchTimer;
@@ -281,15 +303,22 @@
         <span class="ca-action-divider" aria-hidden="true"></span>
       </div>
       <div data-ca-form></div><p class="ca-status" role="status" hidden></p>
+      ${field ? `<div class="ca-history-tabs" role="group" aria-label="Filter activity">
+        ${historyTabs.map(([kind,label]) => `<button type="button" data-ca-filter="${kind}"
+          aria-pressed="${kind === "all"}">${label}</button>`).join("")}
+      </div><div class="ca-history-search" hidden>${icon("search")}
+        <input type="search" data-ca-history-search aria-label="Search notes" placeholder="Search notes" autocomplete="off">
+      </div>` : ""}
       <div data-ca-recent><p class="ca-empty">Loading activity…</p></div>
-      <details class="ca-full"><summary>Full history <span aria-hidden="true">→</span></summary>
+      ${field ? `<button type="button" class="ca-show-history" data-ca-show-history aria-expanded="false" hidden></button>`
+        : `<details class="ca-full"><summary>Full history <span aria-hidden="true">→</span></summary>
         <div class="ca-filters" role="group" aria-label="Filter activity">
           ${["All", "Calls", "Meetings", "Emails"].map((label, i) =>
             `<button type="button" data-ca-filter="${["all", "call", "meeting", "email"][i]}"
              aria-pressed="${String(!i)}">${label}</button>`).join("")}
         </div>
         <div data-ca-history></div>
-      </details>
+      </details>`}
       <dialog class="ca-picker" aria-label="Add attendees">
         <div class="ca-picker-heading"><h4>Add attendees</h4>
           <button type="button" class="ca-picker-done" data-ca-done>Done</button>
@@ -304,27 +333,44 @@
     footer.innerHTML = `<span class="ca-footer-status" data-ca-footer-status aria-hidden="true"></span>
       <button type="button" class="ca-cancel">Cancel</button>
       <button type="submit" class="ca-save" form="${formId}"></button>`;
-    panel.append(footer);
+    const region = host.querySelector("[data-ca-form]");
+    const picker = host.querySelector(".ca-picker");
+    const sheet = field ? document.createElement("dialog") : null;
+    if (sheet) {
+      sheet.className = "ca-sheet";
+      sheet.setAttribute("aria-labelledby", formId + "-title");
+      sheet.innerHTML = '<span class="ca-sheet-handle" aria-hidden="true"></span>'
+        + '<p class="ca-sheet-status" role="status" hidden></p>';
+      region.before(sheet);
+      sheet.append(region, sheet.querySelector(".ca-sheet-status"), footer, picker);
+    } else panel.append(footer);
     const saveButton = footer.querySelector(".ca-save");
     const footerStatus = footer.querySelector("[data-ca-footer-status]");
     const cancelButton = footer.querySelector(".ca-cancel");
-    const picker = host.querySelector(".ca-picker");
     const search = picker.querySelector("[data-ca-search]");
     const slot = picker.querySelector("[data-ca-choices]");
     const pickerStatus = picker.querySelector("[data-ca-picker-status]");
-    const region = host.querySelector("[data-ca-form]");
     const feed = host.querySelector("[data-ca-recent]");
     const history = host.querySelector("[data-ca-history]");
     const last = host.querySelector("[data-ca-last]");
     const full = host.querySelector(".ca-full");
+    const searchHistory = host.querySelector("[data-ca-history-search]");
+    const showHistory = host.querySelector("[data-ca-show-history]");
     const status = host.querySelector(".ca-status");
+    const sheetStatus = sheet?.querySelector(".ca-sheet-status");
     const activeRequests = new Set();
     const expandedNotes = new Set();
     notesSizer.observe(feed);
-    notesSizer.observe(history);
+    if (history) notesSizer.observe(history);
 
     function showStatus(message, isError = false) {
-      status.hidden = !message;
+      status.hidden = !message || !!sheet?.open;
+      status.classList.remove("ca-confirmation");
+      if (sheetStatus) {
+        sheetStatus.hidden = !message;
+        sheetStatus.textContent = message;
+        sheetStatus.classList.toggle("ca-error", isError);
+      }
       status.textContent = message;
       status.classList.toggle("ca-error", isError);
       footerStatus.textContent = message;
@@ -334,18 +380,24 @@
     function begin(kind, dial) {
       if (!state || state.kind !== kind || dial) {
         const shared = state?.mode === "form" && !dial ? state : null;
-        state = { id: crypto.randomUUID(), kind, mode: dial ? "prompt" : "form",
+        state = { id: crypto.randomUUID(), kind, mode: dial || (field && kind === "call") ? "prompt" : "form",
           result: "", products: shared?.products || new Set(), attendees: shared?.attendees || new Map(),
           note: shared?.note || "", dialedAt: dial?.at,
           phone: dial?.phone || config.phone || "", source: dial ? "dialer_prompt" : "manual",
-          more: false };
+          omittedDefaults: shared?.omittedDefaults || new Set(), more: false };
         if (kind === "meeting") state.phone = "";
         drafts.set(crd, state);
-      } else {
+      } else if (!field) {
         state.mode = "form";
       }
+      openedFrom = sheet ? document.activeElement : null;
       showStatus("");
       renderForm();
+      focusSheetTitle();
+    }
+
+    function focusSheetTitle() {
+      if (sheet?.open) document.getElementById(formId + "-title")?.focus({ preventScroll:true });
     }
 
     function closeForm() {
@@ -353,6 +405,10 @@
       state = null;
       if (picker.open) picker.close();
       renderForm();
+      if (sheet?.open) sheet.close();
+      const opener = openedFrom;
+      openedFrom = null;
+      if (sheet && opener?.isConnected) queueMicrotask(() => opener.focus({ preventScroll:true }));
     }
 
     function selectedResult(key) {
@@ -362,6 +418,19 @@
     }
 
     function resultControls() {
+      const lower = state.more ? `<div class="ca-results-more">
+        ${["callback","wrong-number","received","do-not-call"].map(key =>
+          `<button type="button" data-ca-result="${key}" class="${key === "do-not-call" ? "ca-danger" : ""}">
+            ${escape(results[key])}</button>`).join("")}
+      </div>` : "";
+      if (sheet) return `<div class="ca-result-grid" role="group" aria-label="Call result">
+        ${["connected","voicemail","no-answer"].map(selectedResult).join("")}
+      </div>
+      <div class="ca-prompt-actions">
+        <button type="button" class="ca-text" data-ca-more aria-expanded="${state.more}">
+          More options <span aria-hidden="true">▾</span></button>
+        <button type="button" class="ca-text" data-ca-cancel>Not now</button>
+      </div>${lower}`;
       return `<div class="ca-result-grid" role="group" aria-label="Call result">
         ${["connected","voicemail","no-answer"].map(selectedResult).join("")}
         <button type="button" data-ca-more aria-expanded="${state.more}"
@@ -369,11 +438,29 @@
           ${state.result && !["connected","voicemail","no-answer"].includes(state.result)
             ? highlight + escape(results[state.result]) : "More ▾"}</button>
       </div>
-      ${state.more ? `<div class="ca-results-more">
-        ${["callback","wrong-number","received","do-not-call"].map(key =>
-          `<button type="button" data-ca-result="${key}" class="${key === "do-not-call" ? "ca-danger" : ""}">
-            ${escape(results[key])}</button>`).join("")}
-      </div>` : ""}`;
+      ${lower}`;
+    }
+
+    function fieldHeading(prompt) {
+      const kind = state.kind;
+      const title = prompt ? "How did the call go?" : kind === "meeting" ? "Log meeting"
+        : "Call · " + results[state.result];
+      const dialTime = state.dialedAt ? "Dialed " + clockText.format(state.dialedAt) : "";
+      return `<header class="ca-sheet-heading">
+        <span class="ca-sheet-kind">${icon(kind)}</span>
+        <div><h4 id="${formId}-title" tabindex="-1">${escape(title)}</h4>
+        <p>${escape(card.name)}${dialTime
+          ? ` · <span class="ca-dial-time">${escape(dialTime)}</span>` : ""}</p></div>
+        ${!prompt && kind === "call" ? '<button type="button" class="ca-text" data-ca-change>Change</button>' : ""}
+      </header>`;
+    }
+
+    function defaultAttendees() {
+      const omitted = state.omittedDefaults;
+      return [
+        omitted.has("contact") ? "" : attendeeChip(card.name, sheet ? "contact" : "", config.usedName),
+        omitted.has("self") ? "" : attendeeChip(selfName(), sheet ? "self" : ""),
+      ].join("");
     }
 
     function renderForm() {
@@ -384,24 +471,37 @@
       });
       footer.hidden = state?.mode !== "form";
       if (!state) { region.replaceChildren(); return; }
+      const scroll = region.dataset.mode === state.mode ? region.scrollTop : 0;
+      region.dataset.mode = state.mode;
+      const showSheet = () => {
+        region.scrollTop = scroll;
+        if (sheet && !sheet.open && host.isConnected) sheet.showModal();
+        if (saving) region.querySelectorAll("button, textarea, input").forEach(el => { el.disabled = true; });
+      };
       saveButton.textContent = saving ? "Saving…" : "Save " + state.kind;
       saveButton.disabled = saving || (state.kind === "call" && !state.result);
       cancelButton.disabled = saving;
       if (state.mode === "prompt") {
-        region.innerHTML = `<div class="ca-form">
+        region.innerHTML = sheet ? `<div class="ca-form ca-sheet-prompt">
+          ${fieldHeading(true)}
+          ${resultControls()}
+          <p class="ca-quick-hint">Voicemail and No answer save with one tap.</p>
+        </div>` : `<div class="ca-form">
           <div class="ca-prompt-head"><strong>How did the call go?</strong><span>Dialed ${escape(clockText.format(state.dialedAt))}</span></div>
           ${resultControls()}
           <button type="button" class="ca-text" data-ca-cancel>Didn’t call — dismiss</button>
         </div>`;
+        showSheet();
         return;
       }
       const selected = [...state.attendees.values()];
       const placeholder = state.kind === "meeting" ? "Note on meeting" : "Note on call";
       region.innerHTML = `<form class="ca-form" id="${formId}">
-        ${state.kind === "call" ? `<div class="ca-group">${resultControls()}</div>` : ""}
+        ${sheet ? fieldHeading(false)
+          : state.kind === "call" ? `<div class="ca-group">${resultControls()}</div>` : ""}
         <div class="ca-inline"><span class="ca-label">Products</span>
           <div class="ca-product-grid" role="group" aria-label="Products">
-          ${products.map(([code, fullName]) => {
+          ${discussionProducts.map(([code, fullName]) => {
             const name = code === "EICIX" ? "EIC Value Fund" : fullName;
             return `<button type="button" data-ca-product="${code}"
               title="${escape(name)}" aria-label="${escape(name)} (${code})" aria-pressed="${state.products.has(code)}">
@@ -411,17 +511,26 @@
         </div>
         <div class="ca-inline"><span class="ca-label">Attendees</span>
           <div class="ca-attendees">
-            ${attendeeChip(card.name, "", config.usedName)}
-            <span data-ca-self>${attendeeChip(selfName())}</span>
+            <span data-ca-defaults>${defaultAttendees()}</span>
             ${selected.map(person => attendeeChip(person.name, matchKey(person), person.usedName)).join("")}
             <button type="button" class="ca-add" data-ca-picker aria-haspopup="dialog"
               aria-expanded="${picker.open}">+ Add</button>
           </div>
         </div>
+        ${sheet ? '<div class="ca-voice"><div class="ca-note-box">' : ""}
         <textarea class="ca-note" rows="2" maxlength="4000" data-ca-note aria-label="${placeholder}"
-          placeholder="${placeholder}">${escape(state.note)}</textarea>
+          placeholder="${placeholder}"${sheet ? ` aria-describedby="${formId}-dictate"` : ""}>${escape(state.note)}</textarea>
+        ${sheet ? `<button type="button" class="ca-mic" data-ca-dictate aria-label="Dictate note"
+          title="Dictate note" aria-describedby="${formId}-dictate">${icon("mic")}</button></div>
+          <p class="ca-dictate-hint" id="${formId}-dictate" role="status">Use your keyboard’s microphone to dictate.</p></div>` : ""}
       </form>`;
-      if (saving) region.querySelectorAll("button, textarea, input").forEach(el => { el.disabled = true; });
+      showSheet();
+      if (sheet && state.note) sizeNote(region.querySelector("[data-ca-note]"));
+    }
+
+    function sizeNote(note) {
+      note.style.height = "auto";
+      note.style.height = Math.max(48, Math.min(note.scrollHeight + 2, 220)) + "px";
     }
 
     function positionPicker() {
@@ -449,12 +558,19 @@
       if (!picker.open || !state) return;
       const terms = searchKey(search.value).split(/\s+/).filter(Boolean);
       const account = searchKey(me().id);
-      const excluded = new Set([matchKey(card), "internal_user:" + account, ...state.attendees.keys()]);
+      const excluded = new Set(state.attendees.keys());
+      const addBack = [];
+      if (state.omittedDefaults.has("contact")) addBack.push(card);
+      else excluded.add(matchKey(card));
+      if (state.omittedDefaults.has("self") && account)
+        addBack.push({ kind:"internal_user", id:account, name:selfName() });
+      else excluded.add("internal_user:" + account);
       const directoryMatches = new Set(otherContacts.map(matchKey));
       const previous = picker.contains(document.activeElement) ? document.activeElement.dataset : {};
       const activeKey = choices[Number(previous.caChoice)] && matchKey(choices[Number(previous.caChoice)]);
       const activeIndex = Number(previous.caChoice);
       const groups = [
+        ["Add back", addBack],
         ["Teammates", team, person => teammateActivity.get(String(person.id))?.at || ""],
         ["EIC colleagues", staffData?.people || [], person => colleagueActivity.get(searchKey(person.id)) || ""],
         ["Other contacts", otherContacts],
@@ -538,14 +654,69 @@
       });
     }
 
-    function summary() {
-      if (!data) return;
-      last.textContent = data.last ? "Last touch " + ago(data.lastDay ? data.lastDay + "T00:00:00" : data.last) : "";
-      const preview = data.rows.slice(0, 3);
-      feed.innerHTML = preview.length ? '<ul class="ca-rows">' + renderRows(preview, false, personName, expandedNotes) + '</ul>'
-        : '<p class="ca-empty">' + (data.partial ? "Some history is unavailable." : "No recent activity recorded.") + '</p>';
+    function fieldHistory(rows) {
+      const tabs = host.querySelectorAll("[data-ca-filter]");
+      const counts = new Map(historyTabs.map(([kind]) => [kind, 0]));
+      counts.set("all", rows.length);
+      for (const item of rows) counts.set(item.kind, (counts.get(item.kind) || 0) + 1);
+      tabs.forEach((button, i) => {
+        const [kind,label] = historyTabs[i];
+        button.textContent = label + (data ? " " + counts.get(kind) : "");
+        button.setAttribute("aria-pressed", String(kind === filter));
+      });
+      searchHistory.parentElement.hidden = !historyExpanded;
+      const scope = filter === "all" ? rows : rows.filter(row => row.kind === filter);
+      const query = searchKey(historyQuery);
+      const matching = !query ? scope : scope.filter(row => searchKey(
+        [plainText(row.noteBody || row.note),plainText(row.subject),row.label].filter(Boolean).join(" ")
+      ).includes(query));
+      const limited = !historyExpanded && filter === "all";
+      const recentRows = limited ? matching.filter(row => row.kind !== "other").slice(0, 3) : matching;
+      showHistory.hidden = !historyExpanded && (filter !== "all" || scope.length <= recentRows.length);
+      showHistory.textContent = historyExpanded ? "Show less ▴" : "Show all " + counts.get("all") + " ▾";
+      showHistory.setAttribute("aria-expanded",String(historyExpanded));
+      const list = slice => '<ul class="ca-rows">' + renderRows(slice, historyExpanded, personName,
+        expandedNotes, savedPreview?.id, crd) + '</ul>';
+      let content = "";
+      if (historyExpanded && recentRows.length) {
+        const groups = new Map();
+        for (const item of recentRows) {
+          const date = new Date(item.occurredOn ? item.occurredOn + "T12:00:00" : item.at);
+          const month = Number.isFinite(date.getTime())
+            ? (date.getFullYear() === new Date().getFullYear() ? months : monthsWithYear).format(date)
+            : "";
+          if (!groups.has(month)) groups.set(month, []);
+          groups.get(month).push(item);
+        }
+        content = [...groups].map(([month,group]) => (month ? '<h4 class="ca-history-month">' + escape(month) + '</h4>' : "")
+          + list(group)).join("");
+      } else if (recentRows.length) content = list(recentRows);
+      else content = '<p class="ca-empty">' + (query ? "No matching notes." : filter === "all"
+        ? "No recent activity recorded." : "No " + historyTabs.find(([kind]) => kind === filter)[1].toLowerCase() + " recorded.") + '</p>';
+      if (!historyExpanded && filter !== "all" && recentRows.length) {
+        const plural = historyTabs.find(([kind]) => kind === filter)[1].toLowerCase();
+        const label = recentRows.length === 1 ? plural.slice(0, -1) : plural;
+        content += `<p class="ca-history-end">Showing ${recentRows.length} ${label}</p>`;
+      }
+      if (data?.partial) content += '<p class="ca-empty">Some history is unavailable.</p>';
+      if (filter === "email" && config.followUp && scope.length)
+        content += '<button type="button" class="ca-text" data-ca-follow>Send a follow-up</button>';
+      feed.innerHTML = content;
       fitNoteLinks(feed);
-      if (data.partial && data.rows.length)
+    }
+
+    function summary() {
+      if (!data && !savedPreview) return;
+      const rows = data?.rows || [];
+      last.textContent = savedPreview ? "Last touch just now" : data.last
+        ? "Last touch " + ago(data.lastDay ? data.lastDay + "T00:00:00" : data.last) : "";
+      const visible = savedPreview ? [savedPreview, ...rows.filter(row => row.id !== savedPreview.id)] : rows;
+      if (field) { fieldHistory(visible.filter(row => !row.automated)); return; }
+      const preview = visible.slice(0, 3);
+      feed.innerHTML = preview.length ? '<ul class="ca-rows">' + renderRows(preview, false, personName, expandedNotes, savedPreview?.id) + '</ul>'
+        : '<p class="ca-empty">' + (data?.partial ? "Some history is unavailable." : "No recent activity recorded.") + '</p>';
+      fitNoteLinks(feed);
+      if (data?.partial && rows.length)
         feed.insertAdjacentHTML("beforeend", '<p class="ca-empty">Some history is unavailable.</p>');
     }
 
@@ -560,23 +731,24 @@
     }
 
     async function load(fullHistory = false, force = false) {
-      const requestKey = crd + (fullHistory ? ":full" : ":recent");
+      const complete = fullHistory || field;
+      const requestKey = crd + (complete ? ":full" : ":recent");
       if (!force && activeRequests.has(requestKey)) return;
       const generation = loading;
       const saved = recent.get(requestKey);
       activeRequests.add(requestKey);
       try {
         const payload = !force && saved && Date.now() - saved.at < 12000 ? saved.data
-          : await request("/api/log?timeline=1&crd=" + encodeURIComponent(crd) + (fullHistory ? "&full=1" : ""));
+          : await request("/api/log?timeline=1&crd=" + encodeURIComponent(crd) + (complete ? "&full=1" : ""));
         if (!host.isConnected || generation !== loading) return;
         if (!Array.isArray(payload.rows)) throw new Error("Activity is unavailable.");
         if (recent.size >= 60) recent.delete(recent.keys().next().value);
         recent.set(requestKey, { at: Date.now(), data: payload });
-        if (fullHistory) { fullData = payload; renderHistory(); }
+        if (fullHistory && !field) { fullData = payload; renderHistory(); }
         else { data = payload; summary(); }
       } catch {
         if (!host.isConnected || generation !== loading) return;
-        if (fullHistory) history.innerHTML = '<p class="ca-empty">History unavailable. <button type="button" class="ca-text" data-ca-retry="full">Retry</button></p>';
+        if (fullHistory && !field) history.innerHTML = '<p class="ca-empty">History unavailable. <button type="button" class="ca-text" data-ca-retry="full">Retry</button></p>';
         else feed.innerHTML = '<p class="ca-empty">Activity unavailable. <button type="button" class="ca-text" data-ca-retry="recent">Retry</button></p>';
       } finally {
         activeRequests.delete(requestKey);
@@ -600,6 +772,7 @@
             email: card.email, activityType: chosen.kind, result: chosen.result,
             phone: chosen.phone,
             products: [...chosen.products], attendees: [...chosen.attendees.values()], note: chosen.note,
+            ...(sheet && chosen.omittedDefaults.size ? { omitDefaultAttendees:[...chosen.omittedDefaults] } : {}),
             source: chosen.source, reviewOwner, confirmedDoNotCall }),
         });
         if (result.dnc && root.Dial) {
@@ -626,13 +799,42 @@
           written: "Saved to ACT! history.", off: "Saved in Advisor Map.", "no-contact": "Saved in Advisor Map. ACT! link unavailable.",
           partial: "Saved. ACT! history synced for linked attendees.", pending: "Saved. ACT! confirmation is pending.",
         };
-        showStatus(statusMap[result.activity.syncStatus] || "Saved in Advisor Map. ACT! history needs review.");
-        status.scrollIntoView({ block:"nearest" });
+        const syncMessage = statusMap[result.activity.syncStatus] || "Saved in Advisor Map. ACT! history needs review.";
+        if (sheet) {
+          const activity = result.activity;
+          if (filter !== "all" && filter !== chosen.kind) filter = "all";
+          if (historyQuery) searchHistory.value = historyQuery = "";
+          const name = chosen.omittedDefaults.has("contact") ? "" : shortName(card.name, config.usedName);
+          savedPreview = { id:"activity:" + activity.id, kind:chosen.kind, at:activity.at, by:selfName(),
+            label:chosen.kind === "call" ? results[chosen.result] : "Meeting", note:chosen.note,
+            products:discussionProducts.filter(([code]) => chosen.products.has(code)).map(([code]) => code), attendees, contactLabel:name, source:"Map" };
+          const logged = chosen.kind === "call" ? "Call logged" : "Meeting logged";
+          showStatus(activity.syncStatus === "written" ? logged : logged + " · " + syncMessage);
+          const check = document.createElement("span");
+          check.setAttribute("aria-hidden", "true");
+          check.className = "ca-confirmation-check";
+          check.textContent = "✓";
+          status.prepend(check);
+          status.classList.add("ca-confirmation");
+          summary();
+          root.requestAnimationFrame(() => {
+            if (host.isConnected) feed.querySelector(".ca-row-fresh")?.scrollIntoView({ block:"nearest" });
+          });
+          clearTimeout(savedTimer);
+          savedTimer = setTimeout(() => {
+            savedPreview = null;
+            if (status.classList.contains("ca-confirmation")) showStatus("");
+            if (host.isConnected) summary();
+          }, 6000);
+        } else {
+          showStatus(syncMessage);
+          status.scrollIntoView({ block:"nearest" });
+        }
         recent.delete(crd + ":recent");
         recent.delete(crd + ":full");
         loading++;
         load(false, true);
-        if (full.open) load(true, true);
+        if (full?.open) load(true, true);
       } catch (error) {
         showStatus(error.message, true);
       } finally {
@@ -644,6 +846,14 @@
     function pick(person) {
       if (!person || !state) return;
       const key = matchKey(person);
+      const preset = key === matchKey(card) ? "contact"
+        : key === "internal_user:" + searchKey(me().id) ? "self" : null;
+      if (preset) {
+        state.omittedDefaults.delete(preset);
+        renderForm();
+        renderChoices();
+        return;
+      }
       if (state.attendees.has(key)) return;
       if (state.attendees.size >= 23) {
         pickerStatus.hidden = false;
@@ -663,8 +873,21 @@
       if ("caFollow" in d) { config.followUp?.(crd, card.name); return; }
       if (d.caFilter) {
         filter = d.caFilter;
-        full.querySelectorAll("[data-ca-filter]").forEach(el => el.setAttribute("aria-pressed", String(el === button)));
-        renderHistory();
+        if (field) summary();
+        else {
+          full.querySelectorAll("[data-ca-filter]").forEach(el => el.setAttribute("aria-pressed", String(el === button)));
+          renderHistory();
+        }
+        return;
+      }
+      if ("caShowHistory" in d) {
+        historyExpanded = !historyExpanded;
+        if (!historyExpanded) {
+          filter = "all";
+          searchHistory.value = historyQuery = "";
+        }
+        summary();
+        if (historyExpanded) searchHistory.scrollIntoView({ block:"nearest" });
         return;
       }
       if (d.caRetry) { load(d.caRetry === "full", true); return; }
@@ -681,14 +904,33 @@
           if (toggle) toggle.textContent = expanded ? "Less" : "More";
         }
         fitNoteLinks(feed);
-        fitNoteLinks(history);
+        if (history) fitNoteLinks(history);
         return;
       }
       if (saving) return;
       if (d.caOpen) { begin(d.caOpen); return; }
       if (!state) return;
       if ("caCancel" in d) { closeForm(); showStatus(""); return; }
-      if ("caMore" in d) { state.more = !state.more; renderForm(); return; }
+      if ("caDictate" in d) {
+        const note = region.querySelector("[data-ca-note]");
+        note.focus({ preventScroll:true });
+        note.setSelectionRange(note.value.length, note.value.length);
+        region.querySelector(".ca-dictate-hint").textContent =
+          "Tap the microphone on your keyboard, then review what it types.";
+        return;
+      }
+      if ("caChange" in d) {
+        state.mode = "prompt";
+        renderForm();
+        focusSheetTitle();
+        return;
+      }
+      if ("caMore" in d) {
+        state.more = !state.more;
+        renderForm();
+        if (sheet) region.querySelector("[data-ca-more]")?.focus({ preventScroll:true });
+        return;
+      }
       if (d.caResult) {
         const disposition = d.caResult;
         if (disposition === "do-not-call") {
@@ -703,6 +945,7 @@
         } else {
           state.mode = "form";
           renderForm();
+          focusSheetTitle();
         }
         return;
       }
@@ -712,7 +955,10 @@
         renderForm();
         region.querySelector('[data-ca-product="' + d.caProduct + '"]')?.focus();
       } else if (d.caRemove) {
-        state.attendees.delete(d.caRemove); renderForm();
+        if (d.caRemove === "contact" || d.caRemove === "self") state.omittedDefaults.add(d.caRemove);
+        else state.attendees.delete(d.caRemove);
+        renderForm();
+        if (sheet) region.querySelector("[data-ca-picker]")?.focus({ preventScroll:true });
       } else if ("caPicker" in d) {
         openPicker(button);
       }
@@ -724,6 +970,11 @@
       closeForm();
       showStatus("");
       host.querySelector(`[data-ca-open="${kind}"]`)?.focus({ preventScroll:true });
+    });
+    sheet?.addEventListener("cancel", event => {
+      if (event.target !== sheet) return;
+      event.preventDefault();
+      if (!saving) { closeForm(); showStatus(""); }
     });
     picker.addEventListener("close", () => {
       if (positionOpenPicker === positionPicker) positionOpenPicker = null;
@@ -790,17 +1041,23 @@
       const target = event.target;
       if (target.matches("[data-ca-note]")) {
         state.note = target.value;
-        target.style.height = "auto";
-        target.style.height = Math.max(48, Math.min(target.scrollHeight + 2, 220)) + "px";
+        sizeNote(target);
       }
     });
-    full.addEventListener("toggle", () => {
+    searchHistory?.addEventListener("input", () => { historyQuery = searchHistory.value; summary(); });
+    full?.addEventListener("toggle", () => {
       if (full.open && !fullData) { renderHistory(); load(true); }
     });
     controllers.set(host, {
       dial(phone) {
-        begin("call", { phone, at: Date.now() });
-        region.scrollIntoView({ block:"nearest" });
+        const dial = { phone, at: Date.now() };
+        if (sheet) {
+          // Give the tel: link its native activation before opening a modal.
+          setTimeout(() => { if (host.isConnected) begin("call", dial); }, 0);
+        } else {
+          begin("call", dial);
+          region.scrollIntoView({ block:"nearest" });
+        }
       },
       team(next) {
         team = next;
@@ -812,7 +1069,7 @@
         recent.delete(crd + ":recent"); recent.delete(crd + ":full");
         loading++;
         load(false, true);
-        if (full.open) load(true, true);
+        if (full?.open) load(true, true);
       },
     });
     renderForm();
@@ -820,8 +1077,8 @@
     loadStaff().then(payload => {
       if (!host.isConnected) return;
       staffData = payload;
-      const self = region.querySelector("[data-ca-self]");
-      if (self) self.innerHTML = attendeeChip(selfName());
+      const defaultsSlot = region.querySelector("[data-ca-defaults]");
+      if (defaultsSlot) defaultsSlot.innerHTML = defaultAttendees();
       renderChoices();
       summary();
       if (fullData) renderHistory();

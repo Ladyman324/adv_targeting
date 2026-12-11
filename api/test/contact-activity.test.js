@@ -53,6 +53,31 @@ test("one durable meeting is shared with every attendee and mirrors only once on
   await assert.rejects(save(staff,draft({ note:"changed" }),deps), /already used/);
 });
 
+test("field defaults can be removed without losing the card's history or logger", async () => {
+  const table = fakeTable();
+  const staff = { ...user, name:"bladyman@eicatlanta.com" };
+  const omitted = draft({ omitDefaultAttendees:["self","contact"], attendees:[
+    { kind:"contact", id:"1234567", name:"Alex Advisor" },
+    { kind:"internal_user", id:staff.name, name:"Rep" },
+  ] });
+  const seen = [];
+  const deps = { store:{ contactActivityTable:async () => table },
+    act:{ logContactActivity:async (who, entry) => {
+      assert.equal(who.name, staff.name);
+      seen.push(entry);
+      return { status:"written", historyIds:["act-meeting"] };
+    } } };
+  const saved = await save(staff, omitted, deps);
+  await save(staff, omitted, deps);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].attendees, []);
+  assert.equal(seen[0].primaryContact.id, "1234567");
+  assert.equal(saved.activity.by, staff.name);
+  const refs = [...table.data.values()].filter(row => row.contactKey);
+  assert.deepEqual(refs.map(row => row.contactKey), ["1234567"]);
+  assert.throws(() => validate(staff, draft({ omitDefaultAttendees:["someone else"] })), /default attendees/);
+});
+
 test("do-not-call requires explicit confirmation, and Wrong number requires an actual number", () => {
   const call = { activityType:"call",result:"do-not-call",attendees:[] };
   assert.throws(() => validate(user,draft(call)), /Confirm/);
@@ -102,6 +127,13 @@ test("ACT! Meeting Held uses the live catalog result, preserves time, and verifi
   assert.equal(activities.filter(c=>c.path.endsWith("/history")).length,2);
 
   activities.length = 0;
+  const noAttendees = validate(user,draft({ attendees:[], omitDefaultAttendees:["self","contact"] }));
+  assert.equal((await logContactActivity(user,noAttendees,deps)).status,"written");
+  const cardHistory = activities.find(c => c.method === "POST").body;
+  assert.deepEqual(cardHistory.contacts,[{id:"valid-1234567"}]);
+  assert.doesNotMatch(cardHistory.details,/Attendees:/);
+
+  activities.length = 0;
   const day = activity.at.slice(0,10);
   historyStart = day + "T00:00:00Z";
   const timeless = { ...activity, at:day + "T12:00:00.000Z", occurredOn:day };
@@ -125,9 +157,10 @@ test("date-only meetings allow the last fourteen calendar days and reject older 
 
 test("known EIC users use preferred staff names in the activity and history", () => {
   const staff = { id:"rep-1",name:"bladyman@eicatlanta.com" };
-  const activity = validate(staff,draft({ attendees: [
+  const activity = validate(staff,draft({ products:["ACV","ETF"], attendees: [
     { kind:"internal_user",id:"dmckinney@eicatlanta.com",name:"Mr. Dennis McKinney" },
   ] }));
+  assert.deepEqual(activity.products, ["ACV","ETF"]);
   assert.equal(activityStaffName("bladyman"),"Bo Ladyman");
   assert.equal(activityStaffName("Dr. Alex Example"),"Alex Example");
   assert.deepEqual(activity.attendees.filter(a => a.kind === "internal_user").map(a => a.name),

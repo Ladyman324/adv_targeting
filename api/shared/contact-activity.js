@@ -6,7 +6,7 @@ const act = require("./act");
 const mail = require("./email-activity");
 const directory = require("./act-directory");
 
-const PRODUCTS = ["ACV", "LCV", "EICIX", "MCV"];
+const PRODUCTS = ["ACV", "LCV", "EICIX", "MCV", "ETF"];
 const RESULTS = {
   connected: "Connected", voicemail: "Voicemail", "no-answer": "No answer",
   callback: "Call back requested", "wrong-number": "Wrong number",
@@ -75,6 +75,9 @@ function validate(who, body, now = Date.now()) {
   if (!Array.isArray(body.products) || body.products.some(value => !PRODUCTS.includes(value)))
     throw error("Choose valid products.");
   if (!Array.isArray(body.attendees) || body.attendees.length > 24) throw error("Choose up to 24 attendees.");
+  const omissions = body.omitDefaultAttendees ?? [];
+  if (!Array.isArray(omissions) || omissions.length > 2 || omissions.some(value => value !== "contact" && value !== "self"))
+    throw error("Choose valid default attendees to remove.");
   const phone = text(body.phone, 40);
   if (result === "wrong-number" && phone.replace(/\D/g, "").length < 5)
     throw error("Choose the phone number that should be reviewed.");
@@ -94,14 +97,19 @@ function validate(who, body, now = Date.now()) {
   }
   const card = directory.isContactKey(key) ? directory.get(key) : null;
   if (directory.isContactKey(key) && !card) throw error("This ACT! contact is no longer available.");
-  attendees.set("contact:" + key, { kind: "contact", id: key, name: text(card?.name || body.name || key),
-    email: email(card?.email || body.email) });
+  const primaryContact = { kind: "contact", id: key, name: text(card?.name || body.name || key),
+    email: email(card?.email || body.email) };
+  const omitPrimary = omissions.includes("contact");
+  if (omitPrimary) attendees.delete("contact:" + key);
+  else attendees.set("contact:" + key, primaryContact);
   const me = email(who.name);
-  if (isInternal(me)) attendees.set("internal_user:" + me, { kind: "internal_user", id: me, name: act.activityStaffName(me) });
+  if (omissions.includes("self")) attendees.delete("internal_user:" + me);
+  else if (isInternal(me)) attendees.set("internal_user:" + me, { kind: "internal_user", id: me, name: act.activityStaffName(me) });
   const owner = email(body.reviewOwner);
   const reviewOwner = isInternal(owner) ? owner : me;
   return { id, key, kind, result, reviewOwner, ...occurrence,
-    products: [...new Set(body.products)], attendees: [...attendees.values()], note: text(body.note, 4000), phone,
+    products: [...new Set(body.products)], attendees: [...attendees.values()],
+    ...(omitPrimary ? { primaryContact } : {}), note: text(body.note, 4000), phone,
     source: body.source === "dialer_prompt" && kind === "call" ? "dialer_prompt" : "manual" };
 }
 
@@ -121,7 +129,9 @@ async function save(who, body, deps = { store, act }) {
   const record = { partitionKey: who.id, rowKey: "activity-" + activity.id,
     data: JSON.stringify(activity), by: who.name, loggedAt: new Date().toISOString(), syncStatus: "pending" };
   const occurrence = String(9999999999999 - timestamp(activity.at)).padStart(13, "0");
-  const refs = activity.attendees.filter(a => a.kind === "contact").map(a => ({
+  const contactRefs = activity.attendees.filter(a => a.kind === "contact");
+  if (activity.primaryContact) contactRefs.push(activity.primaryContact);
+  const refs = contactRefs.map(a => ({
     partitionKey: who.id, rowKey: occurrence + "-" + activity.id + "-" + a.id,
     activityKey: record.rowKey, contactKey: a.id, occurredAt: activity.at,
     type: activity.kind, result: activity.result, by: who.name,

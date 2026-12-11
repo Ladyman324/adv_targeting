@@ -27,7 +27,7 @@ const origin = "https://act-fixture.invalid";
         const req = route.request(), url = new URL(req.url());
         assert.equal(url.origin, origin);
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body:
-          '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/email.css"><link rel="stylesheet" href="/contact-activity.css"><body><main></main><div id="actTestSearch" hidden></div><script src="/contact-activity.js"></script><script src="/act-addresses.js"></script></body>' });
+          '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/email.css"><link rel="stylesheet" href="/contact-activity.css"><body' + (width === 390 ? ' class="field-app"' : '') + '><main></main><div id="actTestSearch" hidden></div><script src="/contact-activity.js"></script><script src="/act-addresses.js"></script></body>' });
         if (url.pathname === "/act-icon.png")
           return route.fulfill({ contentType: "image/png", body: fs.readFileSync(path.join(web, "act-icon.png")) });
         if (["/email.css", "/style.css", "/act-addresses.js", "/contact-activity.css", "/contact-activity.js"].includes(url.pathname))
@@ -108,6 +108,21 @@ const origin = "https://act-fixture.invalid";
       assert.equal(await call.getAttribute("href"), "tel:+14045550101");
       await contactDialog.getByRole("button", { name:"Log meeting", exact:true }).waitFor();
       await contactDialog.getByRole("button", { name:"Log call", exact:true }).waitFor();
+      await contactDialog.getByRole("button", { name:"Log meeting", exact:true }).click();
+      if (width === 390) {
+        const activity = page.getByRole("dialog", { name: "Log meeting" });
+        await activity.getByText("ACT Only", { exact:true }).waitFor();
+        await activity.getByRole("button", { name: "Dictate note" }).click();
+        assert.ok(await activity.getByRole("textbox", { name: "Note on meeting" })
+          .evaluate(note => note === document.activeElement));
+        await activity.getByRole("button", { name: "Cancel", exact:true }).click();
+        await activity.waitFor({ state:"hidden" });
+      } else {
+        assert.equal(await page.locator(".ca-sheet[open]").count(), 0);
+        assert.equal(await contactDialog.getByRole("button", { name: "Dictate note" }).count(), 0);
+        await contactDialog.getByRole("textbox", { name: "Note on meeting" }).waitFor();
+        await contactDialog.getByRole("button", { name: "Cancel", exact:true }).click();
+      }
       await contactDialog.getByRole("button", { name:"+ Call list", exact:true }).click();
       await contactDialog.getByRole("button", { name:"On call list", exact:true }).waitFor();
       assert.equal((await page.evaluate(() => window.queued)).crd, "act-00000000000000000000000001");

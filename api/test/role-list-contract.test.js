@@ -62,13 +62,15 @@ test("role rebuild refreshes summaries and deletes a zero-eligible projection", 
   for (const source of [desk, field]) {
     assert.match(source, /Dial\.replaceList/);
     assert.match(source, /deleteIfEmpty: true/);
-    assert.match(source, /active \? (?:Dial\.state|S)\.items\.length/);
   }
+  assert.match(desk, /active \? (?:Dial\.state|S)\.items\.length/);
+  assert.match(field, /const n = S\.items\.length;[\s\S]*?const count = active \? n : flaggedField\(kind\)\.length/);
 });
 
 test("the active derived role is explicitly selected and an empty active role is retired", () => {
+  assert.match(desk, /const selected = active \? " selected" : ""/);
+  assert.match(field, /selector\.value = activeStanding \? "__" \+ activeStanding : S\.listId/);
   for (const source of [desk, field]) {
-    assert.match(source, /const selected = active \? " selected" : ""/);
     assert.match(source, /standingCleanup = Dial\.deleteList\(S\.listId\)/);
     assert.match(source, /!flagged(?:Advisors|Field)\(activeStanding\)\.length/);
   }

@@ -19,7 +19,7 @@ const PAGE = 200;                  // rows added per "Show more"
 // Stamped by src/web_assets.py from metadata time plus every deployed JSON
 // byte. Field data still revalidates, but the shared build ID prevents stale
 // same-day rebuilds and keeps every first-party data request explicit.
-const DATA_VERSION = "20261210T233800Z-12bc21c32e8de60c";
+const DATA_VERSION = "20261210T200621Z-c22c52c6dc2cb7e4";
 const dataUrl = file => {
   const path = file.startsWith("data/") ? file : `data/${file}`;
   return `${path}${path.includes("?") ? "&" : "?"}v=${encodeURIComponent(DATA_VERSION)}`;
@@ -146,8 +146,11 @@ async function loadExtras(){
   // already-visible list once it arrives so its filter and badge switch to the
   // same current book without requiring another search.
   if (ROWS.length) render(ROWS);
-  if (clearedAssets)
-    $("status").textContent += " · EIC account-book data is unavailable; the EIC Assets filter was turned off.";
+  if (clearedAssets) {
+    const status = $("status");
+    status.classList?.remove("field-status-quiet");
+    status.textContent += " · EIC account-book data is unavailable; the EIC Assets filter was turned off.";
+  }
 }
 
 const bookFor = (crd) => (BOOK && BOOK.advisors[String(crd)]) || null;
@@ -254,14 +257,34 @@ const FIELD_MAIL_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none"
   <path d="m4 7 8 6 8-6"/>
 </svg>`;
 
+function setFinderStatus(message) {
+  const status = $("status");
+  status.classList.remove("field-status-quiet");
+  status.textContent = message;
+}
+
+function fieldResultsInOrder(rows) {
+  const sort = $("fieldSort").value;
+  if (sort === "name") return rows.sort((a,b) => String(a[COL.name] || "").localeCompare(
+    String(b[COL.name] || ""), undefined, { sensitivity:"base" }));
+  if (!HERE) return rows;
+  const distance = new Map(rows.map(r => [r, Number.isFinite(r[COL.lat]) && Number.isFinite(r[COL.lon])
+    ? milesBetween(HERE.lat, HERE.lon, r) : Infinity]));
+  return rows.sort((a,b) => distance.get(a) - distance.get(b));
+}
+
 function render(rows, note){
   ROWS = rows;
   if (note !== undefined) { NOTE = note; limit = PAGE; }
 
-  const matched = rows.filter(passes);
+  const matched = fieldResultsInOrder(rows.filter(passes));
   const shown = matched.slice(0, limit);
-
-  $("status").innerHTML = NOTE
+  const count = $("fieldResultCount");
+  count.hidden = false;
+  count.textContent = `${matched.length.toLocaleString()} ${matched.length === 1 ? "advisor" : "advisors"}`;
+  const status = $("status");
+  status.classList.toggle("field-status-quiet", matched.length > 0);
+  status.innerHTML = NOTE
     + (matched.length !== rows.length
         ? ` &middot; ${matched.length.toLocaleString()} after filters` : "")
     + (shown.length < matched.length
@@ -298,7 +321,7 @@ function contactRowHtml(r, i){
       assetTotal > 0 ? esc(money(assetTotal)) : "EIC book"}</span>` : "",
     isRanked(r) ? `<span class="badge rank" title="Barron's or Forbes ranked${rankedYear(r) ? `; latest recognition ${esc(rankedYear(r))}` : ''}">&#9733;${rankedYear(r) ? ` ${esc(rankedYear(r))}` : ''}</span>` : "",
     // Swiping a row queues it, so the row has to be able to say it is queued.
-    Dial.inQueue(r[COL.crd]) ? `<span class="badge queued" title="on the call list">&#10003;</span>` : "",
+    Dial.inQueue(r[COL.crd]) ? `<span class="badge queued" title="In the active list">&#10003; In list</span>` : "",
   ].join("");
   const sub = [r[COL.title], r[COL.firm]].filter(Boolean).map(esc).join(" &middot; ");
   const location = [r[COL.city], r[COL.state]].filter(Boolean).join(", ");
@@ -455,8 +478,17 @@ function territoryRow(r){
       ${esc(r[COL.state])} &mdash; ${esc(t.n)}</p>`;
 }
 
+function fieldPhoneDisplay(value) {
+  const phone = String(value || "").trim();
+  const local = /^(?:\+?1[\s.-]*)?\(?(\d{3})\)?[\s.-]*(\d{3})[\s.-]*(\d{4})(?:\s*(?:ext\.?|x|#)\s*(\d+))?$/i.exec(phone);
+  return local ? `(${local[1]}) ${local[2]}-${local[3]}${local[4] ? " ext. " + local[4] : ""}` : phone;
+}
+
 function openSheet(r){
-  const dist = HERE ? `${milesBetween(HERE.lat, HERE.lon, r).toFixed(1)} miles away` : "";
+  const dist = HERE ? `${milesBetween(HERE.lat, HERE.lon, r).toFixed(1)} mi` : "";
+  const cityState = [r[COL.city], r[COL.state]].filter(Boolean).join(", ");
+  const [street, , zip] = String(r[COL.office] || "").split("|");
+  const address = r[COL.working_address] || [street, [cityState, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   const row = (lab, val) => val
     ? `<p class="sheet-row"><span class="sheet-lab">${lab}</span> ${esc(val)}</p>` : "";
   const owned = r[COL.owner] ? `<p class="ca-owner">&#9679; EIC relationship &mdash; owned by ${esc(r[COL.owner])}</p>` : "";
@@ -475,17 +507,27 @@ function openSheet(r){
     `<span class="${ghost ? "ghost " : ""}blocked">&#9742; ${label}</span>`;
   const work = unconfirmed ? "" : Dial.telHref(r[COL.crd], r[COL.phone]);
   const mob = unconfirmed ? "" : Dial.telHref(r[COL.crd], r[COL.mobile]);
-  const tel = !r[COL.phone] ? ""
-    : !work ? blocked(isDirect(r) ? "Direct" : "Office")
-            : `<a href="${esc(work)}"
-      data-call="${esc(r[COL.crd])}">&#9742; ${isDirect(r) ? "Direct" : "Office"}</a>`;
-  const cell = !r[COL.mobile] ? ""
-    : !mob ? blocked("Mobile", true)
-           : `<a class="ghost" href="${esc(mob)}"
-      data-call="${esc(r[COL.crd])}">&#9742; Mobile</a>`;
-  const mail = r[COL.email] && emailConfirmed ? `<a class="ghost"
-      href="#"
-      data-mail="${esc(r[COL.crd])}">&#9993; Email</a>` : "";
+  const workLabel = isDirect(r) ? "Direct line" : "Office";
+  const numbers = [[work,workLabel], [mob,"Mobile"]].filter(([href]) => href);
+  const callLink = (href, label, menu) => `<a href="${esc(href)}" data-call="${esc(r[COL.crd])}"
+    ${menu ? "" : `aria-label="Call ${esc(label.toLowerCase())}"`}>${FIELD_PHONE_ICON} ${menu ? label : "Call"}</a>`;
+  const call = numbers.length > 1 ? `<details class="field-call-menu">
+    <summary>${FIELD_PHONE_ICON} Call <span aria-hidden="true">▾</span></summary>
+    <div>${numbers.map(([href,label]) => callLink(href,label,true)).join("")}</div></details>`
+    : numbers.length ? callLink(...numbers[0],false)
+    : (r[COL.phone] || r[COL.mobile]) ? blocked("Call", false) : "";
+  const mail = r[COL.email] && emailConfirmed ? `<a class="ghost" href="#"
+      data-mail="${esc(r[COL.crd])}">${FIELD_MAIL_ICON} Email</a>` : "";
+  const profile = String(r[COL.linkedin] || "");
+  const linkedIn = /^https:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[a-z0-9_%.-]+(?:[/?#]|$)/i.test(profile)
+    ? `<a class="sheet-linkedin" href="${esc(profile)}" target="_blank" rel="noopener noreferrer">LinkedIn</a>` : "";
+  const phoneDisplay = fieldPhoneDisplay(r[COL.phone_pretty] || r[COL.phone] || r[COL.mobile]);
+  const phoneLabel = r[COL.phone] ? (isDirect(r) ? "direct line" : "office") : "mobile";
+  const contactLine = [phoneDisplay ? `<span class="field-sheet-phone">${esc(phoneDisplay)}
+    <span>${phoneLabel}</span></span>` : "",
+    r[COL.email] ? `<a class="sheet-mailto" href="mailto:${esc(r[COL.email])}"
+      title="Opens outside the app; nothing is logged and app suppression controls do not apply">${esc(r[COL.email])}</a>` : "",
+    linkedIn].join("");
   const queued = Dial.inQueue(r[COL.crd]);
   const queueBtn = dnc || unconfirmed ? "" : `<button class="ghost" data-queue="${esc(r[COL.crd])}">`
       + `${queued ? "&#10003; On call list" : "&#43; Call list"}</button>`;
@@ -495,7 +537,7 @@ function openSheet(r){
   // file says nothing worth a disclosure.
   const mates = sameBuilding(r);
   const building = mates.length ? `
-    <details class="mates"><summary>${mates.length} other${mates.length === 1 ? "" : "s"} in this building</summary>
+    <details class="mates field-sheet-building"><summary>${mates.length} other${mates.length === 1 ? "" : "s"} in building ›</summary>
       <ul>${mates.slice(0, 25).map((o) => `<li>
         <button type="button" class="mate" data-mate="${esc(o[COL.crd])}">${esc(o[COL.name])}</button>
         ${fieldPersonActionButton(o[COL.crd], o[COL.name])}
@@ -506,35 +548,37 @@ function openSheet(r){
 
   $("sheetInner").innerHTML = `
     <div class="field-sheet-heading">
-      <h2>${esc(r[COL.name])}${flagMarksField(r[COL.crd])}${ActAddresses.badgeSlot(r[COL.crd])}</h2>
+      <div class="field-sheet-identity">
+        <h2>${esc(r[COL.name])}</h2>
+        ${r[COL.firm] ? `<p class="field-sheet-firm">${esc(r[COL.firm])}</p>` : ""}
+      </div>
       <button type="button" id="sheetClose" class="field-sheet-close" aria-label="Close contact">&times;</button>
     </div>
-    ${ActAddresses.slot(r[COL.crd])}
-    <div class="sub">${esc(r[COL.title] || "")}</div>
-    <div class="ca-source-row">${owned}${contactSource ? ContactActivityView.hint("ⓘ",
-      "Source: " + contactSource, "ca-source", "Data source") : ""}</div>
-    ${row("Office", `${r[COL.city]}, ${r[COL.state]}${dist ? " — " + dist : ""}`)}
-    ${ActAddresses.officeSlot(r[COL.crd])}
-    ${row("Phone", r[COL.phone_pretty]
-        ? `${r[COL.phone_pretty]} (${isDirect(r) ? "Direct" : "Office"})` : "")}
-    ${r[COL.email] ? `<p class="sheet-row"><span class="sheet-lab">Email</span>
-        <a class="sheet-mailto" href="mailto:${esc(r[COL.email])}"
-          title="Opens outside the app; nothing is logged and app suppression controls do not apply"
-          >${esc(r[COL.email])}</a></p>` : ""}
-    ${territoryRow(r)}
-    ${isRanked(r) ? `<p class="sheet-row"><span class="sheet-lab">Ranked</span>
-        &#9733; Barron's or Forbes${rankedYear(r) ? `; latest recognition ${esc(rankedYear(r))}` : ""}</p>` : ""}
+    <div class="field-sheet-location">${[cityState,dist].filter(Boolean).join(" · ") ? `<span>${esc([cityState,dist].filter(Boolean).join(" · "))}</span>` : ""}
+      ${building}
+    </div>
+    ${owned}
+    ${r[COL.title] ? `<div class="field-sheet-title">${esc(r[COL.title])}</div>` : ""}
+    <div class="field-sheet-tools">${flagMarksField(r[COL.crd])}${ActAddresses.badgeSlot(r[COL.crd])}
+      ${ActAddresses.slot(r[COL.crd])}</div>
     ${r[COL.tier] === "review" ? `<p class="warn-box">&#9888; Unconfirmed match —
        we believe this is them, but it is not certain.</p>` : ""}
     ${dnc ? `<p class="warn-box">&#9940; <b>Do not call.</b> Added by
         ${esc(dnc.by || "a colleague")}${dnc.at ? " on " + esc(String(dnc.at).slice(0, 10)) : ""}.
         ${dnc.reason ? esc(dnc.reason) : ""}</p>` : ""}
-    <div class="sheet-acts">${tel}${cell}${mail}${queueBtn}
-      ${fieldPersonActionButton(r[COL.crd], r[COL.name], "Choose list...")}</div>
+    <div class="sheet-acts">${call}${mail}${queueBtn}
+      ${fieldPersonActionButton(r[COL.crd], r[COL.name])}</div>
+    ${contactLine ? `<div class="field-sheet-contact">${contactLine}</div>` : ""}
     <div id="sheetTeam">${row("Team", r[COL.team])}</div>
     <div id="sheetAssets">${withEic(r)}</div>
     ${ContactActivityView.slot}
-    ${building}${row("Firm", r[COL.firm])}`;
+    ${territoryRow(r)}
+    ${isRanked(r) ? `<p class="sheet-row"><span class="sheet-lab">Ranked</span>
+        &#9733; Barron's or Forbes${rankedYear(r) ? `; latest recognition ${esc(rankedYear(r))}` : ""}</p>` : ""}
+    <section class="field-sheet-address" aria-label="Office address"${address ? "" : " hidden"}>
+      <h3>Office address</h3><p data-field-working-address>${esc(address)}</p>
+    </section>
+    ${ActAddresses.officeSlot(r[COL.crd])}`;
   // Stamped so an in-flight fetch can tell whether the sheet it was started
   // for is still the one on screen.
   $("sheet").dataset.crd = String(r[COL.crd]);
@@ -542,7 +586,8 @@ function openSheet(r){
   $("sheet").scrollTop = 0;
   const activityHost = $("sheetInner").querySelector("[data-contact-activity]");
   ContactActivityView.mount(activityHost, { crd:r[COL.crd], name:r[COL.name], email:r[COL.email],
-    phone:r[COL.phone] || r[COL.mobile], reviewOwner:ContactActivityView.ownerEmail(r[COL.owner],TERR), teamName:r[COL.team],
+    usedName:r[COL.sal], phone:r[COL.phone] || r[COL.mobile],
+    reviewOwner:ContactActivityView.ownerEmail(r[COL.owner],TERR), teamName:r[COL.team],
     confirmDnc: card => Dial.confirmGrave("do-not-call",{ name:card.name, unconfirmed }),
   });
 
@@ -798,6 +843,7 @@ let sessNoteOpen = false;          // whether the rep opened the note box
 // a CSS class would blink out from under the rep's thumb.
 let sessPurpose = "";
 let listMenuOpen = false;          // the ⋮ list menu
+let activeListActionsOpen = false;
 let listsOpen = false;             // the full list-management sheet
 let fieldList = null;
 let fieldListQuery = "";
@@ -1681,6 +1727,7 @@ function paintWorkBadge(){
   if (!button) return;
   const statusNote = workStatus.kind === "reconnect" ? ", Microsoft 365 reconnect required"
     : workStatus.trusted ? "" : ", mailbox sync incomplete";
+  button.hidden = !n && workStatus.kind !== "reconnect";
   button.setAttribute("aria-label", workData && workData.error
     ? "Needs attention, queue unavailable"
     : `Needs attention, ${n} ${n === 1 ? "item" : "items"}${statusNote}`);
@@ -1939,6 +1986,7 @@ function renderSettings(){
     <button id="settingsClose" aria-label="Close">&times;</button>
     <h2>Settings</h2>
     <p class="set-note">Saved to your account, so the desk and the phone agree.</p>
+    <p class="set-actions"><button type="button" class="set-btn" data-field-work-open>Needs attention</button></p>
 
     ${TrainingVideo.settingsCard()}
 
@@ -1965,7 +2013,7 @@ function renderSettings(){
       <p class="set-sub">${g("homeLabel")
         ? esc(g("homeLabel")) + ` &middot; <button id="setHomeClear" class="linkish">clear</button>`
         : "Your device's location"}</p>
-      <p class="set-sub">Set this from <b>Elsewhere</b> after choosing a place.</p>
+      <p class="set-sub">Open the location menu to choose a city or ZIP.</p>
     </div>
 
     <div class="set-row set-block">
@@ -2050,9 +2098,33 @@ function renderDial(){
       .catch((err) => { dialErr = err.message || "The empty role list could not be retired."; })
       .finally(() => { standingCleanup = null; renderDial(); });
   }
+  const dock = $("fieldListDock");
+  dock.hidden = !S.ready || S.running;
+  if (dock.hidden) { activeListActionsOpen = false; listMenuOpen = false; }
+  const activeName = S.listName || "Call list";
+  $("fieldActiveListName").textContent = activeName;
+  $("fieldActiveListCount").textContent = " · " + n.toLocaleString();
+  $("fieldSwipeHint").textContent = activeStanding ? "Updated by contact labels" : "Swipe right to add to";
+  $("fieldListActions").setAttribute("aria-expanded", String(activeListActionsOpen));
+  $("fieldListActions").setAttribute("aria-label", "Actions for " + activeName);
+  const standingOptions = Object.entries(FIELD_ROLE_META).map(([kind, meta]) => {
+    const active = activeStanding === kind;
+    const count = active ? n : flaggedField(kind).length;
+    return count || active ? `<option value="__${kind}">${meta.symbol} ${meta.label} (${count})</option>` : "";
+  }).join("");
+  const listChoices = ordinaryLists.map(list => `<option value="${esc(list.id)}">${esc(list.name)} (${list.count})</option>`).join("");
+  const activeFallback = activeStanding || ordinaryLists.some(list => list.id === S.listId) ? ""
+    : `<option value="${esc(S.listId)}">${esc(activeName)} (${n})</option>`;
+  const selector = $("qList");
+  const options = activeFallback + listChoices + standingOptions + '<option value="__new">+ New list…</option>';
+  if (selector.dataset.options !== options) {
+    selector.innerHTML = options;
+    selector.dataset.options = options;
+  }
+  selector.value = activeStanding ? "__" + activeStanding : S.listId;
   const p = Dial.progress();
   const finished = n > 0 && p.left === 0;
-  bar.hidden = (!n && S.lists.length < 2) || S.running;
+  bar.hidden = dock.hidden || !activeListActionsOpen;
   const lm = $("listMenu");
   lm.hidden = bar.hidden || !listMenuOpen;
   if (!lm.hidden) {
@@ -2069,26 +2141,7 @@ function renderDial(){
           + `<p class="lm-note">Your call history is kept either way.</p>`);
   }
   if (!bar.hidden) {
-    // The list is named and switchable, because a rep working "Georgia ranked"
-    // monthly and "New prospects" weekly has two different jobs, not one queue.
-    const standingOptions = Object.entries(FIELD_ROLE_META).map(([kind, meta]) => {
-      const active = standingKindOf(S.listId) === kind;
-      const count = active ? S.items.length : flaggedField(kind).length;
-      if (!count && !active) return "";
-      const selected = active ? " selected" : "";
-      return `<option value="__${kind}"${selected}>${meta.symbol} ${meta.label}${count ? ` (${count})` : ""}</option>`;
-    }).join("");
-    const picker = ordinaryLists.length > 1 || n || standingOptions
-      ? `<select id="qList" aria-label="Call list">`
-        + ordinaryLists.map((l) => `<option value="${esc(l.id)}"${l.id === S.listId ? " selected" : ""}>`
-            + `${esc(l.name)} (${l.count})</option>`).join("")
-        + standingOptions
-        + `<option value="__new">+ New list…</option></select>`
-      : "";
-    // Two deliberate rows. Top: which list, and the menu that acts on it.
-    // Bottom: email, history, and the call action. One row could not hold the
-    // list name and a primary button on a phone without one of them losing.
-    bar.innerHTML = `<div class="q-row q-row-top">` + picker
+    bar.innerHTML = `<div class="q-row q-row-top">`
       + `<span class="qn">${p.done} of ${n} done</span>`
       + `<button id="qMenu" class="ghost-btn" aria-label="List options">&#8942;</button>`
       + `</div><div class="q-row q-row-actions">`
@@ -2098,7 +2151,7 @@ function renderDial(){
       // silently replayed the whole list from person one.
       + (finished
           ? `<button id="qCycle" class="primary">Start pass ${S.cycle + 1}</button>`
-          : `<button id="qStart" class="primary"${S.problem ? " disabled" : ""}>`
+          : `<button id="qStart" class="primary"${S.problem || !n ? " disabled" : ""}>`
             + `${p.done ? "Continue calling" : "Start calling"}</button>`)
       + `</div>`;
   }
@@ -2345,7 +2398,7 @@ function within(rows, miles){
 async function searchRadius(auto){
   const miles = RADII[radiusIdx];
   $("useLoc").hidden = true;
-  $("status").textContent = `Loading advisors within ${miles} miles…`;
+  setFinderStatus(`Loading advisors within ${miles} miles…`);
   const rows = await loadTiles(neighbourhood(HERE.lat, HERE.lon, miles));
   const near = within(rows, miles);
 
@@ -2403,13 +2456,7 @@ function startRadiusIdx(){
 }
 
 function renderWhere(){
-  const el = $("whereNow");
-  el.hidden = !HERE;
-  if (!HERE) return;
-  el.innerHTML = WHERE_LABEL
-    ? `Showing advisors near <b>${esc(WHERE_LABEL)}</b> `
-      + `<button id="whereClear" class="linkish">use my location</button>`
-    : `Showing advisors near <b>your location</b>`;
+  $("whereNow").textContent = WHERE_LABEL || "Near me";
 }
 
 // 305 KB gzipped, so NOT on the critical path -- fetched the first time the
@@ -2520,10 +2567,10 @@ async function goToPlace(p){
 
 function nearMe(){
   if (!navigator.geolocation) {
-    $("status").textContent = "This device will not share a location. Search by name instead.";
+    setFinderStatus("This device will not share a location. Search by name instead.");
     return;
   }
-  $("status").textContent = "Finding you…";
+  setFinderStatus("Finding you…");
   navigator.geolocation.getCurrentPosition(async (p) => {
     HERE = { lat: p.coords.latitude, lon: p.coords.longitude };
     WHERE_LABEL = "";
@@ -2537,9 +2584,9 @@ function nearMe(){
     await searchRadius(false);
     renderWhere();
   }, (err) => {
-    $("status").textContent = err.code === 1
+    setFinderStatus(err.code === 1
       ? "Location permission denied. Search by name instead."
-      : "Could not get a location. Search by name instead.";
+      : "Could not get a location. Search by name instead.");
   }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
 }
 
@@ -2551,13 +2598,10 @@ function nearMe(){
 function setDeskLink(term){
   const link = $("deskLink");
   const q = (term || "").trim();
-  if (q) {
-    link.textContent = "Search in full map";
-    link.href = `index.html#q=${encodeURIComponent(q)}`;
-  } else {
-    link.textContent = "Full map";
-    link.href = "index.html";
-  }
+  const label = q ? "Search for " + q + " in the full map" : "Open the full map";
+  link.title = label;
+  link.setAttribute("aria-label",label);
+  link.href = q ? `index.html#q=${encodeURIComponent(q)}` : "index.html";
 }
 
 async function search(term){
@@ -2652,7 +2696,7 @@ async function search(term){
     + (firmHits ? ` &middot; ${firmHits.toLocaleString()} by firm` : "")
     + (noArea ? " &middot; searching names only — firm search needs your area"
               : "")
-    + (hits.length ? "" : " &middot; no contact detail on file — try <b>Search in full map</b> above")
+    + (hits.length ? "" : " &middot; no contact detail on file. Open <b>Map</b> to broaden your search.")
     + note);
 }
 
@@ -2746,6 +2790,7 @@ document.addEventListener("click", (e) => {
     const crd = String(call.dataset.call);
     if (Dial.isDnc(crd)) { e.preventDefault(); return; }
     const phone = call.getAttribute("href")?.replace(/^tel:/, "");
+    call.closest(".field-call-menu")?.removeAttribute("open");
     if (call.closest("#sheetInner")) {
       ContactActivityView.dial($("sheetInner"), phone);
       return;
@@ -2753,14 +2798,8 @@ document.addEventListener("click", (e) => {
 
     // THE LIST ROW'S DIAL BUTTON, which had nowhere to log at all.
     //
-    // The outcome grid lives on the detail sheet, and this button never opened
-    // it -- so a rep who dialled straight from the list made a call the app had
-    // no way to record. The sheet was one tap away and they had no reason to
-    // know that; from where they were sitting the feature simply did not exist.
-    //
-    // So dialling from the list OPENS the sheet, with the grid already
-    // expanded. Same destination as tapping the row, reached by the action that
-    // means "I am calling this person".
+    // Open the contact from list-row dial actions too, so the same Activity
+    // prompt is ready when the rep returns from the phone app.
     //
     // Resolved through the LIST INDEX rather than rowByCrd, which only searches
     // loaded tiles: a row found by name search comes from the name shards and
@@ -2819,6 +2858,12 @@ document.addEventListener("click", (e) => {
     // The list is untouched; only the clock moves. Everyone becomes pending
     // again without deleting the history that says they were called last month.
     Dial.startCycle().then(() => { Dial.start(); renderDial(); });
+    return;
+  }
+  if (e.target.closest("#fieldListActions")) {
+    activeListActionsOpen = !activeListActionsOpen;
+    if (!activeListActionsOpen) listMenuOpen = false;
+    renderDial();
     return;
   }
   // A real menu, not a prompt asking the rep to TYPE the word "rename".
@@ -2880,6 +2925,7 @@ document.addEventListener("click", (e) => {
 
   /* ---- where "here" is ---- */
   if (e.target.closest("#placeBtn")) {
+    $("fieldLocation").open = false;
     placesOpen = true;
     renderPlaces();
     // Fetched on open, not at load: 305 KB gzipped is not something to spend
@@ -2901,19 +2947,19 @@ document.addEventListener("click", (e) => {
     if (p) goToPlace(p);
     return;
   }
-  if (e.target.closest("#whereClear")) { nearMe(); return; }
   if (e.target.closest("#placeDefault")) {
     saveSetting({ homeLabel: WHERE_LABEL, homeLat: String(HERE.lat),
                   homeLon: String(HERE.lon) });
     placesOpen = false;
     renderPlaces();
-    $("status").textContent = `${WHERE_LABEL} is now your default starting point.`;
+    setFinderStatus(`${WHERE_LABEL} is now your default starting point.`);
     return;
   }
 
   /* ---- needs attention ---- */
-  if (e.target.closest("#workBtn")) {
-    workReturnFocus = e.target.closest("#workBtn");
+  const workTrigger = e.target.closest("#workBtn, [data-field-work-open]");
+  if (workTrigger) {
+    workReturnFocus = workTrigger;
     workOpen = true;
     renderWork();
     requestAnimationFrame(() => $("workTitle")?.focus());
@@ -3177,14 +3223,10 @@ $("list").addEventListener("touchend", async () => {
   const crd = r[COL.crd];
   if (Dial.isDnc(crd)) { flashRow(slot, "Do not call"); return; }
 
-  let msg;
-  if (Dial.inQueue(crd)) {
-    await Dial.remove(crd);
-    msg = "Removed";
-  } else {
-    const res = await Dial.add(await snapshotForQueue(r));
-    msg = res.added ? "Added to call list" : "Already queued";
-  }
+  if (Dial.inQueue(crd)) { flashRow(slot, "Already in list"); return; }
+  if (standingKindOf(Dial.state.listId)) { flashRow(slot, "Use the contact label"); return; }
+  const res = await Dial.add(await snapshotForQueue(r));
+  const msg = res.added ? "Added to list" : "Already in list";
   // Render BEFORE flashing. The other way round put the confirmation on a row
   // that render() then replaced, so the swipe silently worked and looked as
   // though nothing had happened.
@@ -3202,7 +3244,20 @@ function flashRow(slot, msg){
   setTimeout(() => tag.remove(), 1100);
 }
 
-$("nearBtn").addEventListener("click", nearMe);
+const locationMenu = $("fieldLocation");
+$("nearBtn").addEventListener("click", () => {
+  locationMenu.open = false;
+  nearMe();
+});
+document.addEventListener("click", event => {
+  if (locationMenu.open && !locationMenu.contains(event.target)) locationMenu.open = false;
+});
+locationMenu.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !locationMenu.open) return;
+  locationMenu.open = false;
+  locationMenu.querySelector("summary").focus();
+});
+$("fieldSort").addEventListener("change", () => { limit = PAGE; render(ROWS); });
 // Same action as "Near me", offered at the point the rep discovers they need
 // it. searchRadius() re-runs the live search afterwards, so the firm they typed
 // is still on screen when the tiles land.
@@ -3261,19 +3316,17 @@ document.addEventListener("change", (e) => {
     return;
   }
   if (e.target.id === "qList") {
-    const v = e.target.value;
-    if (v === "__new") {
-      const name = prompt("Name for the new list", "");
-      // Reopening the current list resets the <select>, which would otherwise
-      // sit on "+ New list…" after a cancel.
-      if (!name) { renderDial(); return; }
-      Dial.createList(name.trim()).then(renderDial);
-    } else if (["__key", "__dd", "__scheduler"].includes(v)) {
-      openFlagListField(v.slice(2)).then(renderDial)
-        .catch((err) => { dialErr = err.message || "That list could not be built."; renderDial(); });
-    } else {
-      Dial.openList(v).then(renderDial);
-    }
+    const value = e.target.value;
+    const name = value === "__new" ? prompt("Name for the new list", "")?.trim() : "";
+    if (value === "__new" && !name) { renderDial(); return; }
+    activeListActionsOpen = listMenuOpen = false;
+    const select = value === "__new" ? Dial.createList(name)
+      : ["__key","__dd","__scheduler"].includes(value) ? openFlagListField(value.slice(2)) : Dial.openList(value);
+    select.then(() => { renderDial(); if (ROWS.length) render(ROWS); }).catch(error => {
+      dialErr = error.message || "That list could not be opened.";
+      setFinderStatus(dialErr);
+      renderDial();
+    });
   }
 });
 
