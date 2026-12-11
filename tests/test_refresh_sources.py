@@ -156,7 +156,7 @@ class RefreshSourcesTests(unittest.TestCase):
             (root / "forbes.json").write_text(json.dumps({"advisors": {"1": []}, "latestYear": {"1": 2026, "2": None}}))
             with patch.object(build_field_tiles, "WEB", root):
                 self.assertEqual(build_field_tiles.load_ranked_years(), {"1": 2026})
-            self.assertEqual(build_field_tiles.COLUMNS[-1], "ranked_year")
+            self.assertEqual(build_field_tiles.COLUMNS[-3:], ["ranked_year", "linkedin", "working_address"])
 
     def test_export_latest_year_and_historical_assets(self):
         import export_barrons

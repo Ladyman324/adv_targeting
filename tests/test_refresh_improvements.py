@@ -93,12 +93,15 @@ class FieldAssets(unittest.TestCase):
             web=Path(folder)
             contacts={'advisors':{str(i):{'n':'Person '+str(i),'ia':999999,'tm':'legacy','t':'high'} for i in range(1,4)},
                       'teams':{'legacy':{'n':'Old team','a':888888,'sz':3}},'practices':{}}
+            contacts['advisors']['1']['li']='https://www.linkedin.com/in/example-advisor'
             (web/'contacts.json').write_text(json.dumps(contacts),encoding='utf-8')
             (web/'advisor_index.json').write_text(json.dumps({'advisors':[[str(i),'Person '+str(i)] for i in range(1,4)]}),encoding='utf-8')
             book=self.book();book['advisor_index']={'sha256':core.file_hash(web/'advisor_index.json')}
             (web/'act_assets.json').write_text(json.dumps(book),encoding='utf-8')
             positions=pd.DataFrame([{'advisor_crd':str(i),'lat':40.0,'lon':-74.0,
-                'branch_city':'Example City','branch_state':'NY','addr_key':'example'} for i in range(1,4)])
+                'branch_city':'Example City','branch_state':'NY','addr_key':'example',
+                'branch_street1':'100 Main Street','branch_street2':'Suite 200' if i == 1 else None,
+                'branch_postal':'10001'} for i in range(1,4)])
             with mock.patch.multiple(field_tiles,WEB=web,TILES=web/'tiles',PRACTICES=web/'practices'), \
                     mock.patch.object(field_tiles,'load_positions',return_value=positions), \
                     contextlib.redirect_stdout(io.StringIO()) as output:
@@ -106,6 +109,10 @@ class FieldAssets(unittest.TestCase):
                 payload=json.loads(next((web/'tiles').glob('*.json')).read_text())
                 amounts={r[0]:r[payload['columns'].index('assets')] for r in payload['rows']}
                 self.assertEqual(amounts,{'1':128,'2':123,'3':0})
+                rows={row[0]:dict(zip(payload['columns'],row)) for row in payload['rows']}
+                self.assertEqual(rows['1']['linkedin'],'https://www.linkedin.com/in/example-advisor')
+                self.assertEqual(rows['1']['working_address'],'100 Main Street, Suite 200, Example City, NY 10001')
+                self.assertEqual(rows['2']['working_address'],'100 Main Street, Example City, NY 10001')
                 self.assertIn('2 carrying an EIC asset figure',output.getvalue())
                 book['advisor_index']['sha256']='stale'
                 (web/'act_assets.json').write_text(json.dumps(book),encoding='utf-8')
