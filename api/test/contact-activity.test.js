@@ -1,7 +1,7 @@
 ﻿"use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { save, merge, validate, recentColleagues, recentTeammates } = require("../shared/contact-activity");
+const { save, merge, validate, recentColleagues, recentTeammates, recentFieldActivity } = require("../shared/contact-activity");
 const { activityStaffName, logContactActivity } = require("../shared/act");
 
 const user = { id:"rep-1",name:"rep@eicatlanta.com" };
@@ -280,4 +280,26 @@ test("the unified timeline exposes email and ACT! subjects separately from note 
   assert.equal(meeting.note,"Portfolio review\nFirst line\nSecond line");
   assert.equal(email.subject,"Follow-up");
   assert.equal(email.note,"Follow-up");
+});
+
+test("Field history reads the signed-in rep's recent meetings and call outcomes", async () => {
+  const meeting = validate(user,draft());
+  const rows = await recentFieldActivity(user, {
+    contactActivityTable:async () => ({
+      async *listEntities({queryOptions}) {
+        assert.match(queryOptions.filter, /PartitionKey eq 'rep-1'/);
+        assert.match(queryOptions.filter, /Timestamp ge datetime/);
+        yield {data:JSON.stringify(meeting),by:user.name};
+      },
+    }),
+    recentForUser:async (actor, limit, cutoff) => {
+      assert.equal(actor,user);
+      assert.equal(limit,100);
+      assert.ok(Date.parse(cutoff) < Date.parse(date));
+      return [{kind:"outcome", disposition:"connected", advisorName:"Call contact", atUtc:"2026-01-01T00:00:00Z"}];
+    },
+  });
+  assert.deepEqual(rows.map(row => [row.kind,row.name]), [["meeting","Alex Advisor"],["call","Call contact"]]);
+  assert.equal(rows[0].note,"Reviewed mandate");
+  assert.equal(rows[0].attendees,undefined);
 });

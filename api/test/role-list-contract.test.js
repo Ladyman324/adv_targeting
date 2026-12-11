@@ -64,12 +64,12 @@ test("role rebuild refreshes summaries and deletes a zero-eligible projection", 
     assert.match(source, /deleteIfEmpty: true/);
   }
   assert.match(desk, /active \? (?:Dial\.state|S)\.items\.length/);
-  assert.match(field, /const n = S\.items\.length;[\s\S]*?const count = active \? n : flaggedField\(kind\)\.length/);
+  assert.match(field, /const count = standing === kind \? S\.items\.length : flaggedField\(kind\)\.length/);
 });
 
 test("the active derived role is explicitly selected and an empty active role is retired", () => {
   assert.match(desk, /const selected = active \? " selected" : ""/);
-  assert.match(field, /selector\.value = activeStanding \? "__" \+ activeStanding : S\.listId/);
+  assert.match(field, /const selected = standing \? "__" \+ standing : S\.listId/);
   for (const source of [desk, field]) {
     assert.match(source, /standingCleanup = Dial\.deleteList\(S\.listId\)/);
     assert.match(source, /!flagged(?:Advisors|Field)\(activeStanding\)\.length/);
@@ -79,4 +79,25 @@ test("the active derived role is explicitly selected and an empty active role is
 test("both views refresh role flags when resuming after work on another device", () => {
   assert.match(desk, /visibilitychange[\s\S]*await Dial\.fetchFlags\(\)[\s\S]*renderDialer\(\)/);
   assert.match(field, /visibilitychange[\s\S]*await Dial\.fetchFlags\(\)[\s\S]*await Dial\.refreshQueue\(\)/);
+});
+
+test("list outreach counts unique attempted members and the original email audience", () => {
+  const { summarize } = require("../shared/list-outreach");
+  const at = "2026-12-10T14:20:00Z";
+  const call = {outreachListId:"list-1",outreachRun:"cycle/members",outreachTotal:3,atUtc:at};
+  const batch = {sourceListId:"list-1",sourceListSize:4,listLastSentUtc:at};
+  const result = summarize([
+    {...call, crd:"101", disposition:"connected"},
+    {...call, crd:"101", disposition:"voicemail"},
+    {...call, crd:"102", disposition:"skipped"},
+    {...call, crd:"103", disposition:"no-answer"},
+    {...call, crd:"104", disposition:"connected", outreachRun:"previous/other-members", atUtc:"2026-12-01"},
+  ], [
+    {...batch, sentCount:0},
+    {...batch, sentCount:3},
+    {...batch, sentCount:4, listLastSentUtc:"2026-12-09"},
+    {...batch, sentCount:2, sourceListId:"unknown-coverage", sourceListSize:0},
+  ]);
+  assert.deepEqual(result["list-1"], {call:{at,count:2,total:3},email:{at,count:3,total:4}});
+  assert.equal(result["unknown-coverage"], undefined);
 });

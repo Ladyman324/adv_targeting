@@ -193,4 +193,31 @@ async function messageContent(who, { crd, id: rawId }, deps = {}) {
   };
 }
 
-module.exports = { timeline, messageContent, label, basis };
+async function recentFieldEmails(who, deps = {}) {
+  const st = deps.store || store;
+  const resolve = deps.resolve || require("./recipient-registry").resolve;
+  const start = new Date();
+  start.setUTCDate(start.getUTCDate() - 90);
+  const cutoff = start.toISOString();
+  const recent = (await st.listEngagement(who.id)).map(row => ({
+    crd:row.advisorCrd || row.rowKey,
+    at:[row.lastOutboundAt, row.lastInboundAt].filter(Boolean).sort().pop(),
+  })).filter(row => row.crd && row.at >= cutoff)
+    .sort((a,b) => b.at.localeCompare(a.at));
+  const out = [];
+  for (let i = 0; i < Math.min(recent.length, 40); i += 5) {
+    const batch = await Promise.all(recent.slice(i,i+5).map(async ({crd}) => {
+      const items = await st.recentAdvisorMail(crd, who.id, cutoff, 12);
+      if (!items.length) return [];
+      const advisor = await resolve(crd).catch(() => null);
+      return items.map(item => ({
+        id:"email:" + crd + ":" + item.rowKey, crd, kind:"email", at:item.occurredAt,
+        label:label(item), note:item.subject, name:advisor?.name || "Advisor " + crd,
+      }));
+    }));
+    out.push(...batch.flat());
+  }
+  return out.sort((a,b) => b.at.localeCompare(a.at)).slice(0,100);
+}
+
+module.exports = { timeline, messageContent, label, basis, recentFieldEmails };

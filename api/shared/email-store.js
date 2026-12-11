@@ -134,6 +134,7 @@ function batchFromEntity(e) {
   return { id: e.rowKey, userId: e.partitionKey, userName: e.userName,
     status: e.status, mode: e.mode || "", name: repairLegacyText(e.name),
     sourceListId: e.sourceListId || "", sourceListName: e.sourceListName || "",
+    sourceListSize: Number(e.sourceListSize) || 0, listLastSentUtc: e.listLastSentUtc || "",
     sourceRecipientName: e.sourceRecipientName || "",
     templateId: e.templateId, templateName: e.templateName, templateVersion: Number(e.templateVersion) || 1,
     commonSubject: e.commonSubject || "", commonBodyText: e.commonBodyText || "",
@@ -202,6 +203,7 @@ async function createBatch(who, batch) {
   const entity = { partitionKey: who.id, rowKey: batch.id, userName: clean(who.name, 256),
     status: batch.status || "editing", mode: "", name: clean(repairLegacyText(batch.name), 120),
     sourceListId: clean(batch.sourceListId, 80), sourceListName: clean(batch.sourceListName, 160),
+    sourceListSize: Number(batch.sourceListSize) || 0,
     sourceRecipientName: clean(batch.sourceRecipientName, 254),
     templateId: clean(batch.templateId, 80), templateName: clean(batch.templateName, 120), templateVersion: Number(batch.templateVersion) || 1,
     commonSubject: clean(batch.commonSubject, 500), commonBodyText: clean(batch.commonBodyText, 50000),
@@ -245,7 +247,7 @@ const getBatch = async (userId, batchId) => batchFromEntity(await getOptional("b
 async function patchBatch(userId, batchId, patch, etag) {
   const entity = { partitionKey: userId, rowKey: batchId, updatedUtc: now() };
   const strings = ["status", "mode", "name", "commonSubject", "commonBodyText", "commonBodyRichHtml", "warningLevel",
-    "warningMessage", "reviewedUtc", "approvedUtc", "sendNotBeforeUtc", "scheduledForUtc",
+    "warningMessage", "reviewedUtc", "approvedUtc", "listLastSentUtc", "sendNotBeforeUtc", "scheduledForUtc",
     "scheduleState", "scheduleLeaseUntilUtc", "scheduleRetryAfterUtc",
     "scheduleLastErrorCode", "scheduleLastErrorStage", "scheduleLastErrorId",
     "schedulePassedUtc", "scheduleHeldUtc",
@@ -1442,6 +1444,21 @@ async function listActivityForUser(advisorCrd, userId) {
   return out;
 }
 
+// Read a bounded, newest-first slice for one advisor and the signed-in mailbox.
+async function recentAdvisorMail(advisorCrd, userId, since, limit) {
+  const cutoffKey = String(9999999999999 - Date.parse(since)).padStart(13, "0") + ".";
+  const rows = [];
+  const filter = odata`PartitionKey eq ${String(advisorCrd)} and RowKey lt ${cutoffKey} and userId eq ${String(userId)}`;
+  for await (const row of (await table("activity")).listEntities({
+    queryOptions:{ filter, select:["RowKey","occurredAt","classification","subject","direction","route","source"] }
+  })) {
+    if (["bounce","auto_reply"].includes(row.classification)) continue;
+    rows.push(row);
+    if (rows.length >= limit) break;
+  }
+  return rows;
+}
+
 async function getEngagementDirty(advisorCrd, userId) {
   return getOptional("activity", clean(advisorCrd, 120), dirtyMarkerKey(userId));
 }
@@ -1663,7 +1680,7 @@ async function sentByConversation(userId, sinceUtc) {
 module.exports = {
   getSweepState, putSweepState, replyAlreadySeen, markReplySeen,
   recordActivity, listActivity, listActivityForUser, activityOwner, sentByConversation,
-  dirtyMarkerKey, getEngagementDirty, listEngagementDirtyPage,
+  dirtyMarkerKey, getEngagementDirty, listEngagementDirtyPage, recentAdvisorMail,
   claimEngagementDirty, ackEngagementDirty, failEngagementDirty,
   getEngagementRepairCursor, putEngagementRepairCursor,
   getEngagement, putEngagement, putEngagementProjection, listEngagement,

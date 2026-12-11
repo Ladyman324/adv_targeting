@@ -15,6 +15,7 @@ const advisor = ["2612169", "Christopher (Andrew) Harbour", title, "Morgan Stanl
   "Harbour Team", "harbour-team", 2, "https://www.linkedin.com/in/example-advisor",
   "100 Peachtree Street, Suite 200, Atlanta, GA 30309", "100 PEACHTREE STREET|ATLANTA|30309", "4045550103"];
 const prospect = ["1234567", "Jane Prospect", "Financial Advisor", "Firm", "Atlanta", "GA"];
+prospect[columns.indexOf("office")] = advisor[columns.indexOf("office")];
 const remote = ["2234567", "Avery Faraway", "Advisor", "Remote Advisory", "Seattle", "WA",
   "2065550101", "direct", "avery@example.test", "confirmed", "crm"];
 const blocked = ["3234567", "Casey Faraway", "Advisor", "Separated Financial", "Seattle", "WA",
@@ -32,24 +33,37 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
   try {
     for (const width of [320, 390]) {
       const page = await browser.newPage({ viewport: { width, height: 750 }, hasTouch: true,
-        isMobile: true, colorScheme: "dark", serviceWorkers: "block" });
+        isMobile: true, colorScheme: "dark", reducedMotion:"reduce", serviceWorkers: "block" });
       page.setDefaultTimeout(8000);
       const errors = [], writes = [], tiles = [], activities = [];
       const history = [
         ["meeting","Allocation discussion","Unique ETF meeting note."],
-        ["call","Call ? Connected","Called about the equity strategy."],
+        ["call","Connected","Called about the equity strategy."],
         ["email","Email","Sharing updated materials."],
         ["meeting","Portfolio review","Reviewed long-term allocations."],
-        ["call","Call ? Voicemail","Left a callback number."],
+        ["call","Voicemail","Left a callback number."],
         ["email","Email","Consolidated follow-up."],
       ].map(([kind,label,note], i) => ({id:"prior-"+i,kind,label,note,source:"Map",by:"Bo Ladyman",
         at:new Date(Date.now()-(i+1)*86400000).toISOString()}));
       let queue = [entry];
+      const queues = [{id:"custom",name:"Atlanta Rotation",
+        items:[{crd:advisor[0],name:advisor[1],firm:advisor[3],phone:advisor[6],email:advisor[8]}]},
+        {id:"visit",name:"Office Visits",items:[]}];
+      const queueWrites = [];
       page.on("pageerror", error => errors.push(error.message));
       await page.route("**/*", async route => {
         const request = route.request(), url = new URL(request.url());
         assert.equal(url.origin, origin);
         const json = data => route.fulfill({ json: data });
+        if (url.pathname === "/api/queue" && ["PATCH","PUT"].includes(request.method())) {
+          const payload = request.postDataJSON();
+          const list = queues.find(row => row.id === payload.id);
+          queueWrites.push(request.method() === "PUT" ? "save" : payload.operation);
+          if (request.method() === "PUT") list.items = payload.items;
+          else if (payload.operation === "add") list.items.push(payload.item);
+          else list.items = list.items.filter(row => row.crd !== payload.crd);
+          return json({...list,count:list.items.length,cursor:0,added:true,removed:true});
+        }
         if (request.method() === "POST") {
           const payload = request.postDataJSON();
           if (url.pathname === "/api/log" && payload.op === "contact_activity") {
@@ -69,15 +83,15 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
           case "/.auth/me": return json({ clientPrincipal: { userDetails: "fixture@example.test" } });
           case "/api/health": return json({ configured: true, storageOk: true });
           case "/api/queue": {
-            const queues = [{ id:"custom", name:"Atlanta Rotation",
-              items:[{crd:advisor[0],name:advisor[1],firm:advisor[3],phone:advisor[6],email:advisor[8]}] },
-              { id:"visit", name:"Office Visits", items:[] }];
             const id = url.searchParams.get("id");
             return json(id ? queues.find(row => row.id === id) : {
               defaultId:"custom",lists:queues.map(({id,name,items}) => ({id,name,count:items.length})) });
           }
-          case "/api/email": return url.searchParams.get("op") === "queue_work"
-            ? json({ count: queue.length, entries: queue }) : json({ reps: [] });
+          case "/api/email":
+            if (url.searchParams.get("op") === "batches") return json({ batches:[{id:"fixture-batch",
+              name:"Portfolio update",status:"completed",sentCount:1,recipientCount:1}] });
+            return url.searchParams.get("op") === "queue_work"
+              ? json({ count: queue.length, entries: queue }) : json({ reps: [] });
           case "/data/tile_index.json": return json({ columns, cells: ["seattle", "denver"] });
           case "/data/name_index.json": return json({
             columns: ["name", "crd", "cell", "city", "state", "alt"], shards: ["fa"], split: [],
@@ -106,9 +120,26 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
               candidates:[] });
             return json({ status: "unlinked", draft: {} });
           case "/api/log":
+            if (url.searchParams.has("list_outreach")) {
+              const at = new Date().toISOString();
+              return json({ lists:{ custom:{ call:{at,count:1,total:3}, email:{at,count:3,total:3} } } });
+            }
+            if (url.searchParams.has("field_history")) return json({ events:[
+              {kind:"call", name:"Sample call contact", at:new Date(Date.now()-86400000).toISOString(),note:"Call note"},
+              {kind:"meeting", name:"Sample meeting contact", at:new Date(Date.now()-5*86400000).toISOString(),note:"Meeting note"},
+              {kind:"email", batchId:"fixture-batch", name:"Portfolio update", at:new Date(Date.now()-9*86400000).toISOString(),status:"completed",sent:1,recipients:1},
+            ] });
             if (url.searchParams.has("staff")) return json({ self: { name: "Bo Ladyman", id: "bo@eicatlanta.com" },
               people: [{ name: "Julia Colleague", id: "julia@eicatlanta.com", kind: "internal_user", subtitle: "Associate" }] });
             if (url.searchParams.has("attendee_recents")) return json({ teammates: [], colleagues: [] });
+            if (url.searchParams.get("crd") === remote[0]) {
+              const longHistory = Array.from({ length:11 }, (_, i) => ({
+                ...history[i % history.length], id:"long-" + i,
+                at:i === 0 ? new Date(Date.UTC(new Date().getFullYear()-1, 11, 11, 12)).toISOString() : history[i % history.length].at,
+              }));
+              return json({ rows:longHistory, last:longHistory[0].at });
+            }
+            if (url.searchParams.get("crd") === prospect[0]) return json({rows:[]});
             return json({ rows: history, last: history[0]?.at || "", partial: false });
           default: {
             const ext = path.extname(url.pathname);
@@ -129,7 +160,79 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const nav = page.getByRole("navigation", { name: "Field navigation" });
       assert.equal(await nav.getByRole("link", { name:"Advisors" }).getAttribute("aria-current"), "page");
       await nav.getByRole("button", { name:"Lists and saved audiences" }).waitFor();
-      await nav.getByRole("button", { name:"Email history" }).waitFor();
+      const listsTab = nav.getByRole("button", { name:"Lists and saved audiences" });
+      const historyTab = nav.getByRole("button", { name:"History", exact:true });
+      await listsTab.tap();
+      await page.getByRole("heading", {name:"Lists", exact:true}).waitFor();
+      assert.equal(await listsTab.getAttribute("aria-current"),"page");
+      const listsPage=page.locator("#lists");
+      await listsPage.getByRole("button",{name:"Smart views",exact:true}).tap();
+      const rolePaths = await page.evaluate(() => [
+        ["Key People",[KEY_PATH]], ["Research",[SEARCH_PATH,SEARCH_HANDLE_PATH]],
+        ["Schedulers",[CALENDAR_PATH,CLOCK_PATH]],
+      ]);
+      for (const [name, paths] of rolePaths) {
+        const smartRow = listsPage.getByRole("button",{name:new RegExp(name + " Smart view")});
+        assert.deepEqual(await smartRow.locator("svg path").evaluateAll(nodes => nodes.map(node => node.getAttribute("d"))),paths);
+      }
+      assert.equal(await listsPage.getByRole("button",{name:/Atlanta Rotation/}).count(),0);
+      await listsPage.getByRole("button",{name:"All",exact:true}).tap();
+      await listsPage.getByRole("combobox",{name:"Sort lists"}).selectOption("name");
+      const listActions = name => listsPage.getByRole("group", {name:`Actions for ${name}`});
+      const activate = async name => {
+        await listActions(name).getByRole("button",{name:"Make active"}).tap();
+        await listsPage.getByRole("button",{name:new RegExp(name)}).getByText(/Active$/).waitFor();
+      };
+      await activate("Office Visits");
+      await activate("Atlanta Rotation");
+      await listsPage.getByText("Partial (1/3)",{exact:false}).waitFor();
+      await listsPage.getByText("Full (3/3)",{exact:false}).waitFor();
+      await page.evaluate(() => {
+        window.originalComposerOpen = EmailComposer.open;
+        EmailComposer.open = async recipients => { document.body.dataset.testEmailList = recipients.sourceList?.id + ":" + recipients.sourceList?.size; };
+      });
+      await listActions("Atlanta Rotation").getByRole("button",{name:"Email",exact:true}).tap();
+      await page.locator('body[data-test-email-list="custom:1"]').waitFor();
+      await page.evaluate(() => {
+        EmailComposer.open = window.originalComposerOpen;
+        window.originalDialStart = Dial.start;
+        Dial.start = () => { document.body.dataset.testCallList = Dial.state.listId; };
+      });
+      await listActions("Atlanta Rotation").getByRole("button",{name:"Call",exact:true}).tap();
+      await page.locator('body[data-test-call-list="custom"]').waitFor();
+      await page.evaluate(() => { Dial.start = window.originalDialStart; });
+      await listsTab.tap();
+      await page.getByRole("searchbox",{name:"Search lists"}).fill("Atlanta");
+      assert.equal(await page.getByRole("button",{name:/Atlanta Rotation/}).count(),1);
+      const [listBounds, footerBounds] = await Promise.all([page.locator("#lists").boundingBox(),nav.boundingBox()]);
+      assert.ok(listBounds.y + listBounds.height <= footerBounds.y);
+      await historyTab.tap();
+      assert.equal(await historyTab.getAttribute("aria-current"),"page");
+      const historyPage=page.locator("#fieldHistory");
+      await historyPage.getByText("Sample call contact").waitFor();
+      await historyPage.getByRole("button",{name:/Portfolio update/}).waitFor();
+      await historyPage.getByRole("button",{name:"All 3",exact:true}).waitFor();
+      await historyPage.getByText("Yesterday",{exact:true}).waitFor();
+      await historyPage.getByRole("searchbox",{name:"Search history"}).fill("Portfolio");
+      await historyPage.getByRole("button",{name:"All 1",exact:true}).waitFor();
+      assert.equal(await historyPage.getByText("Sample call contact").count(),0);
+      await historyPage.getByRole("searchbox",{name:"Search history"}).fill("");
+      await historyPage.getByRole("button",{name:"Meetings 1",exact:true}).tap();
+      assert.equal(await historyPage.getByText("Sample call contact").count(),0);
+      await historyPage.getByText("Sample meeting contact").waitFor();
+      assert.equal(await historyPage.getByRole("button",{name:/Portfolio update/}).isVisible(),false);
+      await historyPage.getByRole("button",{name:"Emails 1",exact:true}).tap();
+      await historyPage.getByRole("button",{name:/Portfolio update/}).waitFor();
+      await historyPage.getByRole("button",{name:"Change date range",exact:true}).tap();
+      const dates=page.getByRole("dialog",{name:"Date range",exact:true});
+      await dates.getByRole("button",{name:"Last 7 days",exact:true}).tap();
+      await historyPage.getByText("No email batches in the last 7 days",{exact:true}).waitFor();
+      await historyPage.getByRole("button",{name:"Emails 0",exact:true}).waitFor();
+      assert.equal(await page.locator("#emailComposerBack").isVisible(),false);
+      await listsTab.tap();
+      assert.equal(await page.getByRole("searchbox",{name:"Search lists"}).inputValue(),"Atlanta");
+      await nav.getByRole("link",{name:"Advisors",exact:true}).tap();
+      assert.equal(await nav.getByRole("link",{name:"Advisors",exact:true}).getAttribute("aria-current"),"page");
       assert.equal(await nav.getByRole("link", { name:"Open the full map" }).getAttribute("href"), "index.html");
       const finder = page.locator("#bar");
       const finderSearch = finder.getByRole("searchbox");
@@ -151,25 +254,54 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const activeList = page.getByRole("complementary", { name:"Active list" });
       await activeList.getByText("Atlanta Rotation", { exact:true }).waitFor();
       assert.equal(await activeList.getByText("Swipe right to add to").count(), 1);
-      assert.match(await page.locator("#list li").first().innerText(), /In list/);
+      await page.locator("#list > li").first().getByRole("img", { name:"In Atlanta Rotation" }).waitFor();
       const [dockBox,navBox] = await Promise.all([activeList.boundingBox(),nav.boundingBox()]);
       assert.ok(dockBox.y + dockBox.height <= navBox.y, "active list nests above the footer");
       await activeList.getByRole("button", { name:"Actions for Atlanta Rotation" }).tap();
       await activeList.getByRole("button", { name:"Start calling" }).waitFor();
       await activeList.getByRole("button", { name:"Actions for Atlanta Rotation" }).tap();
-      await activeList.getByRole("combobox", { name:"Change active list" }).selectOption("visit");
+      await page.evaluate(() => {
+        for (let i = 0; i < 24; i++) Dial.state.lists.push({
+          id:"picker-fixture-" + i, name:"Long sample list for viewport sizing " + i, count:i,
+        });
+      });
+      const changeList = activeList.getByRole("button", { name:"Change active list" });
+      const listPicker = page.getByRole("dialog", {name:"Change active list"});
+      await changeList.tap();
+      await listPicker.getByRole("button",{name:/Atlanta Rotation/}).waitFor();
+      assert.equal(await listPicker.getByRole("button",{name:/Atlanta Rotation/}).getAttribute("aria-current"),"true");
+      const pickerBox = await listPicker.boundingBox();
+      assert.ok(pickerBox.x >= 0 && pickerBox.x + pickerBox.width <= width);
+      assert.ok(pickerBox.y >= 0 && pickerBox.y + pickerBox.height <= navBox.y);
+      const scrollList = listPicker.locator("#fieldListChoices");
+      assert.ok(await scrollList.evaluate(el => el.scrollHeight > el.clientHeight));
+      await listPicker.getByRole("button",{name:"+ New list",exact:true}).scrollIntoViewIfNeeded();
+      assert.ok(await scrollList.evaluate(el => el.scrollTop > 0));
+      await page.keyboard.press("Escape");
+      await listPicker.waitFor({state:"hidden"});
+      await changeList.tap();
+      await listPicker.getByRole("button",{name:/Office Visits/}).tap();
       await activeList.getByText("Office Visits", { exact:true }).waitFor();
       assert.equal(await page.locator("#list .badge.queued").count(), 0);
-      await activeList.getByRole("combobox", { name:"Change active list" }).selectOption("custom");
-      await page.locator("#list li").first().getByText(/In list/).waitFor();
-      await page.locator("#list li").first().evaluate(li => {
+      await changeList.tap();
+      await listPicker.getByRole("button",{name:/Atlanta Rotation/}).tap();
+      await page.locator("#list > li").first().getByRole("img", { name:"In Atlanta Rotation" }).waitFor();
+      const swipeRight = locator => locator.evaluate(li => {
         function point(x) { return new Touch({identifier:1,target:li,clientX:x,clientY:100}); }
         li.dispatchEvent(new TouchEvent("touchstart",{bubbles:true,touches:[point(10)]}));
         li.dispatchEvent(new TouchEvent("touchmove",{bubbles:true,touches:[point(110)]}));
         li.dispatchEvent(new TouchEvent("touchend",{bubbles:true,changedTouches:[point(110)]}));
       });
+      await swipeRight(page.locator("#list > li").first());
       await page.getByText("Already in list", { exact:true }).waitFor();
-      assert.equal(writes.length, 0, "swiping a member keeps it in the active list");
+      assert.equal(queueWrites.length, 0, "swiping a member keeps it in the active list");
+      const newcomer = page.locator("#list > li").last();
+      await swipeRight(newcomer);
+      const newBadge = newcomer.getByRole("img", {name:"In Atlanta Rotation"});
+      await newBadge.waitFor();
+      await newcomer.getByRole("button",{name:"Undo"}).tap();
+      await newBadge.waitFor({state:"hidden"});
+      assert.deepEqual(queueWrites,["save","remove"]);
 
       const chipBoxes = await page.locator("#chips button").evaluateAll(chips =>
         chips.map(chip => ({ top: chip.offsetTop, scroll: chip.scrollWidth, width: chip.clientWidth })));
@@ -186,97 +318,140 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const call = row.locator("a.call"), email = row.locator("a.mail");
       const [rowBox, nameBox, dotsBox, callBox, emailBox] = await Promise.all(
         [row, name, dots, call, email].map(locator => locator.boundingBox()));
-      assert.ok(rowBox.height <= 125, "representative contact fits a compact row");
+      assert.ok(rowBox.height <= 141, "representative contact fits a compact row with divider spacing");
+      assert.equal(await row.locator(".field-inline-divider:visible").count(),0);
+      assert.deepEqual(await page.locator("#list > li").first().evaluate(item => {
+        const style = getComputedStyle(item);
+        return [style.borderBottomWidth, style.borderBottomColor,
+          parseInt(style.paddingBottom) + parseInt(getComputedStyle(item.querySelector(".field-advisor-summary")).paddingBottom)];
+      }), ["1px","rgb(43, 58, 68)",16]);
       assert.ok(nameBox.x + nameBox.width <= dotsBox.x + 5, "name has its own space beside the menu");
       assert.equal(callBox.y, emailBox.y, "actions share the bottom row");
       for (const box of [callBox, emailBox]) assert.ok(box.width >= 44 && box.height >= 44);
-      const badgeTops = await row.locator(".contact-badges .badge").evaluateAll(badges =>
-        badges.map(badge => badge.getBoundingClientRect().top));
-      assert.equal(badgeTops.length, 4);
-      assert.ok(Math.max(...badgeTops) - Math.min(...badgeTops) <= 1);
+      const badges = row.locator(".contact-badges .badge");
+      assert.equal(await badges.count(), 4);
+      const [badgeBox,groupBox] = await Promise.all([row.locator(".contact-badges").boundingBox(),
+        row.locator(".field-row-actions").boundingBox()]);
+      assert.equal(groupBox.width,76);
+      assert.ok(badgeBox.x + badgeBox.width <= callBox.x, "wrapped badges have room beside fixed actions");
       assert.equal(await row.locator(".acts svg").count(), 2);
 
       const sheet = page.locator("#sheet");
-      await page.touchscreen.tap(rowBox.x + 24, callBox.y + 20);
-      await sheet.waitFor({ state: "visible" });
-      assert.ok(await sheet.getByText(title, { exact: true }).isVisible());
-      assert.equal(await sheet.getByRole("link", { name:"LinkedIn" }).getAttribute("href"),
-        "https://www.linkedin.com/in/example-advisor");
-      const actions = await sheet.locator(".sheet-acts").innerText();
-      assert.match(actions, /Call.*Email.*On call list/s);
-      const numberMenu = sheet.locator(".field-call-menu");
-      await numberMenu.locator("summary").tap();
-      await numberMenu.getByRole("link", { name: "Direct line" }).waitFor();
-      await numberMenu.getByRole("link", { name: "Mobile" }).waitFor();
-      await numberMenu.locator("summary").tap();
-      const assetsTable = sheet.getByRole("table", { name:"EIC assets" });
-      await assetsTable.getByRole("rowheader", { name:"Team" }).waitFor();
-      await assetsTable.getByRole("rowheader", { name:"Indiv." }).waitFor();
-      assert.deepEqual(await assetsTable.getByRole("columnheader").allInnerTexts(),
-        ["Assets","Total","ACV","LCV","EICIX","MCV"]);
-      const tableRows = await assetsTable.locator("tbody tr").allInnerTexts();
-      assert.match(tableRows[0], /Team\s+\$3\.5M\s+\$1\.5M\s+\$2\.0M/);
-      assert.match(tableRows[1], /Indiv\.\s+\$1\.5M\s+\$1\.5M/);
-      const phone = sheet.locator(".field-sheet-phone");
-      const addressLink = sheet.getByText("andrew@example.test", { exact:true });
-      assert.match(await phone.innerText(), /\(404\) 555-0101/);
-      const [phoneBox,emailLineBox] = await Promise.all([phone.boundingBox(),addressLink.boundingBox()]);
-      assert.ok(Math.abs(phoneBox.y - emailLineBox.y) <= 1, "the phone and email fit together");
-      assert.equal(await sheet.locator(".ca-source").count(), 0);
-      const address = sheet.getByRole("region", { name:"Office address" });
-      await address.getByText("100 Peachtree Street, Suite 200, Atlanta, GA 30309").waitFor();
-      assert.equal(await page.evaluate(() => Boolean(document.querySelector("[data-contact-activity]")
-        .compareDocumentPosition(document.querySelector(".field-sheet-address")) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
-      const actBadge = sheet.getByRole("img", { name:"Not in ACT!" });
-      const addAct = sheet.getByRole("button", { name:"Add contact to ACT!" });
-      const [badgeBox,addBox] = await Promise.all([actBadge.boundingBox(),addAct.boundingBox()]);
-      assert.ok(addBox.x >= badgeBox.x + badgeBox.width && Math.abs(addBox.y - badgeBox.y) < 1);
-      const keyIcon = sheet.locator('[data-flag="key"]');
-      const keyBox = await keyIcon.boundingBox();
-      assert.equal(badgeBox.width, keyBox.width);
-      assert.equal(badgeBox.height, keyBox.height);
-      assert.equal(addBox.height, keyBox.height);
-      assert.equal(await addAct.evaluate(el => getComputedStyle(el).boxShadow), "none");
-      for (const item of [keyIcon, actBadge, addAct]) {
-        const outline = await item.evaluate(el => {
-          const css = getComputedStyle(el,"::before");
-          return [css.borderTopStyle, css.top, css.bottom];
-        });
-        assert.deepEqual(outline, ["solid", "5px", "5px"]);
-      }
-      const fieldHistory = sheet.locator("[data-contact-activity]");
-      await fieldHistory.getByRole("button", { name:"All 6", exact:true }).waitFor();
-      assert.equal(await fieldHistory.locator(".ca-row").count(), 3);
-      const [tabsRect, feedRect] = await Promise.all([
-        fieldHistory.locator(".ca-history-tabs").boundingBox(), fieldHistory.locator("[data-ca-recent]").boundingBox(),
-      ]);
-      assert.ok(tabsRect.y + tabsRect.height <= feedRect.y);
-      await fieldHistory.getByRole("button", { name:"Meetings 2", exact:true }).tap();
-      assert.equal(await fieldHistory.locator('[data-activity-kind="meeting"]').count(), 2);
-      assert.equal(await fieldHistory.locator(".ca-row").count(), 2);
-      await fieldHistory.getByRole("button", { name:"All 6", exact:true }).tap();
-      await fieldHistory.getByRole("button", { name:/Show all 6/ }).tap();
-      assert.equal(await fieldHistory.locator(".ca-row").count(), 6);
-      assert.ok(await fieldHistory.locator(".ca-history-month").count() >= 1);
-      await fieldHistory.getByRole("searchbox", { name:"Search notes" }).fill("unique ETF");
-      assert.equal(await fieldHistory.locator(".ca-row").count(), 1);
-      await fieldHistory.getByRole("button", { name:/Show less/ }).tap();
-      assert.equal(await fieldHistory.locator(".ca-row").count(), 3);
-      const close = sheet.getByRole("button", { name: "Close contact" });
-      const scheduler = sheet.locator('[data-flag="scheduler"]');
-      const [closeBox, schedulerBox] = await Promise.all([close.boundingBox(), scheduler.boundingBox()]);
-      assert.ok(closeBox.x >= schedulerBox.x + schedulerBox.width, "close and scheduler do not overlap");
-      await close.tap();
-      await sheet.waitFor({ state: "hidden" });
-      await row.locator(".who").press("Enter");
-      await sheet.waitFor({ state: "visible" });
-      await close.tap();
+      const trigger = row.locator(".who");
+      const chevron = row.getByRole("button", {name:"Expand " + advisor[1]});
+      const rowTop = row.locator(".field-advisor-summary");
+      const metrics = locator => locator.evaluate(el => {
+        const rowRect = el.closest(".field-advisor-summary").getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        return [rect.x - rowRect.x, rect.y - rowRect.y, rect.width, rect.height];
+      });
+      const before = await Promise.all([name,call,email].map(metrics));
+      const summaryHeight = (await rowTop.boundingBox()).height;
+      await chevron.tap();
+      assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+      await row.getByRole("button", {name:"Collapse " + advisor[1]}).waitFor();
+      assert.deepEqual(await Promise.all([name,call,email].map(metrics)), before);
+      assert.equal((await rowTop.boundingBox()).height, summaryHeight);
+      assert.ok(Math.abs((await row.boundingBox()).y) <= 2, "the expanded advisor scrolls to the top");
+      assert.equal(await sheet.isVisible(), false);
+      const finderControls = page.locator("#fieldFinderControls");
+      const hiddenFinder = () => finderControls.evaluate(el => el.getBoundingClientRect().bottom <= 1);
+      assert.equal(await hiddenFinder(), true);
+      await page.evaluate(() => scrollBy(0, -40));
+      await page.locator("#fieldFinderControls:not(.field-finder-hidden)").waitFor({state:"attached"});
+      await page.evaluate(() => scrollBy(0, 40));
+      await page.locator("#fieldFinderControls.field-finder-hidden").waitFor({state:"attached"});
+      await page.locator("#q").evaluate(input => input.focus({ preventScroll:true }));
+      await page.evaluate(() => scrollBy(0, -32));
+      await page.evaluate(() => scrollBy(0, 32));
+      assert.equal(await hiddenFinder(), false, "focused search keeps the controls visible");
+      await page.locator("#q").evaluate(input => input.blur());
+      await page.evaluate(() => scrollTo(0, 0));
 
+      const detail = row.locator(".field-advisor-detail");
+      const dividers = detail.locator(".field-inline-divider");
+      assert.equal(await dividers.count(),2);
+      assert.deepEqual(await dividers.evaluateAll(lines => lines.map(line => [
+        line.getAttribute("aria-hidden"), Math.round(line.offsetWidth / line.parentElement.clientWidth * 100),
+        getComputedStyle(line,"::before").backgroundColor,
+        Math.round((line.getBoundingClientRect().left - line.parentElement.getBoundingClientRect().left)
+          / line.parentElement.clientWidth * 100),
+      ])), [["true",40,"rgb(43, 58, 68)",30],["true",40,"rgb(43, 58, 68)",30]]);
+      const contactLine = detail.locator(".field-inline-contact");
+      const numberLink = contactLine.getByRole("link", {name:"(404) 555-0101", exact:true});
+      assert.equal(await numberLink.getAttribute("href"), "tel:4045550101");
+      const addressLink = contactLine.getByRole("link", {name:"andrew@example.test", exact:true});
+      assert.equal(await addressLink.getAttribute("href"), "mailto:andrew@example.test");
+      assert.equal(await addressLink.getAttribute("data-mail"), null);
+      const building = detail.getByRole("button",{name:"1 other advisor in this building",exact:true});
+      const buildingY = (await building.boundingBox()).y;
+      assert.ok((await contactLine.boundingBox()).y < buildingY);
+      assert.ok(buildingY < (await detail.locator(".field-inline-team").boundingBox()).y);
+      await building.tap();
+      const buildingRoster = page.getByRole("dialog",{name:"Other advisors in this building"});
+      await buildingRoster.getByText("Jane Prospect",{exact:true}).waitFor();
+      assert.equal(await buildingRoster.getByText(advisor[1],{exact:true}).count(),0);
+      await buildingRoster.getByRole("button",{name:"Close",exact:true}).tap();
+      assert.equal(await building.evaluate(node => node === document.activeElement),true);
+      await detail.getByRole("button", {name:/Harbour Team/}).tap();
+      const roster = page.getByRole("dialog", {name:"Harbour Team"});
+      await roster.getByText("Alex Advisor", {exact:false}).waitFor();
+      await roster.getByRole("button", {name:"Close",exact:true}).tap();
+      assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+      const table = detail.getByRole("table", {name:"EIC assets"});
+      await table.getByRole("rowheader",{name:/Team/}).waitFor();
+      assert.deepEqual(await table.locator("thead th").allTextContents().then(v => v.map(t => t.trim())),
+        ["Scope","Total","ACV","LCV","EICIX","MCV"]);
+      assert.equal(await table.locator("tbody tr").count(),2);
+      await table.getByRole("button",{name:/\$3\.5M.*2 accounts/}).tap();
+      await page.locator(".ca-icon-tip").getByText(/2 accounts across 2 members/).waitFor();
+      await page.keyboard.press("Escape");
+      assert.match(await table.locator("tbody").innerText(), /Team\s+\$3\.5M\s+\$1\.5M\s+\$2\.0M/);
+      assert.match(await table.locator("tbody").innerText(), /Indiv\.\s+\$1\.5M/);
+      const fieldHistory = detail.locator("[data-contact-activity]");
+      const tabs = fieldHistory.getByRole("group",{name:"Filter activity"});
+      assert.equal(await tabs.evaluate(node => getComputedStyle(node).borderBottomWidth),"0px");
+      assert.equal(await tabs.getByRole("button",{name:/^All /}).evaluate(node =>
+        getComputedStyle(node).borderBottomColor),"rgb(80, 212, 188)");
+      const entries = fieldHistory.locator(".ca-compact-item");
+      await fieldHistory.getByRole("button", {name:/Show all 6/}).waitFor();
+      assert.equal(await entries.count(),3);
+      assert.deepEqual(await entries.locator("summary").evaluateAll(items => items.map(item => item.getBoundingClientRect().height)),
+        [24,24,24]);
+      assert.ok((await fieldHistory.boundingBox()).height <= 252);
+      const expandedHeight = (await detail.boundingBox()).height;
+      assert.ok(expandedHeight <= 464, "expanded row height: " + expandedHeight + " " + await detail.evaluate(el => [...el.children].map(child => child.className + ":" + child.offsetHeight).join(" ")));
+      assert.equal(await entries.first().locator(".ca-compact-detail").isVisible(),false);
+      await entries.first().locator("summary").tap();
+      await entries.first().locator(".ca-compact-detail").getByText("Unique ETF meeting note.").waitFor();
+      await entries.first().locator("summary").tap();
+      await fieldHistory.getByRole("button", {name:/Show all 6/}).tap();
+      assert.equal(await entries.count(),6);
+      await fieldHistory.getByRole("button", {name:/Show less/}).tap();
+      assert.equal(await entries.count(),3);
+
+      const other = page.locator("#list > li").nth(1).locator(".who");
+      await other.tap();
+      await page.getByText("No activity yet", {exact:true}).waitFor();
+      assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+      assert.equal(await other.getAttribute("aria-expanded"), "true");
+      assert.equal(await page.locator("#list .field-advisor-detail:visible").count(), 1);
+      await trigger.tap();
+      const scrollBefore = await page.evaluate(() => scrollY);
       await dots.tap();
       const picker = page.getByRole("dialog", { name: advisor[1] });
-      assert.ok(await picker.getByRole("button", { name: "Atlanta Rotation 1" }).isVisible());
+      await picker.getByRole("button",{name:/Remove from Atlanta Rotation/}).tap();
+      await row.getByRole("img",{name:"In Atlanta Rotation"}).waitFor({state:"hidden"});
+      await picker.getByRole("button",{name:/Add to Atlanta Rotation/}).tap();
+      await row.getByRole("img",{name:"In Atlanta Rotation"}).waitFor();
+      assert.deepEqual(queueWrites,["save","remove","remove","add"]);
+      await picker.getByRole("button",{name:"Choose list…"}).tap();
+      await picker.getByRole("button", { name: "Atlanta Rotation 1" }).waitFor();
+      await picker.getByRole("link",{name:"Credentials"}).waitFor();
       await picker.getByRole("button", { name: "Close list picker" }).tap();
       await picker.waitFor({ state: "hidden" });
+      assert.equal(await page.evaluate(() => scrollY), scrollBefore);
+      assert.equal(await trigger.getAttribute("aria-expanded"), "true");
       assert.equal(await dots.getAttribute("aria-expanded"), "false");
       assert.equal(writes.length, 0, "row and close taps do not trigger role, list, or contact actions");
 
@@ -302,7 +477,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await prompt.getByRole("button", { name: "Not now" }).tap();
       await prompt.waitFor({ state: "hidden" });
       assert.equal(activities.length, 0, "dismissing the dial prompt does not log an outcome");
-      await close.tap();
+      assert.equal(await sheet.isVisible(),false);
 
       await call.tap();
       await prompt.getByRole("button", { name: "Connected", exact:true }).tap();
@@ -341,40 +516,52 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await page.setViewportSize({ width, height: 750 });
       await saveCall.tap();
       await connectedForm.waitFor({ state: "hidden" });
-      await sheet.locator(".ca-row-fresh").getByText("Send the material on Thursday.").waitFor({state:"attached"});
-      await sheet.locator(".ca-confirmation").getByText(/Call logged/).waitFor();
-      assert.match(await sheet.locator(".ca-row-fresh").innerText(), /Just now.*Bo L\./);
+      await detail.locator(".ca-row-fresh .ca-compact-note").getByText("Send the material on Thursday.").waitFor({state:"attached"});
+      await detail.locator(".ca-confirmation").getByText(/Call logged/).waitFor();
       assert.deepEqual([...activities[0].omitDefaultAttendees].sort(), ["contact","self"]);
-      assert.doesNotMatch(await sheet.locator(".ca-row-fresh").innerText(), /with Andrew/);
-      await page.waitForFunction(() => {
-        const logged = document.querySelector(".ca-row-fresh")?.getBoundingClientRect();
-        const notice = document.querySelector(".ca-confirmation")?.getBoundingClientRect();
-        return logged && notice && logged.bottom <= notice.top + 1;
-      });
       assert.equal(activities[0].source, "dialer_prompt");
       assert.deepEqual(activities[0].products, ["LCV", "ACV", "ETF"]);
       assert.deepEqual(activities[0].attendees.map(person => person.id), ["julia@eicatlanta.com"]);
       assert.equal(activities[0].note, "Send the material on Thursday.");
 
-      await sheet.getByRole("button", { name: "Log meeting", exact:true }).tap();
-      const meeting = page.getByRole("dialog", { name: "Log meeting", exact:true });
+      await detail.getByRole("button", { name: "Log meeting", exact:true }).tap();
+      const meeting = page.getByRole("dialog", { name:"Log meeting", exact:true });
       await meeting.waitFor();
+      assert.equal(await activeList.isVisible(), false);
+      assert.equal(await detail.locator("[data-ca-recent]").isVisible(),true);
+      assert.equal(await sheet.isVisible(), false);
       assert.equal(await meeting.getByRole("group", { name: "Call result" }).count(), 0);
-      await meeting.getByRole("button", { name: "Dictate note" }).tap();
+      await meeting.getByRole("button", { name:"Dictate note" }).tap();
       const meetingNote = meeting.getByRole("textbox", { name: "Note on meeting" });
-      assert.equal(await meetingNote.evaluate(note => getComputedStyle(note).backgroundColor), "rgb(16, 23, 29)");
       assert.equal(await meetingNote.evaluate(note => note === document.activeElement), true);
+      assert.equal(await meetingNote.evaluate(note => getComputedStyle(note).backgroundColor), "rgb(16, 23, 29)");
       await meetingNote.fill("Reviewed the portfolio.");
       await meeting.getByRole("button", { name: "Save meeting" }).tap();
       await meeting.waitFor({ state:"hidden" });
+      await activeList.waitFor({state:"visible"});
+      assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+      await detail.locator(".ca-row-fresh .ca-compact-note").getByText("Reviewed the portfolio.").waitFor();
       assert.equal(activities[1].activityType, "meeting");
       assert.equal(activities[1].note, "Reviewed the portfolio.");
-      await sheet.getByRole("button", { name: "Log call", exact:true }).tap();
-      await prompt.getByRole("button", { name: "Voicemail", exact:true }).tap();
-      await prompt.waitFor({ state:"hidden" });
+
+      await detail.getByRole("button", { name: "Log call", exact:true }).tap();
+      await prompt.waitFor();
+      assert.doesNotMatch(await prompt.innerText(), /Dialed /);
+      await prompt.getByRole("button", { name:"Connected", exact:true }).tap();
+      await connectedForm.waitFor();
+      assert.equal(await callNote.evaluate(note => getComputedStyle(note).backgroundColor), "rgb(16, 23, 29)");
+      assert.equal(await connectedForm.getByRole("group", { name:"Products" }).getByRole("button").count(), 5);
+      await connectedForm.getByRole("button", { name:"Cancel", exact:true }).tap();
+      await connectedForm.waitFor({ state:"hidden" });
+      assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+      assert.equal(await sheet.isVisible(), false);
+      await detail.getByRole("button", { name: "Log call", exact:true }).tap();
+      await prompt.getByRole("button", { name:"Voicemail", exact:true }).tap();
+      await prompt.waitFor({state:"hidden"});
+      await activeList.waitFor({state:"visible"});
       assert.equal(activities.length, 3);
       assert.equal(activities[2].result, "voicemail");
-      await close.tap();
+      await detail.locator(".ca-row-fresh .ca-compact-result").getByText("· VM").waitFor();
       await email.tap();
       await page.waitForFunction(crd => window.testEmailCrd === crd, advisor[0]);
       assert.equal(await sheet.isVisible(), false);
@@ -408,9 +595,56 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal(await page.locator("#list > li").count(), 1, "firm result keeps its quick actions");
       assert.ok(await remoteRow.getByRole("link", { name: "Call " + remote[1] }).isVisible());
       await remoteRow.locator(".who").press("Enter");
-      await sheet.getByRole("region", { name:"Office address" })
-        .getByText("540 Verified Way, Suite 2, Seattle, WA 98101").waitFor();
-      assert.equal(await sheet.getByRole("button", { name:"Add contact to ACT!" }).count(), 0);
+      const remoteDetail = remoteRow.locator(".field-advisor-detail");
+      assert.equal(await remoteDetail.getByRole("button",{name:/advisor.*in this building/}).count(),0);
+      const individual = remoteDetail.getByRole("table",{name:"EIC assets"});
+      assert.deepEqual(await individual.locator("thead th").allTextContents().then(v => v.map(t => t.trim())),
+        ["Indiv.","ACV","LCV","EICIX","MCV"]);
+      assert.equal(await individual.locator("tbody tr").count(),1);
+      assert.equal(await individual.locator("tbody td").count(),5);
+      const widths = await individual.locator("thead th").evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width));
+      assert.ok(Math.max(...widths) - Math.min(...widths) < 1);
+      assert.equal(await individual.locator("td.ca-assets-empty").first().evaluate(el => getComputedStyle(el).color),
+        "rgb(143, 161, 171)");
+      const showAll = remoteDetail.getByRole("button", {name:/Show all 11/});
+      await showAll.waitFor();
+      await remoteDetail.getByRole("button", {name:/^Meetings /}).tap();
+      assert.equal(await remoteDetail.locator(".ca-compact-item").count(),3);
+      assert.doesNotMatch(await remoteDetail.locator("[data-ca-recent]").innerText(), /Call|Email/);
+      await remoteDetail.getByRole("button", {name:/^All /}).tap();
+
+      assert.match(await remoteDetail.locator(".ca-compact-item time").first().textContent(), /Dec 11, \d{4}/);
+      await showAll.tap();
+      const fullHistory = page.getByRole("dialog", {name:"Activity history for " + remote[1]});
+      assert.equal(await fullHistory.locator(".ca-row").count(),11);
+      await fullHistory.getByRole("button", {name:"Done"}).tap();
+      await remoteRow.locator("[data-person-actions]").tap();
+      await page.getByRole("button",{name:"Open in ACT!"}).tap();
+      const actContact = page.getByRole("dialog",{name:"ACT! contact · " + remote[1]});
+      await actContact.getByText("540 Verified Way, Suite 2, Seattle, WA 98101").waitFor();
+      await actContact.getByRole("button",{name:"Close",exact:true}).tap();
+      assert.equal(await remoteRow.locator(".who").getAttribute("aria-expanded"),"true");
+      await listsTab.tap();
+      await page.getByRole("searchbox",{name:"Search lists"}).fill("Office Visits");
+      await listsPage.locator(".field-directory-row").filter({hasText:"Office Visits"}).tap();
+      await listsPage.getByRole("button",{name:"Add people"}).tap();
+      const people = page.getByRole("dialog",{name:"Add people to Office Visits"});
+      const addSearch = people.getByRole("searchbox");
+      assert.equal(await addSearch.evaluate(node => node === document.activeElement), true);
+      const [dialogBox, addSearchBox] = await Promise.all([people.boundingBox(), addSearch.boundingBox()]);
+      assert.ok(dialogBox.x >= 0 && dialogBox.x + dialogBox.width <= width);
+      assert.ok(addSearchBox.width >= dialogBox.width - 36);
+      await addSearch.fill("Avery");
+      const addResult = people.getByRole("button",{name:/Avery Faraway.*Add/});
+      await addResult.waitFor();
+      assert.ok((await addResult.boundingBox()).height >= 44);
+      await addResult.tap();
+      assert.equal(await people.getByRole("button",{name:/Avery Faraway.*Added/}).isDisabled(),true);
+      await people.getByRole("status").getByText("Avery Faraway is on Office Visits.").waitFor();
+      await people.getByRole("button",{name:"Close",exact:true}).tap();
+      await listsPage.getByRole("searchbox",{name:"Search members"}).fill("Avery");
+      await listsPage.getByRole("button",{name:/Avery Faraway.*Remote Advisory/}).waitFor();
+      assert.equal(await page.evaluate(() => Dial.state.listId),"custom");
       assert.deepEqual(errors, []);
       console.log("Field layout and queue actions verified at " + width
         + " px (sample row height " + Math.round(rowBox.height) + " px)");

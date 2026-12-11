@@ -35,6 +35,7 @@
   const dateText = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   const clockText = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const dateOnlyText = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+  const olderDateText = new Intl.DateTimeFormat("en-US", { month:"short", day:"numeric", year:"numeric", timeZone:"UTC" });
   const months = new Intl.DateTimeFormat(undefined, { month: "long" });
   const monthsWithYear = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
   const historyTabs = [["all","All"],["call","Calls"],["meeting","Meetings"],["email","Emails"]];
@@ -222,6 +223,37 @@
     }).join("");
   }
 
+  function compactRow(row, personName, freshId, opened) {
+    const day = row.occurredOn || String(row.at || "").slice(0, 10);
+    const date = new Date(day + "T12:00:00Z");
+    const when = Number.isFinite(date.getTime())
+      ? (date.getUTCFullYear() === new Date().getFullYear() ? dateOnlyText : olderDateText).format(date) : "";
+    const kind = { meeting:"Meeting", call:"Call", email:"Email" }[row.kind] || "Activity";
+    const result = row.kind === "call" ? plainText(row.label).replace(/^call[\s·:-]*/i, "") : "";
+    const resultKey = result.toLowerCase().replace(/-/g," ");
+    const shortResult = /voicemail|^vm$/.test(resultKey) ? "VM" :
+      /no answer|attempted/.test(resultKey) ? "No ans." :
+        /^(connected|completed)?$/.test(resultKey) ? "" : result;
+    const subject = plainText(row.subject);
+    const note = plainText(row.noteBody ?? row.note);
+    const meta = [personName(row.by), ...(row.products || []),
+      ...(row.attendees || []).map(person => personName(person.name))].filter(Boolean).join(" · ");
+    return `<li class="ca-compact-item${row.id === freshId ? ' ca-row-fresh' : ''}">
+      <details data-ca-compact-entry="${escape(row.id)}"${opened ? " open" : ""}>
+        <summary>${icon(row.kind)}<strong>${kind}</strong>
+          ${shortResult ? `<span class="ca-compact-result" title="${escape(result)}">· ${escape(shortResult)}</span>` : ""}
+          <span class="ca-compact-note">${escape(note || subject)}</span>
+          <time>${escape(when)}</time></summary>
+        <div class="ca-compact-detail">
+          ${subject && subject !== note ? `<strong>${escape(subject)}</strong>` : ""}
+          ${note ? `<p>${escape(note)}</p>` : ""}
+          ${meta ? `<p class="ca-row-meta">${escape(meta)}</p>` : ""}
+          ${row.messageId ? `<button type="button" class="ca-text" data-ca-message="${escape(row.messageId)}">Open email</button>` : ""}
+        </div>
+      </details>
+    </li>`;
+  }
+
   function fitNoteLinks(container) {
     for (const button of container.querySelectorAll("[data-ca-note-toggle]")) {
       const note = button.previousElementSibling;
@@ -242,19 +274,42 @@
       <span class="ca-hint-text">${escape(message)}</span></details>`;
   }
 
-  function assets(rows, money) {
+  function inlineAssets(rows, amount) {
+    const hasTeam = rows.length > 1;
+    return `<table class="ca-assets ca-assets-inline" aria-label="EIC assets">
+      ${hasTeam ? '<colgroup><col class="ca-assets-scope-col"><col span="5"></colgroup>' : ""}
+      <thead><tr>${hasTeam ? '<th scope="col"><span class="ca-sr">Scope</span></th>' : ""}
+        <th scope="col" class="ca-assets-inline-total">${hasTeam ? "Total" : "Indiv."}</th>
+        ${products.map(([code, name]) => {
+          const label = escape(code === "EICIX" ? "EIC Value Fund" : name);
+          return `<th scope="col"><abbr tabindex="0" data-card-icon-label aria-label="${label}" title="${label}">${code}</abbr></th>`;
+        }).join("")}
+      </tr></thead>
+      <tbody>${rows.map(({ label, book, total, detail }) => `<tr>
+        ${hasTeam ? `<th scope="row" class="ca-assets-scope">${label === "TEAM" ? "Team" : "Indiv."}</th>` : ""}
+        <td class="ca-assets-inline-total"><button type="button" class="ca-assets-total-hint" data-card-icon-label
+          aria-label="${amount(total)} &middot; ${escape(detail)}" title="${escape(detail)}">${amount(total)}</button></td>
+        ${products.map(([, , field]) => `<td${book[field] > 0 ? "" : ' class="ca-assets-empty"'}>${amount(book[field])}</td>`).join("")}
+      </tr>`).join("")}</tbody>
+    </table>`;
+  }
+
+  function assets(rows, money, compact = false) {
     if (!rows.length) return "";
     const amount = value => value > 0 ? escape(money(value)) : "&mdash;";
+    if (compact) return inlineAssets(rows, amount);
     const field = document.body.classList.contains("field-app");
     return `<table class="ca-assets${field ? " ca-assets-field" : ""}" aria-label="EIC assets">
       <thead><tr><th scope="col">${field ? "Assets" : '<span class="ca-sr">Scope</span>'}</th>
         <th scope="col" class="ca-assets-total-col">Total</th>
         ${products.map(([code, name]) => `<th scope="col" title="${escape(name)}">
           <abbr title="${escape(name)}">${code}</abbr></th>`).join("")}</tr></thead>
-      <tbody>${rows.map(({ label, book, total, detail, warning = "" }) => `<tr>
-        <th scope="row">${escape(field ? label[0] + label.slice(1).toLowerCase() : label)}${warning}</th>
-        <td class="ca-assets-total-col">${hint(amount(total), detail, "ca-asset-total")}</td>
-        ${products.map(([, , field]) => `<td>${amount(book[field])}</td>`).join("")}</tr>`).join("")}</tbody>
+      <tbody>${rows.map(({ label, book, total, detail, warning = "" }) => {
+        const scope = escape(field ? label[0] + label.slice(1).toLowerCase() : label) + warning;
+        const value = hint(amount(total), detail, "ca-asset-total");
+        return `<tr><th scope="row">${scope}</th><td class="ca-assets-total-col">${value}</td>
+        ${products.map(([, , field]) => `<td>${amount(book[field])}</td>`).join("")}</tr>`;
+      }).join("")}</tbody>
     </table>`;
   }
 
@@ -264,7 +319,9 @@
     const reviewOwner = config.reviewOwner || config.ownerEmail?.(config.owner);
     const crd = String(config.crd);
     const field = document.body.classList.contains("field-app");
+    const inline = field && config.inline;
     host.classList.toggle("ca-field", field);
+    host.classList.toggle("ca-inline-activity", !!inline);
     let staffData;
     const me = () => staffData?.self?.id ? staffData.self : config.me?.() || {};
     function personName(value) {
@@ -280,6 +337,7 @@
     let fullData;
     let filter = "all";
     let historyExpanded = false;
+    let inlineRows = [];
     let historyQuery = "";
     let saving = false;
     let savedPreview;
@@ -360,7 +418,7 @@
     const sheetStatus = sheet?.querySelector(".ca-sheet-status");
     const activeRequests = new Set();
     const expandedNotes = new Set();
-    notesSizer.observe(feed);
+    if (!inline) notesSizer.observe(feed);
     if (history) notesSizer.observe(history);
 
     function showStatus(message, isError = false) {
@@ -404,8 +462,8 @@
       drafts.delete(crd);
       state = null;
       if (picker.open) picker.close();
-      renderForm();
       if (sheet?.open) sheet.close();
+      renderForm();
       const opener = openedFrom;
       openedFrom = null;
       if (sheet && opener?.isConnected) queueMicrotask(() => opener.focus({ preventScroll:true }));
@@ -705,12 +763,51 @@
       fitNoteLinks(feed);
     }
 
+    function inlineHistory(rows) {
+      const counts = { all:rows.length, call:0, meeting:0, email:0 };
+      for (const row of rows) counts[row.kind]++;
+      for (const button of host.querySelectorAll("[data-ca-filter]")) {
+        const kind = button.dataset.caFilter;
+        button.textContent = historyTabs.find(([key]) => key === kind)[1] + " " + counts[kind];
+        button.setAttribute("aria-pressed", String(kind === filter));
+      }
+      inlineRows = filter === "all" ? rows : rows.filter(row => row.kind === filter);
+      rows = inlineRows;
+      showHistory.hidden = rows.length <= 3;
+      const opened = new Set([...feed.querySelectorAll("details[open]")].map(entry => entry.dataset.caCompactEntry));
+      const showEveryRow = historyExpanded && rows.length <= 10;
+      showHistory.textContent = showEveryRow ? "Show less ▴" : "Show all " + rows.length + " ▾";
+      showHistory.setAttribute("aria-expanded", String(showEveryRow));
+      if (!rows.length) {
+        feed.innerHTML = `<p class="ca-empty">${data?.partial ? "Activity history is incomplete." : "No activity yet"}</p>`;
+        return;
+      }
+      const visible = rows.slice(0, showEveryRow ? rows.length : 3);
+      feed.innerHTML = '<ul class="ca-compact-rows">' + visible.map(row =>
+        compactRow(row,personName,savedPreview?.id,opened.has(String(row.id)))).join("") + '</ul>';
+    }
+
+    function openInlineHistory(rows) {
+      const popup = document.createElement("dialog");
+      popup.className = "ca-inline-history";
+      popup.setAttribute("aria-label", "Activity history for " + card.name);
+      popup.innerHTML = `<div class="ca-heading"><h3>${escape(card.name)} · Activity history</h3>
+        <button type="button" class="ca-text" data-ca-close-history>Done</button></div>
+        <ul class="ca-rows">${renderRows(rows,true,personName,expandedNotes)}</ul>`;
+      host.append(popup);
+      popup.querySelector("[data-ca-close-history]").onclick = () => popup.close();
+      popup.addEventListener("close", () => { popup.remove(); showHistory.focus({ preventScroll:true }); }, { once:true });
+      popup.showModal();
+      fitNoteLinks(popup);
+    }
+
     function summary() {
       if (!data && !savedPreview) return;
       const rows = data?.rows || [];
       last.textContent = savedPreview ? "Last touch just now" : data.last
         ? "Last touch " + ago(data.lastDay ? data.lastDay + "T00:00:00" : data.last) : "";
       const visible = savedPreview ? [savedPreview, ...rows.filter(row => row.id !== savedPreview.id)] : rows;
+      if (inline) { inlineHistory(visible.filter(row => !row.automated && row.kind !== "other")); return; }
       if (field) { fieldHistory(visible.filter(row => !row.automated)); return; }
       const preview = visible.slice(0, 3);
       feed.innerHTML = preview.length ? '<ul class="ca-rows">' + renderRows(preview, false, personName, expandedNotes, savedPreview?.id) + '</ul>'
@@ -777,7 +874,7 @@
         });
         if (result.dnc && root.Dial) {
           root.Dial.state.dnc.set(crd, result.dnc);
-          const cardHost = host.closest(".contact-panel, #sheetInner, .act-dialog-body");
+          const cardHost = host.closest(".contact-panel, #sheetInner, .act-dialog-body, #list > li");
           cardHost?.querySelectorAll('[data-act-queue], [data-queue], [data-queue-toggle]')
             .forEach(button => { button.disabled = true; });
           cardHost?.querySelectorAll('[data-call], [data-contact="work"], [data-contact="cell"], [data-act-call]')
@@ -803,7 +900,8 @@
         if (sheet) {
           const activity = result.activity;
           if (filter !== "all" && filter !== chosen.kind) filter = "all";
-          if (historyQuery) searchHistory.value = historyQuery = "";
+          if (historyQuery && searchHistory) searchHistory.value = historyQuery = "";
+          if (inline) historyExpanded = false;
           const name = chosen.omittedDefaults.has("contact") ? "" : shortName(card.name, config.usedName);
           savedPreview = { id:"activity:" + activity.id, kind:chosen.kind, at:activity.at, by:selfName(),
             label:chosen.kind === "call" ? results[chosen.result] : "Meeting", note:chosen.note,
@@ -873,6 +971,7 @@
       if ("caFollow" in d) { config.followUp?.(crd, card.name); return; }
       if (d.caFilter) {
         filter = d.caFilter;
+        if (inline) historyExpanded = false;
         if (field) summary();
         else {
           full.querySelectorAll("[data-ca-filter]").forEach(el => el.setAttribute("aria-pressed", String(el === button)));
@@ -881,13 +980,14 @@
         return;
       }
       if ("caShowHistory" in d) {
+        if (inline && inlineRows.length > 10) { openInlineHistory(inlineRows); return; }
         historyExpanded = !historyExpanded;
         if (!historyExpanded) {
-          filter = "all";
-          searchHistory.value = historyQuery = "";
+          if (!inline) filter = "all";
+          if (searchHistory) searchHistory.value = historyQuery = "";
         }
         summary();
-        if (historyExpanded) searchHistory.scrollIntoView({ block:"nearest" });
+        if (historyExpanded && searchHistory) searchHistory.scrollIntoView({ block:"nearest" });
         return;
       }
       if (d.caRetry) { load(d.caRetry === "full", true); return; }
@@ -905,6 +1005,8 @@
         }
         fitNoteLinks(feed);
         if (history) fitNoteLinks(history);
+        const popup = button.closest(".ca-inline-history");
+        if (popup) fitNoteLinks(popup);
         return;
       }
       if (saving) return;
@@ -1144,6 +1246,14 @@
     iconTip.style.left = left + "px";
     iconTip.style.top = top + "px";
   }
+  let assetTipTimer;
+  document.addEventListener("pointerdown", event => {
+    const asset = event.target.closest(".ca-assets-inline [data-card-icon-label]");
+    if (event.pointerType === "touch" && asset)
+      assetTipTimer = setTimeout(() => showIconTip(asset),500);
+  });
+  for (const name of ["pointerup","pointercancel","pointermove"])
+    document.addEventListener(name, () => clearTimeout(assetTipTimer), { passive:true });
   document.addEventListener("pointerover", event => {
     if (iconTarget && !iconTarget.isConnected) hideIconTip();
     if (event.pointerType !== "touch") showIconTip(event.target.closest(iconSelector));

@@ -1169,6 +1169,8 @@ async function createBatch(who, input) {
     // Display provenance only, never an authorization input. Stored once so
     // deleting or renaming the active list cannot rewrite campaign history.
     sourceListId: String(input.sourceListId || "").slice(0, 80),
+    sourceListSize: Number.isInteger(input.sourceListSize) && input.sourceListSize >= kept.length
+      && input.sourceListSize <= 1000 ? input.sourceListSize : 0,
     sourceListName: String(input.sourceListName || "").slice(0, 160),
     sourceRecipientName: kept.length === 1 ? (kept[0].name || kept[0].email) : "",
     name: input.name || `${template.name} \u2014 ${new Date().toLocaleDateString("en-US")}`,

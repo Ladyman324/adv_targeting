@@ -36,6 +36,12 @@ body.field-app:has(#fieldListDock:not([hidden])){
 .field-sr,.field-status-quiet{position:absolute;width:1px;height:1px;padding:0;margin:-1px;
   overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
+#fieldFinderControls{position:sticky; top:env(safe-area-inset-top); z-index:7;
+  background:var(--bg); transition:transform .2s ease}
+#fieldFinderControls.field-finder-hidden{
+  transform:translateY(calc(-100% - env(safe-area-inset-top))); pointer-events:none
+}
+@media (prefers-reduced-motion:reduce){#fieldFinderControls{transition:none}}
 #bar{padding:12px 14px 0}
 #controls{display:flex; align-items:center; gap:8px}
 .field-search{position:relative; flex:1; min-width:0}
@@ -96,7 +102,8 @@ body.field-app:has(#fieldListDock:not([hidden])){
   border-top:1px solid var(--hair); background:var(--panel)}
 .field-nav > :is(a,button){display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
   min-height:53px; padding:4px 2px; border:0; border-radius:8px; background:transparent;
-  color:var(--muted); font:inherit; font-size:11px; text-decoration:none; cursor:pointer}
+  color:var(--muted); font:inherit; font-size:11px; text-decoration:none; cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
 .field-nav > [aria-current="page"]{color:var(--accent); font-weight:700}
 .field-nav svg{width:20px; height:20px}
 #q:focus-visible,#controls button:focus-visible,#chips .chip:focus-visible,
@@ -123,12 +130,31 @@ body.field-app:has(#fieldListDock:not([hidden])){
   cursor:pointer; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 #fieldSwipeHint{display:block; color:var(--muted); font-size:10.5px; line-height:1.25}
 #fieldActiveListCount{color:var(--muted)}
-.field-list-change{position:relative; display:grid; place-items:center; flex:none;
-  min-height:var(--tap); min-width:62px; color:var(--accent); font-size:11px; font-weight:650}
-.field-list-change #qList{position:absolute; inset:0; width:100%; height:100%; opacity:0;
-  border:0; cursor:pointer; font-size:16px}
-.field-list-change:focus-within,#fieldListActions:focus-visible{
+.field-list-change{display:grid; place-items:center; flex:none; min-height:var(--tap);
+  min-width:62px; padding:0 4px; border:0; background:transparent; color:var(--accent);
+  font:inherit; font-size:11px; font-weight:650; cursor:pointer}
+.field-list-change:focus-visible,#fieldListActions:focus-visible{
   outline:2px solid var(--accent); outline-offset:-3px; border-radius:7px}
+#fieldListPicker{position:fixed; inset:auto 0 calc(var(--field-nav-size) + env(safe-area-inset-bottom) + 5px);
+  width:min(calc(100% - 20px), 520px); max-width:none; max-height:min(70dvh, 520px);
+  padding:0; margin:0 auto; overflow:hidden; color:var(--ink); background:var(--panel);
+  border:1px solid var(--hair); border-radius:14px; box-shadow:0 8px 26px #0005}
+#fieldListPicker[open]{display:flex; flex-direction:column}
+#fieldListPicker::backdrop{background:#0007}
+#fieldListPicker header{display:flex; align-items:center; justify-content:space-between; padding:0 10px 0 14px;
+  border-bottom:1px solid var(--hair)}
+#fieldListPicker h2{font-size:16px; margin:0}
+#fieldListPicker header button{border:0; background:transparent; color:var(--muted); font:inherit;
+  font-size:22px; width:var(--tap); height:var(--tap); cursor:pointer}
+#fieldListChoices{list-style:none; margin:0; padding:0 10px; min-height:0; overflow:auto; overscroll-behavior:contain}
+#fieldListChoices li + li{border-top:1px solid var(--hair)}
+#fieldListChoices button{width:100%; min-height:var(--tap); display:flex; align-items:center; gap:8px;
+  padding:7px 6px; border:0; background:none; color:var(--ink); text-align:left; overflow-wrap:anywhere;
+  font:inherit; font-size:14px; font-weight:650; cursor:pointer}
+#fieldListChoices button:hover,#fieldListChoices button[aria-current]{background:var(--panel-2)}
+#fieldListChoices button small{margin-left:auto; color:var(--muted); white-space:nowrap; font-size:12px; font-weight:400}
+#fieldListChoices button.field-picker-new,.field-picker-check{color:var(--accent)}
+#fieldListPicker button:focus-visible{outline:2px solid var(--accent); outline-offset:-2px}
 #fieldListDock #listMenu,#fieldListDock #queueBar{margin:0}
 
 /* ---- the dialer ------------------------------------------------------- *
@@ -232,25 +258,44 @@ body.field-app:has(#fieldListDock:not([hidden])){
 .sheet-hist{margin:12px 0 0; font-size:12px; color:var(--muted)}
 .sheet-hist:empty{display:none}
 
-#list{list-style:none; margin:0; padding:0 14px 12px}
-#list li{position:relative; padding:9px 0 5px; border-bottom:1px solid var(--hair)}
-.who{display:block; width:100%; border:0; padding:0; text-align:left;
-  font:inherit; color:inherit; background:transparent; cursor:pointer}
+#list{list-style:none; margin:0; padding:0 14px calc(12px + var(--field-expand-space, 0px))}
+#list > li:not(:last-child){border-bottom:1px solid #2b3a44}
+#list > li:not(:last-child):not(:has(> .field-advisor-detail:not([hidden]))){padding-bottom:11px}
+#list > li + li{padding-top:5px}
+.field-advisor-summary{position:relative; padding:9px 0 5px}
+.field-advisor-header{display:flex; align-items:flex-start}
+.who{display:block; flex:1; min-width:0; border:0; padding:0; text-align:left;
+  font:inherit; color:inherit; background:transparent; cursor:pointer; -webkit-tap-highlight-color:transparent}
 .who::after{content:""; position:absolute; inset:0}
 .who:focus-visible::after{outline:2px solid var(--accent); outline-offset:-2px}
-#list .nm{margin-right:var(--tap); font-weight:700; font-size:16px; line-height:1.25;
-  overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
-  overflow:hidden}
+#list .nm{display:block; font-weight:700; font-size:16px; line-height:1.25}
 .sub{font-size:12.5px; color:var(--muted); margin-top:2px;
      overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+#list .who :is(.nm,.sub,.dist){overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 #list .sub,#list .dist{display:block; margin-top:2px; line-height:1.3}
 #list .sub{font-size:12px}
-#list .dist{font-size:11.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-#list .person-action-trigger{position:absolute; top:0; right:-6px; z-index:1}
-.contact-bottom{display:flex; align-items:center; justify-content:space-between; gap:6px;
-  min-height:var(--tap); margin-top:2px}
-.contact-badges{display:flex; align-items:center; gap:4px; min-width:0; overflow:hidden}
+#list .dist{font-size:11.5px; color:var(--muted)}
+.field-row-actions{position:relative; z-index:1; display:flex; flex:0 0 76px; gap:4px}
+#list .field-row-actions button{display:grid; place-items:center; flex:0 0 36px;
+  min-width:36px; min-height:36px; width:36px; height:36px; padding:0;
+  color:var(--muted); background:transparent; border:0; border-radius:6px; cursor:pointer}
+.field-row-chevron svg{width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7;
+  stroke-linecap:round; stroke-linejoin:round}
+#list .field-row-chevron[aria-expanded="true"]{color:var(--accent)}
+.field-row-chevron[aria-expanded="true"] svg{transform:rotate(180deg)}
+.field-row-chevron:focus-visible{outline:2px solid var(--accent)}
+.contact-bottom{display:flex; align-items:flex-start; justify-content:space-between; gap:6px;
+  min-height:44px; margin-top:2px}
+.contact-badges{display:flex; flex:1; flex-wrap:wrap; align-items:center; align-self:center; gap:6px; min-width:0}
 #list .contact-badges .badge{font-size:10.5px; letter-spacing:0; padding:1px 4px; border-radius:5px}
+#list .contact-badges .owned{color:var(--ink); border-color:transparent; background:var(--panel-2)}
+#list .contact-badges .queued{min-width:0; max-width:140px; display:inline-flex; align-items:center; gap:4px;
+  border:1px solid #2f6f66; border-radius:6px; padding:4px 7px; color:#8be6d5; font-size:12px; font-weight:600;
+  line-height:1.1; background:transparent}
+.queued span{min-width:0; overflow:hidden; text-overflow:ellipsis}
+.queued svg{width:12px; height:12px; flex:none; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round}
+@media (prefers-color-scheme: light){#list .contact-badges .queued{color:var(--accent)}}
+.badge{font-size:10.5px; letter-spacing:0; padding:1px 4px; border-radius:5px}
 #list .contact-badges .owned{color:var(--ink); border-color:transparent; background:var(--panel-2)}
 .badge{flex:none; font-size:10.5px; font-weight:800; letter-spacing:.04em;
   padding:2px 7px; border-radius:20px; white-space:nowrap}
@@ -264,10 +309,10 @@ body.field-app:has(#fieldListDock:not([hidden])){
   border:1px solid color-mix(in srgb,var(--rank) 45%,transparent);
   background:color-mix(in srgb,var(--rank) 14%,transparent)}
 
-.acts{display:flex; gap:4px; flex:none}
+.acts{display:flex; gap:10px; flex:none}
 .acts a{
   position:relative; z-index:1; display:grid; place-items:center;
-  width:var(--tap); height:var(--tap); border-radius:50%; text-decoration:none;
+  width:44px; height:44px; border-radius:50%; text-decoration:none;
   color:var(--accent);
 }
 .acts a::before{content:""; position:absolute; inset:5px; border-radius:inherit;
@@ -277,6 +322,36 @@ body.field-app:has(#fieldListDock:not([hidden])){
 .acts a.mail{color:var(--muted)}
 .acts svg{position:relative; width:19px; height:19px}
 .acts a:focus-visible{outline:2px solid currentColor; outline-offset:-1px}
+
+.field-advisor-detail{display:grid; grid-template-columns:minmax(0,1fr);
+  padding:7px 0 16px; font-size:13px; animation:field-advisor-reveal .2s ease-out}
+.field-advisor-detail > :not(.field-inline-divider) + :not(.field-inline-divider){margin-top:12px}
+.field-inline-divider{width:40%; margin:2px auto; pointer-events:none}
+.field-inline-divider:not(:first-child){padding-block:6px}
+.field-inline-divider::before{content:""; display:block; height:1px; background:#2b3a44}
+.field-advisor-detail[hidden], .field-overflow [hidden]{display:none}
+@keyframes field-advisor-reveal{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
+@media (prefers-reduced-motion: reduce){.field-advisor-detail{animation:none}}
+.field-inline-contact{display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; min-width:0}
+.field-inline-contact .sheet-mailto{min-width:0; overflow-wrap:anywhere}
+.field-inline-building{justify-self:start; padding:3px 0; border:0; background:none; color:var(--accent);
+  font:inherit; font-weight:650; text-align:left; cursor:pointer}
+.field-building-roster{list-style:none; margin:0; padding:0; font-size:13px}
+.field-building-roster li{padding:8px 0}
+.field-building-roster li + li{border-top:1px solid var(--hair)}
+.field-building-roster small{display:block; margin-top:2px; color:var(--muted)}
+.field-inline-team{display:flex; justify-content:space-between; align-items:center; gap:10px; color:var(--muted)}
+.field-inline-team button{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font:inherit; font-weight:650; text-align:right; color:var(--accent); background:transparent;
+  border:0; padding:2px 0 2px 7px; cursor:pointer}
+.field-team-roster{padding-inline-start:18px; font-size:13px}
+.field-team-roster small,.field-detail-status{color:var(--muted)}
+.field-overflow a{padding:6px 10px; min-height:44px; display:flex; align-items:center; color:var(--ink);
+  border:1px solid var(--hair); border-radius:8px; background:var(--panel-2); text-decoration:none}
+.field-overflow button[aria-pressed="true"]{color:var(--accent); border-color:var(--accent)}
+.field-app:has(.ca-inline-activity .ca-sheet[open] form.ca-form) #fieldListDock{
+  visibility:hidden; pointer-events:none
+}
 
 #sheet{
   position:fixed; inset:auto 0 0 0; z-index:20;
@@ -292,7 +367,7 @@ body.field-app:has(#fieldListDock:not([hidden])){
 .sheet-row{margin:10px 0 0; font-size:13.5px}
 /* Tappable on a phone, where copying an address by hand is genuinely painful.
    Underlined so it reads as a link at arm's length. */
-.sheet-mailto{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.sheet-mailto,.sheet-tel{color:inherit;text-decoration:underline;text-underline-offset:2px}
 .sheet-lab{display:inline-block; min-width:74px; color:var(--muted); font-size:11.5px;
   text-transform:uppercase; letter-spacing:.04em}
 /* "With EIC  $5.9M  (ACV $5.9M · LCV — · Fund —)" — the total leads because it
@@ -481,16 +556,16 @@ body.field-app:has(#fieldListDock:not([hidden])){
  * RIGHT, never left. Left-swipe on a list row means "delete" in every other
  * app on this phone; borrowing it for "add" fights muscle memory. The ＋ button
  * stays, because a swipe nobody discovers is not a feature. */
-#list li{
+#list > li{
   position:relative;
   /* Only the settle animates. Transform during the drag must track the finger
      exactly, so the transition is applied by class rather than always. */
   background:var(--bg);
   touch-action:pan-y;               /* let vertical scroll through, claim the rest */
 }
-#list li:not(.swiping){transition:transform .18s ease-out}
+#list > li:not(.swiping){transition:transform .18s ease-out}
 /* The affordance revealed underneath, sitting in the track the row vacates. */
-#list li::before{
+#list > li::before{
   content:"＋ Call list";
   position:absolute; left:0; top:0; bottom:0; width:150px;
   display:flex; align-items:center; padding-left:14px;
@@ -499,14 +574,19 @@ body.field-app:has(#fieldListDock:not([hidden])){
   opacity:0; transition:opacity .12s linear;
   z-index:-1;
 }
-#list li.swiping::before{opacity:1}
-#list li[data-swipe-armed="1"]::before{content:"＋ Release to add"}
+#list > li.swiping::before{opacity:1}
+#list > li[data-swipe-armed="1"]::before{content:"＋ Release to add"}
 .swipe-flash{
   position:absolute; right:12px; top:50%; transform:translateY(-50%);
   font-size:11px; font-weight:700; padding:3px 9px; border-radius:20px;
   background:var(--accent); color:var(--accent-ink);
   animation:swipeFade 1.1s ease-out forwards; pointer-events:none;
 }
+.swipe-flash-undo{display:flex; align-items:center; gap:8px; top:auto; bottom:3px;
+  transform:none; z-index:2; animation:none; pointer-events:auto}
+.swipe-flash-undo button{padding:3px 7px; border:1px solid currentColor; border-radius:5px;
+  background:transparent; color:inherit; font:inherit; cursor:pointer}
+
 @keyframes swipeFade{
   0%{opacity:0; transform:translateY(-50%) scale(.9)}
   15%{opacity:1; transform:translateY(-50%) scale(1)}
@@ -584,33 +664,22 @@ body.field-app:has(#fieldListDock:not([hidden])){
 #listMenu button.grave{color:var(--warn)}
 .lm-note{margin:6px 14px 0; font-size:11.5px; color:var(--muted)}
 
-/* ---- every saved list at once ----
-   A full sheet rather than a menu: this is a screen a rep reads, not a set of
-   verbs applied to something already chosen. Same bottom-sheet geometry as
-   #sheet so it arrives from the same place and closes the same way. */
-#lists{
-  position:fixed; inset:auto 0 0 0; z-index:22;
-  background:var(--panel); border-top:1px solid var(--hair);
-  border-radius:16px 16px 0 0; box-shadow:0 -8px 30px rgba(0,0,0,.4);
-  padding:16px 16px calc(16px + env(safe-area-inset-bottom));
-  max-height:82vh; overflow-y:auto}
-#lists[hidden]{display:none}
-#lists h2{margin:0 0 10px; font-size:18px}
-#lists .list-section{margin:16px 0 0}
-#lists .list-section:first-of-type{margin-top:8px}
-#lists .list-section h3{margin:0; font-size:12px; line-height:1.3;
-  color:var(--muted); text-transform:uppercase; letter-spacing:.055em}
-.list-section-note{margin:4px 0 8px; color:var(--muted); font-size:11.5px}
-#listsClose{
-  position:absolute; top:6px; right:8px; width:44px; height:44px;
-  font-size:22px; line-height:1; color:var(--muted);
-  background:transparent; border:0}
-/* The sheet scrolls, but a long membership list pushed the create/back
-   controls below the fold. Give the list its own scroll region so the actions
-   stay reachable. */
-
+.field-app:is([data-field-section="lists"],[data-field-section="history"]) #fieldAdvisors{
+  visibility:hidden
+}
+.field-tab-screen{
+  position:fixed; z-index:6;
+  inset:env(safe-area-inset-top) env(safe-area-inset-right)
+    calc(var(--field-nav-size) + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  padding:12px 14px 16px; overflow:auto; overscroll-behavior:contain;
+  background:var(--bg); color:var(--ink)
+}
+.field-tab-screen[hidden]{display:none}
+.field-tab-screen h2{margin:0 0 8px; font-size:18px; line-height:1.3; font-weight:700}
+.field-tab-screen h2:focus{outline:none}
+.field-screen-status{font-size:12px; color:var(--muted)}
 .field-list-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
-.field-list-toolbar button,.field-list-toolbar select,#fieldMemberSearch,#fieldListsSearch,.field-list-options summary{
+.field-list-toolbar button,.field-list-toolbar select,#fieldMemberSearch,.field-list-options summary{
   min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;font:inherit;
   background:var(--panel-2);color:var(--ink)}
 .field-list-toolbar input{flex:1;min-width:100px}
@@ -628,12 +697,7 @@ body.field-app:has(#fieldListDock:not([hidden])){
 .field-list-member{display:flex;align-items:center;gap:6px}
 .field-list-remove{min-height:44px;padding:0 8px;border:0;border-radius:8px;color:var(--warn);
   background:var(--panel-2);font:inherit;font-size:12px}
-@media (max-width:600px){
-  #lists{inset:0;width:auto;max-height:none;border-radius:0}
-  #listsInner{padding-bottom:env(safe-area-inset-bottom)}
-}
-.lists-ul{list-style:none; margin:0; padding:0; max-height:56vh;
-  overflow-y:auto; -webkit-overflow-scrolling:touch}
+.lists-ul{list-style:none; margin:0; padding:0}
 .lists-row{
   padding:10px 0; border-top:1px solid var(--hair)}
 .lists-row:first-child{border-top:0}
@@ -1121,3 +1185,160 @@ body.field-app:has(#fieldListDock:not([hidden])){
   background:var(--panel-2);color:var(--ink);font:inherit;cursor:pointer}
 .queue-switch button[value="continue"]{border-color:var(--accent)}
 .queue-switch button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.field-tab-screen .lists-row{padding:0; border-top:0; border-bottom:1px solid var(--hair)}
+.field-tab-screen .field-list-open,.field-history-entry summary{
+  padding:10px 0; min-height:44px; background:transparent; color:var(--ink);
+}
+.field-tab-screen .field-list-open b,.field-history-entry b{font-size:16px; font-weight:700}
+.field-tab-screen .field-list-open small,.field-history-entry small,.field-history-entry time{
+  display:block; font-size:12px; color:var(--muted); line-height:1.3
+}
+.field-tab-screen .field-list-toolbar :is(button,select,input),.field-history-filters button,
+.field-screen-status button{
+  min-height:44px; padding:0 10px; border:1px solid var(--hair); border-radius:9px;
+  background:var(--panel-2); color:var(--ink); font:inherit; font-size:12px
+}
+.field-tab-screen .field-list-toolbar input{font-size:16px}
+.field-history-filters{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; margin-bottom:8px}
+.field-history-filters button{padding:0 4px}
+.field-history-filters button[aria-pressed="true"]{
+  color:var(--accent); background:color-mix(in srgb,var(--accent) 18%,var(--panel));
+  font-weight:650
+}
+.field-history-entry summary{
+  display:flex; justify-content:space-between; align-items:baseline; gap:8px; list-style:none; cursor:pointer
+}
+.field-history-entry summary::-webkit-details-marker{display:none}
+.field-history-entry summary > span{min-width:0; overflow-wrap:anywhere}
+.field-history-entry time{flex:none; white-space:nowrap}
+.field-history-entry p{margin:0 0 10px; font-size:13px; color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere}
+#fieldHistory .field-email-history{position:static; display:block; padding:0; background:transparent}
+#fieldHistory .field-email-history[hidden]{display:none}
+#fieldHistory .email-history{padding:8px 0 0; margin:0; max-width:none}
+#fieldHistory .email-history-top{padding:0; gap:8px}
+#fieldHistory .email-history-top .ask-btn{width:auto; flex:none; padding:0 8px}
+.field-list-titlebar{justify-content:space-between; margin-top:0}
+.field-list-titlebar h2{margin:0}
+#fieldHistory .email-history-section h3{font-size:13px}
+#fieldHistory .email-history-row{border:0; border-bottom:1px solid var(--hair); border-radius:0;
+  background:transparent; margin:0; padding:9px 0}
+#fieldHistory .email-history-row.is-follow-up{margin-left:12px; border-inline-start:2px solid var(--accent); padding-inline-start:8px}
+#fieldHistory .email-history-open{min-height:44px; padding:0}
+#fieldHistory .email-history-open b{font-size:16px; font-weight:700}
+#fieldHistory .email-history-open small,#fieldHistory .email-history-open span:not(.email-history-chip){font-size:12px}
+#fieldHistory .ask-btn{min-height:44px; font-size:12px}
+
+.field-tab-top{display:flex; align-items:center; gap:8px}
+.field-tab-top input{
+  box-sizing:border-box; width:100%; min-height:var(--tap); padding:0 10px 0 34px;
+  border:1px solid var(--hair); border-radius:11px; background:var(--panel-2);
+  color:var(--ink); font:inherit; font-size:16px
+}
+.field-tab-top input::placeholder{color:var(--muted); opacity:1}
+.field-tab-icon{display:grid; place-items:center; flex:none; width:var(--tap); height:var(--tap);
+  padding:0; border:1px solid var(--hair); border-radius:11px; background:var(--panel-2);
+  color:var(--ink); font:inherit; font-size:22px; cursor:pointer}
+.field-tab-top svg,.field-list-icon svg,.field-history-icon svg,.field-history-empty svg{
+  fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round
+}
+.field-tab-icon svg{width:18px; height:18px}
+.field-joined{display:flex; gap:0; margin:8px 0 0; border:1px solid var(--hair); border-radius:11px; overflow:hidden}
+.field-joined button{flex:1; min-width:0; min-height:39px; padding:3px 2px; border:0;
+  border-radius:0; border-inline-end:1px solid var(--hair); background:var(--panel);
+  color:var(--ink); font:inherit; font-size:11px; font-weight:650; white-space:nowrap}
+.field-joined button:last-child{border-inline-end:0}
+.field-joined button[aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 19%,var(--panel)); color:var(--accent)}
+.field-joined button span{font-weight:400; opacity:.8}
+.field-tab-context{display:flex; justify-content:space-between; align-items:center; gap:8px;
+  min-height:45px; border-bottom:1px solid var(--hair); color:var(--muted); font-size:12px}
+.field-tab-context b{color:var(--ink)}
+.field-tab-link{padding:0; border:0; min-height:40px; background:none; color:var(--accent); font:inherit; font-size:12px;
+  font-weight:600; cursor:pointer}
+.field-tab-screen .field-list-open.field-directory-row{display:flex; align-items:center; gap:10px; width:100%;
+  min-height:58px; padding:7px 0}
+.field-list-icon{display:grid; place-items:center; width:32px; height:32px; flex:none; border-radius:8px;
+  color:var(--muted); background:var(--panel-2)}
+.field-list-icon.is-bookmark{color:var(--accent)}
+.field-list-icon svg{width:17px;height:17px}
+.field-list-copy{flex:1; min-width:0}
+.field-list-copy > span{display:flex; gap:5px; align-items:center}
+.field-tab-screen .field-directory-row b{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px}
+.field-list-active{border:1px solid #2f6f66; border-radius:5px; padding:1px 4px; color:var(--accent);
+  font-size:10px; font-weight:650; white-space:nowrap}
+.field-list-size,.field-list-arrow{font-size:12px; white-space:nowrap}
+.field-list-arrow{color:var(--muted)}
+.field-history-day h3{margin:11px 0 2px; color:var(--muted); font-size:11px;
+  text-transform:uppercase; letter-spacing:.04em; font-weight:650}
+.field-history-entry summary{align-items:flex-start; gap:7px; padding:7px 0; min-width:0}
+.field-history-icon{color:var(--accent); flex:none; line-height:1}
+.field-history-icon.is-mail{color:var(--muted)}
+.field-history-icon svg{width:15px;height:15px}
+.field-history-copy{flex:1; min-width:0; font-size:13px; line-height:1.3}
+.field-history-copy > div,.field-history-copy small{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.field-history-copy b{font-size:13px}
+.field-history-copy span,.field-history-entry p{color:var(--muted)}
+.field-history-entry time{font-size:11px}
+.field-history-entry p{padding-inline-start:22px}
+.field-history-empty{min-height:32vh; display:grid; justify-items:center; align-content:center;
+  text-align:center; color:var(--muted); font-size:13px}
+.field-history-empty svg{width:25px; height:25px}
+.field-history-empty p{margin:7px 0 0; font-weight:650}
+.field-history-batches{display:block; margin-inline-start:auto}
+.field-date-picker{position:fixed; inset:auto 0 calc(var(--field-nav-size) + env(safe-area-inset-bottom) + 5px);
+  width:min(calc(100% - 20px), 520px); margin:0 auto; padding:0 12px 10px;
+  border:1px solid var(--hair); border-radius:14px; color:var(--ink); background:var(--panel)}
+.field-date-picker::backdrop{background:#0007}
+.field-date-picker header{display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--hair)}
+.field-date-picker h2{font-size:16px; margin:0}
+.field-date-picker button{min-height:44px; border:0; background:none; color:var(--ink); font:inherit}
+.field-date-picker header button{font-size:22px; min-width:44px}
+.field-date-picker > div button{width:100%; text-align:left; border-bottom:1px solid var(--hair)}
+.field-date-picker > div button[aria-pressed="true"]{color:var(--accent)}
+
+.field-directory-actions{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px;
+  margin:3px 0 12px 42px}
+.field-directory-actions button{display:flex; align-items:center; justify-content:center; gap:4px;
+  min-height:44px; padding:2px 4px; border:1px solid var(--hair); border-radius:7px;
+  background:var(--panel); color:var(--ink); font:inherit; font-size:11px; font-weight:650}
+.field-directory-actions button svg{width:14px;height:14px;flex:none; fill:none; stroke:var(--accent);
+  stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round}
+.field-directory-actions button[data-lists="activate"]{color:var(--accent)}
+.field-directory-actions button[data-lists="email"] svg{stroke:var(--muted)}
+.field-directory-actions button:disabled{opacity:.5}
+.field-directory-actions button:focus-visible{outline:2px solid var(--accent); outline-offset:-2px}
+
+.field-list-member-tools{display:flex; align-items:center; gap:8px}
+.field-list-member-tools input{min-width:0; flex:1}
+.field-list-member-tools button{flex:none; min-height:44px; padding:0 10px; color:var(--accent);
+  border:1px solid var(--hair); border-radius:8px; background:var(--panel-2); font:inherit; font-size:12px}
+.field-add-status,.field-list-outreach{font-size:12px; color:var(--muted)}
+.field-add-status:empty{display:none}
+.field-add-dialog[open]{display:flex; flex-direction:column; gap:12px; box-sizing:border-box;
+  width:min(440px,calc(100% - 24px)); max-height:80dvh; overflow:hidden}
+.field-add-dialog header{align-items:center; flex:none}
+.field-add-dialog h3{min-width:0; margin:0; overflow-wrap:anywhere; font-size:15px; font-weight:650}
+.field-add-dialog header .ask-btn{min-height:44px; padding:0 10px; margin:0}
+.field-add-dialog .act-dialog-body{display:flex; flex-direction:column; gap:8px; min-height:0}
+.field-add-dialog .field-tab-top,.field-add-status{flex:none}
+.field-add-scroll{overflow:auto; overscroll-behavior:contain}
+.field-add-results h4,.field-add-act .act-search-heading{margin:0; padding:6px 8px; color:var(--muted);
+  font-size:12px; font-weight:600}
+.field-add-dialog .act-search-result{display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  gap:10px; min-height:44px; width:100%; margin:0; padding:7px 8px;
+  border-bottom:1px solid var(--hair); border-radius:0}
+.field-add-person{display:grid; min-width:0; gap:2px; overflow-wrap:anywhere}
+.field-add-person b{color:var(--ink); font-size:13px; font-weight:650}
+.field-add-person small{font-size:11px}
+.field-add-dialog .field-add-action{color:var(--accent); font-size:12px; font-weight:600}
+.field-add-dialog .act-search-result:disabled .field-add-action{color:var(--muted)}
+.field-list-outreach{display:flex; flex-wrap:wrap; gap:3px 12px; padding:0 0 6px 42px}
+.field-list-outreach small{font-size:11px}
+.field-list-outreach b{color:var(--ink); font-weight:600}
+
+.field-history-batch{display:flex; width:100%; align-items:start; gap:8px; min-height:44px; padding:8px 0;
+  text-align:left; background:none; border:0; color:var(--ink); font:inherit; cursor:pointer}
+.field-history-batch .field-history-copy{flex:1; min-width:0}
+.field-history-batch time{flex:none; white-space:nowrap; font-size:11px; color:var(--muted)}
+.field-history-batch:focus-visible{outline:2px solid var(--accent); outline-offset:-2px}
+.field-tab-link[hidden]{display:none}

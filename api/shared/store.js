@@ -148,6 +148,11 @@ const clean = (v, max) => (v === undefined || v === null)
 async function appendEvent(who, body) {
   const client = await table("log");
   const at = new Date();
+  const run = body.listRun;
+  const trackRun = body.kind === "outcome" && /^[a-z0-9-]{1,40}$/.test(run?.id || "")
+    && typeof run.started === "string" && Number.isFinite(Date.parse(run.started))
+    && /^[a-f0-9]{64}$/.test(run.membership || "")
+    && Number.isInteger(run.total) && run.total >= 1 && run.total <= 1000;
   const entity = {
     partitionKey: who.id,
     rowKey: descendingKey(at),
@@ -169,6 +174,8 @@ async function appendEvent(who, body) {
     // history details, so it is the rep's own words in front of the whole firm.
     note: clean(body.note, 4000),
     sessionId: clean(body.sessionId, 64),
+    ...(trackRun ? { outreachListId:run.id, outreachRun:new Date(run.started).toISOString() + "/" + run.membership,
+      outreachTotal:run.total } : {}),
     // Whether this outcome reached Act!, filled in immediately after. Stored on
     // the row rather than in a separate table so that "which calls are missing
     // from the CRM" is a query over the same rows the calls live in.
@@ -238,6 +245,22 @@ async function recentForUser(who, limit, since) {
     if (out.length >= limit) break;
   }
   return out;
+}
+
+async function recentListCalls(who) {
+  const client = await table("log");
+  const events = [];
+  const iter = client.listEntities({
+    queryOptions: {
+      filter: odata`PartitionKey eq ${who.id} and outreachListId gt ${""}`,
+      select:["crd","atUtc","disposition","outreachListId","outreachRun","outreachTotal"],
+    },
+  });
+  for await (const event of iter) {
+    events.push(event);
+    if (events.length === 5000) break;
+  }
+  return events;
 }
 
 /* ---------- the queue ---------------------------------------------------- */
@@ -1014,7 +1037,7 @@ function fail(context, err) {
 }
 
 module.exports = {
-  configured, identity, contactActivityTable: () => table("contactactivities"), ensureActivityDnc, appendEvent, setActStatus, eventsForCrd, recentForUser, latestCallsForUser, latestCallsForTeam,
+  configured, identity, contactActivityTable: () => table("contactactivities"), ensureActivityDnc, appendEvent, setActStatus, eventsForCrd, recentForUser, recentListCalls, latestCallsForUser, latestCallsForTeam,
   getQueue, putQueue, listQueues, deleteQueue, mutateQueueMember, listDnc, addDnc,
   getAudience, putAudience, listAudiences, deleteAudience,
   listFlags, setFlag,

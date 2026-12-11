@@ -27,7 +27,7 @@ function setup() {
     + between('function hasAssets(r){', '/* ---------- rendering')
     + 'this.clickChip = function(e) {'
     + between('  const chip = e.target.closest("[data-chip]");',
-      '  const open = e.target.closest("[data-open]");') + '};', context);
+      '  const open = e.target.closest(') + '};', context);
   return { context, chip, nodes,
     click() { context.clickChip({ target: { closest: () => chip } }); } };
 }

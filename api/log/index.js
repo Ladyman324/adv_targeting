@@ -64,6 +64,25 @@ module.exports = async function (context, req) {
         ]);
         return store.ok(context, { teammates, colleagues });
       }
+      if (req.query?.list_outreach === "1") {
+        return store.ok(context, await require("../shared/list-outreach").forUser(who));
+      }
+      if (req.query?.field_history === "1") {
+        const [activity, email] = await Promise.allSettled([
+          activities.recentFieldActivity(who),
+          req.query.batch_emails === "1"
+            ? require("../shared/email-store").listBatches(who.id, 100, true).then(batches => batches.map(batch => ({
+              kind:"email", batchId:batch.id, name:batch.name || batch.sourceListName || "Email batch",
+              at:batch.listLastSentUtc || batch.createdUtc, status:batch.status,
+              sent:batch.sentCount, recipients:batch.recipientCount,
+            })))
+            : require("../shared/email-activity").recentFieldEmails(who),
+        ]);
+        return store.ok(context, {
+          events:[...(activity.value || []), ...(email.value || [])],
+          activityUnavailable:activity.status === "rejected", emailUnavailable:email.status === "rejected",
+        });
+      }
       if (req.query?.timeline === "1")
         return store.ok(context, await activities.timeline(who, String(req.query.crd || ""), req.query.full === "1"));
       const crd = (req.query && req.query.crd) || "";

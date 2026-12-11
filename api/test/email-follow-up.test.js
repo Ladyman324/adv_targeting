@@ -482,7 +482,7 @@ test("desktop keeps Lists and email history beside Settings in the header", () =
   assert.equal((desktop.match(/id="settingsBtn"/g) || []).length, 1);
   const field = fs.readFileSync(path.resolve(__dirname, "../../webapp/field.html"), "utf8");
   assert.match(field, /<header[^>]*>[\s\S]*?id="settingsBtn"[\s\S]*?<\/header>/);
-  assert.match(field, /<nav[^>]*aria-label="Field navigation"[\s\S]*?id="listsBtn"[\s\S]*?data-email="history"[\s\S]*?<\/nav>/);
+  assert.match(field, /<nav[^>]*aria-label="Field navigation"[\s\S]*?id="listsBtn"[\s\S]*?data-field-tab="history"[\s\S]*?<\/nav>/);
   assert.equal((field.match(/id="settingsBtn"/g) || []).length, 1);
 });
 
@@ -530,7 +530,7 @@ test("discard from the follow-up editor confirms, uses safe discard, and returns
 
 test("history separates sent batches and editing drafts, with a linked follow-up and discard action", () => {
   const ui = fs.readFileSync(path.resolve(__dirname, "../../webapp/email.js"), "utf8");
-  const view = ui.split("function historyView()")[1].split("async function openHistory()")[0];
+  const view = ui.split("function historyView(")[1].split("async function loadFieldHistory(")[0];
   assert.match(view, /Sent batches/);
   assert.match(view, /Drafts in progress/);
   assert.match(ui, /function historyFollowUp\(/);

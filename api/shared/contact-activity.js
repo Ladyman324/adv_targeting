@@ -278,6 +278,25 @@ async function recentCalls(who, team, deps = store) {
   return Array.from(best, ([id, [at, by]]) => team ? [id, at, by] : [id, at]);
 }
 
+async function recentFieldActivity(who, st = store) {
+  const client = await st.contactActivityTable();
+  const cutoff = new Date(Date.now() - 90 * 86400000);
+  const filter = odata`PartitionKey eq ${who.id} and RowKey ge ${"activity-"} and RowKey lt ${"activity."} and Timestamp ge ${cutoff}`;
+  const records = [];
+  for await (const row of client.listEntities({ queryOptions: { filter, select: ["data", "by", "syncStatus"] } })) {
+    const activity = JSON.parse(row.data);
+    const primary = activity.primaryContact || activity.attendees.find(person => person.id === activity.key);
+    records.push({ ...cardRow({ ...activity, by:row.by, syncStatus:row.syncStatus }, activity.key),
+      name:primary?.name || activity.key });
+  }
+  const legacy = (await st.recentForUser(who,100,cutoff.toISOString())).map(row => {
+    const result = legacyRow(row);
+    return result && { ...result, name:row.advisorName || row.crd };
+  }).filter(Boolean);
+  return records.concat(legacy).sort((a,b) => timestamp(b.at) - timestamp(a.at)).slice(0,100)
+    .map(({ id, kind, at, label, note, name }) => ({ id, kind, at, label, note, name }));
+}
+
 async function recentColleagues(who, st = store) {
   const client = await st.contactActivityTable();
   const latest = new Map();
@@ -340,4 +359,4 @@ async function resolvePhoneReview(who, id, st = store) {
   return { ok: true };
 }
 
-module.exports = { save, timeline, recentCalls, merge, validate, recentColleagues, recentTeammates, phoneReviews, resolvePhoneReview };
+module.exports = { save, timeline, recentCalls, merge, validate, recentFieldActivity, recentColleagues, recentTeammates, phoneReviews, resolvePhoneReview };

@@ -100,10 +100,18 @@ async function refreshBatch(userId, batchId, deps) {
    * the bounces and judge; cancelling would destroy a half-sent campaign on an
    * automated percentage. Stopping to ask is the entire point.
    */
-  const sentCount = messages.filter((m) => ["submitted", "sent"].includes(m.state)).length;
+  const sentMessages = messages.filter((m) => ["submitted", "sent"].includes(m.state));
+  const sentCount = sentMessages.length;
   const hardBounceCount = messages.filter((m) => m.bounceKind === "hard").length;
   const health = deps.core.campaignHealth(sentCount, hardBounceCount);
   const patch = { sentCount, hardBounceCount };
+  if (batch.sourceListSize) {
+    const last = sentMessages.reduce((latest, message) => {
+      const at = message.submittedUtc || "";
+      return at > latest ? at : latest;
+    }, "");
+    if (last) patch.listLastSentUtc = last;
+  }
   if (health.pause && batch.mode === "send") {
     status = "paused";
     patch.warningLevel = "blocked";

@@ -138,7 +138,7 @@
     if (element.dataset.actMounted) return;
     element.dataset.actMounted = "1";
     const crd = element.dataset.actProfile;
-    const card = element.closest("#sheetInner") || element.parentElement;
+    const card = element.closest("#sheetInner, .act-dialog-body") || element.parentElement;
     const office = card.querySelector(`[data-act-office="${crd}"]`);
     const workingAddress = card.querySelector("[data-field-working-address]");
     const update = (value) => {
@@ -157,7 +157,8 @@
         office.innerHTML = renderOffices(value);
         office.hidden = !value.candidates?.length && !(value.status === "linked" && value.notice);
       }
-      const header = root.document.querySelector(`[data-act-badge="${crd}"]`);
+      const badgeSelector = `[data-act-badge="${crd}"]`;
+      const header = card.querySelector(badgeSelector) || root.document.querySelector(badgeSelector);
       if (header) header.outerHTML = badge(value.status, crd);
     };
     let state;
@@ -321,7 +322,7 @@
   }
 
   const searches = new WeakMap();
-  function searchInto(host, query, onChange = () => {}, onSelect = () => {}) {
+  function searchInto(host, query, onChange = () => {}, onSelect = () => {}, action = null, include = () => true) {
     query = String(query || "").trim().toLowerCase();
     const previous = searches.get(host);
     if (query && previous?.query === query) return;
@@ -335,10 +336,14 @@
     searches.set(host, { query, controller });
     request("?mode=person&search=" + encodeURIComponent(query), undefined, controller.signal).then((result) => {
       if (controller.signal.aborted || !result.contacts.length) return;
-      const contacts = result.contacts.slice(0, 8);
+      const contacts = result.contacts.filter(include).slice(0, 8);
+      if (!contacts.length) return;
       host.innerHTML = `<div class="act-search-heading">ACT! contacts <small>No matching CRD</small></div>
         ${contacts.map((contact, i) => `<button type="button" class="act-search-result" data-act-hit="${i}">
-          <b>${esc(contact.name)}</b><span>${esc([contact.company, place(contact.primary)].filter(Boolean).join(" / "))}</span>
+          ${action ? `<span class="field-add-person"><b>${esc(contact.name)}</b>
+            <small>${esc([contact.company, place(contact.primary)].filter(Boolean).join(" / "))}</small></span>
+            <span class="field-add-action">Add</span>` : `<b>${esc(contact.name)}</b>
+            <span>${esc([contact.company, place(contact.primary)].filter(Boolean).join(" / "))}</span>`}
         </button>`).join("")}`;
       host.onclick = (event) => {
         const button = event.target.closest("[data-act-hit]");
@@ -346,7 +351,8 @@
         const contact = contacts[Number(button.dataset.actHit)];
         if (!contact) return;
         onSelect();
-        contactDetails(contact);
+        if (action) action(contact, button);
+        else contactDetails(contact);
       };
       host.hidden = false;
       onChange();

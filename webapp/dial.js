@@ -1091,6 +1091,17 @@
   // Static Web Apps resolves at the edge from the session cookie -- so a call
   // is attributed to whoever is actually signed in, not to whatever the page
   // claims. That property is the reason this endpoint is worth having.
+  function currentListRun() {
+    return { id:state.listId, started:state.cycleStartedUtc, members:state.items.map(item => String(item.crd)).sort() };
+  }
+
+  async function listRunSnapshot(run) {
+    if (!run?.started || !global.crypto?.subtle) return undefined;
+    const digest = await global.crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(run.members)));
+    const membership = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    return { id:run.id, started:run.started, membership, total:run.members.length };
+  }
+
   async function log(entry) {
     if (!entry || !entry.crd) throw new Error("Nothing to log.");
     if (state.problem) throw new Error(state.problem);
@@ -1111,6 +1122,7 @@
         purpose: entry.purpose || "",
         note: entry.note || "",
         sessionId: entry.sessionId || "",
+        listRun: await listRunSnapshot(entry.listRun).catch(() => undefined),
       }),
     });
     // Handled on this cycle. Recorded locally as well as derived from the log
@@ -1471,7 +1483,7 @@ A do-not-call is firm-wide and permanent, and cannot be added `
     // What was recorded for this person on this pass, if anything. Drives the
     // "you logged X" line, so a correction is made knowingly.
     lastOutcome: (crd) => state.done.get(String(crd)) || null,
-    log, history,
+    log, history, currentListRun,
     refreshQueue, refreshDnc, dropSuppressed,
     isKeyContact, isDueDiligence, isScheduler, flagsOf, setFlag, fetchFlags,
     flagMembersOf, flaggedByMe, flaggedByOthers,

@@ -39,7 +39,7 @@ const COMPARE = ["#12b39c", "#e0a53a", "#8079e0", "#e8615d", "#4aa3e0", "#9fc93c
 // of every deployed JSON path and byte. It changes for standalone shard
 // rebuilds too, and its leading date keeps the stale-build warning readable.
 // Do not edit it by hand.
-const DATA_VERSION = "20261210T233800Z-12bc21c32e8de60c";
+const DATA_VERSION = "20261210T233800Z-cb3a68a8a2fcf753";
 const dataUrl = file => `data/${file}?v=${DATA_VERSION}`;
 Dial.setContactRouteVersion(DATA_VERSION);
 // ONE scale for every mark on the map. There used to be two, and they were not
@@ -2123,7 +2123,7 @@ window.AdvisorEmailData = {
       excluded: Dial.state.items.length - out.length,
       excludedContacts: routes.filter(({ status }) => !status.ok).map(({ item, status }) =>
         ({ crd: item.crd, name: item.name, email: item.email, reasonCode: status.reason })) };
-    out.sourceList = { id: Dial.state.listId, name: Dial.state.listName };
+    out.sourceList = { id: Dial.state.listId, name: Dial.state.listName, size: Dial.state.items.length };
     return out;
   },
 };
@@ -2461,7 +2461,7 @@ async function recordDialOutcome(disposition){
     .forEach(b => { b.disabled = true; });
   try {
     const res = await Dial.log({ ...cur, disposition, note, purpose: dialPurpose,
-                                 kind: "outcome" });
+                                 kind: "outcome", listRun: Dial.currentListRun() });
     // Not an error -- the outcome IS saved -- but the rep must not be left
     // believing the CRM has it when it does not. Empty in the ordinary case.
     dialError = Dial.actNotice(res.act);
@@ -3072,7 +3072,7 @@ async function emailSavedList(saved, owner, currentAct){
   recipients.eligibilitySummary = { selected:saved.items.length, included:recipients.length,
     excluded:excludedContacts.length, excludedContacts };
   if (saved.id) recipients.sourceList = { id:saved.id, name:saved.name,
-    ...(owner ? { ownerId:owner.id, ownerEmail:owner.email } : {}) };
+    ...(owner ? { ownerId:owner.id, ownerEmail:owner.email } : { size:saved.count ?? saved.items.length }) };
   closeListManager();
   await EmailComposer.open(recipients);
 }

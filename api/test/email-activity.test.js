@@ -129,3 +129,29 @@ test("the body is requested as text, so advisor markup can never become script",
   // escapes it on the way to the DOM. Both halves matter and this pins the first.
   assert.match(m.text, /^<script>/);
 });
+
+test("Field History reads advisor mail only from the signed-in mailbox", async () => {
+  const { recentFieldEmails } = require("../shared/email-activity");
+  const own = { id:"rep-field" };
+  const at = new Date().toISOString();
+  const rows = await recentFieldEmails(own,{
+    resolve:async crd => ({ name:"Advisor " + crd }),
+    store:{
+      async listEngagement(user) {
+        assert.equal(user,own.id);
+        return [{advisorCrd:"1234567",lastOutboundAt:at},{advisorCrd:"9876543",lastOutboundAt:"2020-01-01"}];
+      },
+      async recentAdvisorMail(crd,user,since,limit) {
+        assert.equal(crd,"1234567");
+        assert.equal(user,own.id);
+        assert.ok(Date.parse(since)<Date.parse(at));
+        assert.ok(limit<=100);
+        return [{rowKey:"fixture",occurredAt:at,subject:"Portfolio update",direction:"outbound"}];
+      },
+    },
+  });
+  assert.deepEqual(rows, [{
+    id:"email:1234567:fixture", crd:"1234567", kind:"email", at, label:"Email sent",
+    note:"Portfolio update", name:"Advisor 1234567",
+  }]);
+});

@@ -19,7 +19,7 @@ const PAGE = 200;                  // rows added per "Show more"
 // Stamped by src/web_assets.py from metadata time plus every deployed JSON
 // byte. Field data still revalidates, but the shared build ID prevents stale
 // same-day rebuilds and keeps every first-party data request explicit.
-const DATA_VERSION = "20261210T200621Z-c22c52c6dc2cb7e4";
+const DATA_VERSION = "20261210T233800Z-cb3a68a8a2fcf753";
 const dataUrl = file => {
   const path = file.startsWith("data/") ? file : `data/${file}`;
   return `${path}${path.includes("?") ? "&" : "?"}v=${encodeURIComponent(DATA_VERSION)}`;
@@ -71,6 +71,7 @@ const PERF = window.PERF = {
   },
 };
 let ROWS = [];                     // the current result set
+let expandedAdvisorCrd = "";
 let NOTE = "";                     // status headline, kept apart from the
                                    // suffixes render() appends
 let limit = PAGE;
@@ -279,6 +280,7 @@ function render(rows, note){
 
   const matched = fieldResultsInOrder(rows.filter(passes));
   const shown = matched.slice(0, limit);
+  if (!shown.some(row => String(row[COL.crd]) === expandedAdvisorCrd)) expandedAdvisorCrd = "";
   const count = $("fieldResultCount");
   count.hidden = false;
   count.textContent = `${matched.length.toLocaleString()} ${matched.length === 1 ? "advisor" : "advisors"}`;
@@ -290,8 +292,24 @@ function render(rows, note){
     + (shown.length < matched.length
         ? ` &middot; showing ${shown.length.toLocaleString()}` : "");
 
-  $("list").innerHTML = shown.map((r, i) => `<li>${contactRowHtml(r, i)}</li>`).join("");
-  $("list")._shown = shown;
+  const list = $("list");
+  const current = list.querySelector(".field-advisor-detail:not([hidden])");
+  const keep = current?.dataset.crd === expandedAdvisorCrd ? current : null;
+  const focused = keep?.contains(document.activeElement) ? document.activeElement : null;
+  list.innerHTML = shown.map((r, i) => `<li>${contactRowHtml(r, i)}</li>`).join("");
+  list._shown = shown;
+  const expanded = list.querySelector(".field-advisor-detail:not([hidden])");
+  if (keep && expanded) {
+    keep.id = expanded.id;
+    keep.dataset.slot = expanded.dataset.slot;
+    expanded.replaceWith(keep);
+    focused?.focus({ preventScroll:true });
+    updateInlineAssets(keep, shown[expanded.dataset.slot], keep._practice);
+  } else if (expanded) {
+    mountInlineAdvisor(expanded, shown[expanded.dataset.slot]);
+  } else {
+    list.style.removeProperty("--field-expand-space");
+  }
   watchSearchDetails(shown);
 
   $("more").hidden = shown.length >= matched.length;
@@ -320,8 +338,7 @@ function contactRowHtml(r, i){
       : "EIC account book on file"}">${
       assetTotal > 0 ? esc(money(assetTotal)) : "EIC book"}</span>` : "",
     isRanked(r) ? `<span class="badge rank" title="Barron's or Forbes ranked${rankedYear(r) ? `; latest recognition ${esc(rankedYear(r))}` : ''}">&#9733;${rankedYear(r) ? ` ${esc(rankedYear(r))}` : ''}</span>` : "",
-    // Swiping a row queues it, so the row has to be able to say it is queued.
-    Dial.inQueue(r[COL.crd]) ? `<span class="badge queued" title="In the active list">&#10003; In list</span>` : "",
+    activeListBadge(r[COL.crd]),
   ].join("");
   const sub = [r[COL.title], r[COL.firm]].filter(Boolean).map(esc).join(" &middot; ");
   const location = [r[COL.city], r[COL.state]].filter(Boolean).join(", ");
@@ -341,18 +358,142 @@ function contactRowHtml(r, i){
     : `<a class="mail" href="mailto:${esc(r[COL.email])}"
          title="Opens outside the app; nothing is logged and app suppression controls do not apply"
          aria-label="Open a raw email to ${name}">${FIELD_MAIL_ICON}</a>`;
+  const expanded = expandedAdvisorCrd === String(r[COL.crd]);
+  const detailId = `fieldAdvisorDetail-${i}`;
   return `
-    <button type="button" class="who" data-open="${i}">
-      <span class="nm">${name}</span>
-      ${sub ? `<span class="sub">${sub}</span>` : ""}
-      ${where ? `<span class="dist">${where}</span>` : ""}
-    </button>
-    ${fieldPersonActionButton(r[COL.crd], r[COL.name])}
-    <div class="contact-bottom">
-      <div class="contact-badges">${badges}</div>
-      <div class="acts">${tel}${mail}</div>
+    <div class="field-advisor-summary">
+      <div class="field-advisor-header">
+        <button type="button" class="who" data-open="${i}" aria-expanded="${expanded}" aria-controls="${detailId}">
+          <span class="nm" title="${name}">${name}</span>
+          ${sub ? `<span class="sub" title="${sub}">${sub}</span>` : ""}
+          ${where ? `<span class="dist" title="${where}">${where}</span>` : ""}
+        </button>
+        <div class="field-row-actions">
+          <button type="button" class="field-row-chevron" data-expand-advisor="${i}"
+            aria-label="${expanded ? "Collapse" : "Expand"} ${name}" aria-expanded="${expanded}" aria-controls="${detailId}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+          </button>
+          ${fieldPersonActionButton(r[COL.crd], r[COL.name])}
+        </div>
+      </div>
+      <div class="contact-bottom">
+        <div class="contact-badges">${badges}</div>
+        <div class="acts">${tel}${mail}</div>
+      </div>
     </div>
+    <div class="field-advisor-detail" id="${detailId}" data-slot="${i}" data-crd="${esc(r[COL.crd])}"${expanded ? "" : " hidden"}></div>
   `;
+}
+
+function activeListBadge(crd) {
+  if (!Dial.inQueue(crd)) return "";
+  const name = esc(Dial.state.listName || "Call list");
+  return `<span class="badge queued" title="In ${name}" role="img" aria-label="In ${name}">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg><span>${name}</span></span>`;
+}
+
+function refreshFinderMembership() {
+  const list = $("list");
+  for (const [i,row] of (list._shown || []).entries()) {
+    const badges = list.children[i]?.querySelector(".contact-badges");
+    if (!badges) continue;
+    const badge = badges.querySelector(".queued");
+    const next = activeListBadge(row[COL.crd]);
+    if (badge?.getAttribute("aria-label") === (next ? "In " + (Dial.state.listName || "Call list") : undefined)) continue;
+    badge?.remove();
+    if (next) badges.insertAdjacentHTML("beforeend", next);
+  }
+}
+
+function updateInlineAssets(detail, row, practice) {
+  const slot = detail.querySelector("[data-inline-assets]");
+  if (slot) {
+    const assets = withEic(row, practice, true);
+    slot.innerHTML = assets;
+    slot.hidden = !assets;
+  }
+}
+
+function mountInlineAdvisor(detail, row) {
+  if (row.remoteCell) {
+    detail.innerHTML = '<p class="field-detail-status" role="status">Loading advisor details…</p>';
+    return;
+  }
+  const teamName = row[COL.team];
+  const contactLine = fieldContactLine(row);
+  const neighbors = [...new Map(sameBuilding(row).map(person => [person[COL.crd], person])).values()];
+  const divider = '<div class="field-inline-divider" aria-hidden="true"></div>';
+  detail.innerHTML = `${divider}${contactLine ? `<div class="field-inline-contact">${contactLine}</div>` : ""}
+  ${neighbors.length ? `<button type="button" class="field-inline-building" aria-haspopup="dialog">
+    ${neighbors.length} other advisor${neighbors.length === 1 ? "" : "s"} in this building <span aria-hidden="true">&rsaquo;</span>
+  </button>` : ""}
+  ${teamName ? `<div class="field-inline-team">
+    <span>Team</span><button type="button" data-inline-team>${esc(teamName)} <span aria-hidden="true">›</span></button>
+  </div>` : ""}<div data-inline-assets></div>${divider}${ContactActivityView.slot}`;
+  const building = detail.querySelector(".field-inline-building");
+  building?.addEventListener("click", () => {
+    const dialog = fieldContactDialog("Other advisors in this building", building);
+    dialog.querySelector(".act-dialog-body").innerHTML = `<ul class="field-building-roster">${neighbors
+      .sort((a,b) => a[COL.name].localeCompare(b[COL.name])).map(person => {
+        const info = [person[COL.title], person[COL.firm]].filter(Boolean).map(esc).join(" &middot; ");
+        return `<li><b>${esc(person[COL.name])}</b>${info ? `<small>${info}</small>` : ""}</li>`;
+      }).join("")}</ul>`;
+  });
+  updateInlineAssets(detail,row);
+  const host = detail.querySelector("[data-contact-activity]");
+  const crd = row[COL.crd];
+  ContactActivityView.mount(host, { inline:true, crd, name:row[COL.name], email:row[COL.email],
+    usedName:row[COL.sal], phone:row[COL.phone] || row[COL.mobile],
+    reviewOwner:ContactActivityView.ownerEmail(row[COL.owner],TERR), teamName,
+    confirmDnc: card => Dial.confirmGrave("do-not-call",{ name:card.name, unconfirmed:row[COL.tier] === "review" }),
+  });
+  if (row[COL.team_key]) practicesFor(row[COL.state]).then(all => {
+    const practice = all[row[COL.team_key]];
+    if (!practice || !host.isConnected) return;
+    detail._practice = practice;
+    updateInlineAssets(detail,row,practice);
+    ContactActivityView.setTeam(host, (practice.m || [])
+      .filter(([id]) => String(id) !== String(crd)).map(([id,name]) => ({
+        kind:"contact", id:String(id), name:name || "CRD " + id, email:rowByCrd(id)?.[COL.email] || "",
+        subtitle:rowByCrd(id)?.[COL.title] || rowByCrd(id)?.[COL.firm] || row[COL.firm],
+      })));
+  });
+}
+
+function setAdvisorExpanded(item, row, expand, scroll = true) {
+  const list = $("list");
+  const previous = list.querySelector(".field-advisor-detail:not([hidden])");
+  if (previous) {
+    const header = previous.parentElement;
+    header.querySelector(".who").setAttribute("aria-expanded","false");
+    const chevron = header.querySelector(".field-row-chevron");
+    const old = list._shown[Number(header.querySelector(".who").dataset.open)];
+    chevron.setAttribute("aria-expanded","false");
+    chevron.setAttribute("aria-label","Expand " + old[COL.name]);
+    previous.hidden = true;
+    previous.replaceChildren();
+    delete previous._practice;
+  }
+  expandedAdvisorCrd = expand ? String(row[COL.crd]) : "";
+  list.style.removeProperty("--field-expand-space");
+  if (!expand) return;
+  const detail = item.querySelector(".field-advisor-detail");
+  detail.hidden = false;
+  item.querySelector(".who").setAttribute("aria-expanded","true");
+  const chevron = item.querySelector(".field-row-chevron");
+  chevron.setAttribute("aria-expanded","true");
+  chevron.setAttribute("aria-label","Collapse " + row[COL.name]);
+  mountInlineAdvisor(detail,row);
+  if (scroll) {
+    const top = window.scrollY + item.getBoundingClientRect().top;
+    const bodyEnd = window.scrollY + document.body.getBoundingClientRect().bottom;
+    const space = Math.max(0, Math.ceil(top + window.innerHeight - bodyEnd));
+    if (space) list.style.setProperty("--field-expand-space",space + "px");
+    if (finderControls.contains(document.activeElement)) document.activeElement.blur();
+    finderControls.classList.add("field-finder-hidden");
+    window.scrollTo({ top, behavior:"instant" });
+    finderScrollReference = Math.max(0, window.scrollY);
+  }
 }
 
 function watchSearchDetails(shown){
@@ -378,7 +519,13 @@ function watchSearchDetails(shown){
         // or replace a list picker's trigger while the picker is open.
         target.querySelector(".who").replaceChildren(...fresh.querySelector(".who").children);
         target.querySelector(".contact-bottom").replaceWith(fresh.querySelector(".contact-bottom"));
-      }).catch(() => {}); // The hit still opens and can retry its detail lookup.
+        if (expandedAdvisorCrd === String(full[COL.crd])) {
+          mountInlineAdvisor(target.querySelector(".field-advisor-detail"), full);
+        }
+      }).catch(() => {
+        if (target.isConnected && expandedAdvisorCrd === String(row[COL.crd]))
+          target.querySelector(".field-advisor-detail").textContent = "Advisor details are unavailable.";
+      });
     }
   }, { rootMargin: "200px 0px" });
   searchDetailsObserver = observer;
@@ -445,7 +592,7 @@ function teammateHtml(rec, selfCrd){
       <ul>${website}${items}</ul></details>`;
 }
 
-function withEic(r, practice) {
+function withEic(r, practice, compact = false) {
   const b = bookFor(r[COL.crd]);
   const ids = (practice?.m || []).map(([id])=>String(id));
   const team = ids.length > 1 ? AssetProductFilters.totals(BOOK, [...ids,r[COL.crd]]) : null;
@@ -455,11 +602,11 @@ function withEic(r, practice) {
     + (b.sh ? " ? " + b.sh + " shared with teammates" : "")
     + (b.t === "high" ? " ? inferred ACT economic link" : b.t === "review" ? " ? Unconfirmed identity match" : "")
     : "No linked EIC accounts";
-  if (!b && !team) return "";
-  const rows = team ? [{ label:"TEAM", book:team, total:team.total,
+  if (!compact && !b && !team) return "";
+  const rows = team && (!compact || team.total > 0) ? [{ label:"TEAM", book:team, total:team.total,
     detail:team.accounts + " accounts across " + team.holders + " members · shared accounts counted once" }] : [];
   rows.push({ label:"INDIV.", book:b || {}, total, detail });
-  return ContactActivityView.assets(rows, money);
+  return ContactActivityView.assets(rows, money, compact);
 }
 
 // Whose patch this advisor sits in. NOT a claim that a relationship exists --
@@ -484,11 +631,29 @@ function fieldPhoneDisplay(value) {
   return local ? `(${local[1]}) ${local[2]}-${local[3]}${local[4] ? " ext. " + local[4] : ""}` : phone;
 }
 
+function fieldContactLine(r) {
+  const phone = r[COL.phone] || r[COL.mobile];
+  const phoneDisplay = esc(fieldPhoneDisplay(r[COL.phone_pretty] || phone));
+  const tel = r[COL.tier] === "review" ? "" : Dial.telHref(r[COL.crd], phone);
+  const number = tel ? `<a class="sheet-tel" href="${esc(tel)}" data-call="${esc(r[COL.crd])}">${phoneDisplay}</a>`
+    : phoneDisplay;
+  const phoneLabel = r[COL.phone] ? (isDirect(r) ? "direct line" : "office") : "mobile";
+  return [phoneDisplay ? `<span class="field-sheet-phone">${number}
+    <span>${phoneLabel}</span></span>` : "",
+    r[COL.email] ? `<a class="sheet-mailto" href="mailto:${esc(r[COL.email])}"
+      title="Opens outside the app; nothing is logged and app suppression controls do not apply">${esc(r[COL.email])}</a>` : ""].join("");
+}
+
+function fieldWorkingAddress(r) {
+  const cityState = [r[COL.city], r[COL.state]].filter(Boolean).join(", ");
+  const [street, , zip] = String(r[COL.office] || "").split("|");
+  return r[COL.working_address] || [street, [cityState, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+}
+
 function openSheet(r){
   const dist = HERE ? `${milesBetween(HERE.lat, HERE.lon, r).toFixed(1)} mi` : "";
   const cityState = [r[COL.city], r[COL.state]].filter(Boolean).join(", ");
-  const [street, , zip] = String(r[COL.office] || "").split("|");
-  const address = r[COL.working_address] || [street, [cityState, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  const address = fieldWorkingAddress(r);
   const row = (lab, val) => val
     ? `<p class="sheet-row"><span class="sheet-lab">${lab}</span> ${esc(val)}</p>` : "";
   const owned = r[COL.owner] ? `<p class="ca-owner">&#9679; EIC relationship &mdash; owned by ${esc(r[COL.owner])}</p>` : "";
@@ -521,13 +686,7 @@ function openSheet(r){
   const profile = String(r[COL.linkedin] || "");
   const linkedIn = /^https:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[a-z0-9_%.-]+(?:[/?#]|$)/i.test(profile)
     ? `<a class="sheet-linkedin" href="${esc(profile)}" target="_blank" rel="noopener noreferrer">LinkedIn</a>` : "";
-  const phoneDisplay = fieldPhoneDisplay(r[COL.phone_pretty] || r[COL.phone] || r[COL.mobile]);
-  const phoneLabel = r[COL.phone] ? (isDirect(r) ? "direct line" : "office") : "mobile";
-  const contactLine = [phoneDisplay ? `<span class="field-sheet-phone">${esc(phoneDisplay)}
-    <span>${phoneLabel}</span></span>` : "",
-    r[COL.email] ? `<a class="sheet-mailto" href="mailto:${esc(r[COL.email])}"
-      title="Opens outside the app; nothing is logged and app suppression controls do not apply">${esc(r[COL.email])}</a>` : "",
-    linkedIn].join("");
+  const contactLine = fieldContactLine(r) + linkedIn;
   const queued = Dial.inQueue(r[COL.crd]);
   const queueBtn = dnc || unconfirmed ? "" : `<button class="ghost" data-queue="${esc(r[COL.crd])}">`
       + `${queued ? "&#10003; On call list" : "&#43; Call list"}</button>`;
@@ -789,7 +948,7 @@ window.AdvisorEmailData = {
     }
     out.eligibilitySummary = { selected:savedList.items.length, included:out.length,
       excluded:excludedContacts.length, excludedContacts };
-    if (savedList.id) out.sourceList = { id:savedList.id, name:savedList.name };
+    if (savedList.id) out.sourceList = { id:savedList.id, name:savedList.name, size:savedList.items.length };
     return out;
   },
 };
@@ -848,12 +1007,140 @@ let listsOpen = false;             // the full list-management sheet
 let fieldList = null;
 let fieldListQuery = "";
 let fieldListType = "all";
+let fieldListSort = "recent";
+let fieldListOutreach = {};
+let fieldListOutreachRequest = 0;
 let fieldMemberQuery = "";
 let fieldListScroll = 0;
 let fieldListReturn = "";
 let fieldListRequest = 0;
 let fieldListsError = "";
-let listsReturnFocus = null;
+let fieldSection = "advisors";
+let fieldHistoryFilter = "all";
+let fieldHistoryShowDiscarded = false;
+const fieldBatchStatus = {
+  editing:"In review", reviewed:"In review", drafts_ready:"Outlook drafts", scheduled:"Scheduled",
+  schedule_held:"On hold", sending:"Sending", completed:"Completed", partial_failure:"Partial failure",
+  paused:"Paused", canceled:"Discarded", action_required:"Needs attention",
+};
+let fieldHistoryEvents = [];
+let fieldHistoryDays = 30;
+let fieldHistoryEmailUnavailable = false;
+let fieldHistoryActivityUnavailable = false;
+let fieldHistoryStatus = "";
+
+function selectFieldSection(section) {
+  fieldSection = section;
+  listsOpen = section === "lists";
+  $("lists").hidden = !listsOpen;
+  $("fieldHistory").hidden = section !== "history";
+  $("fieldAdvisors").inert = section !== "advisors";
+  document.body.dataset.fieldSection = section;
+  document.querySelectorAll("[data-field-tab]").forEach(tab => {
+    if (tab.dataset.fieldTab === section) tab.setAttribute("aria-current","page");
+    else tab.removeAttribute("aria-current");
+  });
+}
+
+const historyTypes = { all:"All", call:"Calls", meeting:"Meetings", email:"Emails" };
+const historyTypeNames = { call:"Call", meeting:"Meeting", email:"Email" };
+const historyDate = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric"});
+const historyDateWithYear = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",year:"numeric"});
+const fieldCalendarIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>';
+const fieldSearchIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>';
+const fieldActiveIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>';
+const fieldBookmarkIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg>';
+const fieldFilterIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></svg>';
+
+function drawFieldHistory() {
+  const host = $("fieldHistoryEvents");
+  const today = new Date();
+  today.setHours(0,0,0,0);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const since = new Date(today);
+  since.setDate(today.getDate() - fieldHistoryDays + 1);
+  const query = $("fieldHistorySearch").value.trim().toLowerCase();
+  const counts = { all:0, call:0, meeting:0, email:0 };
+  const groups = new Map();
+  for (const row of fieldHistoryEvents) {
+    const date = new Date(row.at);
+    const type = historyTypeNames[row.kind];
+    const batchStatus = fieldBatchStatus[row.status] || "Email batch";
+    if (!type || !Number.isFinite(+date) || date < since || (row.status === "canceled" && !fieldHistoryShowDiscarded) ||
+        (query && ![row.name,type,row.note,row.label,row.batchId ? batchStatus : ""].some(value => String(value || "").toLowerCase().includes(query)))) continue;
+    counts.all++;
+    counts[row.kind]++;
+    if (fieldHistoryFilter !== "all" && fieldHistoryFilter !== row.kind) continue;
+    const stamp = (date.getFullYear() === today.getFullYear() ? historyDate : historyDateWithYear).format(date);
+    const heading = date >= today ? "Today" : date >= yesterday ? "Yesterday" : stamp;
+    if (!groups.has(heading)) groups.set(heading,[]);
+    const icon = row.kind === "call" ? FIELD_PHONE_ICON : row.kind === "email" ? FIELD_MAIL_ICON : fieldCalendarIcon;
+    if (row.batchId) {
+      groups.get(heading).push(`<li class="lists-row"><button type="button" class="field-history-batch"
+        data-email="open-batch" data-id="${esc(row.batchId)}">
+        <span class="field-history-icon is-mail">${icon}</span>
+        <span class="field-history-copy"><b>${esc(row.name)}</b>
+          <small>${esc(batchStatus)} &middot; ${row.sent || 0}/${row.recipients || 0} sent</small></span>
+        <time datetime="${esc(row.at)}">${esc(stamp)}</time></button></li>`);
+      continue;
+    }
+    groups.get(heading).push(`<li class="lists-row"><details class="field-history-entry">
+      <summary><span class="field-history-icon${row.kind === "email" ? " is-mail" : ""}">${icon}</span>
+        <div class="field-history-copy"><div><b>${esc(row.name || type)}</b> <span>· ${type}</span></div>
+          ${row.note ? `<small>${esc(row.note)}</small>` : ""}</div>
+        <time datetime="${esc(row.at)}">${esc(stamp)}</time></summary>
+      <p>${esc(row.note || "No note recorded.")}</p></details></li>`);
+  }
+  for (const button of $("fieldHistory").querySelectorAll("[data-history-filter]")) {
+    const kind = button.dataset.historyFilter;
+    button.setAttribute("aria-pressed", String(kind === fieldHistoryFilter));
+    button.innerHTML = `${historyTypes[kind]} <span>${counts[kind]}</span>`;
+  }
+  const count = counts[fieldHistoryFilter];
+  const noun = fieldHistoryFilter === "email" ? "email batch" : "item";
+  $("fieldHistoryDiscarded").hidden = !["all", "email"].includes(fieldHistoryFilter);
+  $("fieldHistoryContext").innerHTML = `<b>Last ${fieldHistoryDays} days</b> · ${count} ${noun}${count === 1 ? "" : "s"}`;
+  const unavailable = fieldHistoryFilter === "all" ? fieldHistoryActivityUnavailable || fieldHistoryEmailUnavailable
+    : fieldHistoryFilter === "email" ? fieldHistoryEmailUnavailable : fieldHistoryActivityUnavailable;
+  if (fieldHistoryStatus || (unavailable && !count)) {
+    const error = fieldHistoryStatus.startsWith("Could") || unavailable;
+    host.innerHTML = `<p class="field-screen-status">${esc(fieldHistoryStatus || "Couldn’t load activity.")} ${error ?
+      '<button type="button" id="fieldHistoryRetry">Try again</button>' : ""}</p>`;
+  } else if (count) {
+    host.innerHTML = Array.from(groups, ([day,rows]) =>
+      `<section class="field-history-day"><h3>${esc(day)}</h3><ul class="lists-ul">${rows.join("")}</ul></section>`).join("")
+      + (fieldHistoryFilter === "all" && (fieldHistoryEmailUnavailable || fieldHistoryActivityUnavailable)
+        ? '<p class="field-screen-status">Some activity is unavailable. <button type="button" id="fieldHistoryRetry">Try again</button></p>' : "");
+  } else {
+    const empty = query ? "No matching activity" : `No ${fieldHistoryFilter === "email" ? "email batches" : "activity"} in the last ${fieldHistoryDays} days`;
+    host.innerHTML = `<div class="field-history-empty">${fieldHistoryFilter === "email" ? FIELD_MAIL_ICON : fieldCalendarIcon}
+      <p>${esc(empty)}</p><button class="field-tab-link" type="button" data-field-show-dates>Change date range</button></div>`;
+  }
+}
+
+async function loadFieldActivity() {
+  fieldHistoryStatus = "Loading activity…";
+  drawFieldHistory();
+  try {
+    const response = await fetch("/api/log?field_history=1&batch_emails=1", { cache:"no-store" });
+    if (!response.ok) throw new Error("Activity unavailable");
+    const data = await response.json();
+    fieldHistoryEvents = (data.events || []).sort((a,b) => Date.parse(b.at) - Date.parse(a.at));
+    fieldHistoryEmailUnavailable = !!data.emailUnavailable;
+    fieldHistoryActivityUnavailable = !!data.activityUnavailable;
+    fieldHistoryStatus = "";
+  } catch {
+    fieldHistoryStatus = "Couldn’t load activity.";
+  }
+  drawFieldHistory();
+}
+
+function openFieldHistory() {
+  selectFieldSection("history");
+  $("fieldHistoryTitle").focus({preventScroll:true});
+  loadFieldActivity();
+}
 let savedAudiences = [];           // summaries only; fetched when Lists is opened
 let audiencesLoading = false;      // never part of field startup or nearby search
 let audiencesLoaded = false;
@@ -897,8 +1184,7 @@ function sinceText(iso){
 
 /* ---------- list management ---------------------------------------------- */
 function fieldListHeader(title){
-  return `<button type="button" id="listsClose" aria-label="Close">&times;</button>
-    <h2 id="listsTitle" tabindex="-1">${esc(title)}</h2>`;
+  return `<h2 id="listsTitle" tabindex="-1">${esc(title)}</h2>`;
 }
 function fieldListNotice(){
   return `<p id="fieldListNotice" class="lists-error" role="status"${fieldListsError ? "" : " hidden"}>${esc(fieldListsError)}</p>`;
@@ -920,6 +1206,7 @@ function renderListEdit(){
     <div class="field-list-toolbar">
       <button type="button" data-lists="${list.smart ? "flag-call" : "call"}" data-id="${esc(list.id || "")}" data-kind="${esc(list.smart || "")}"${disabled}>Start calling</button>
       <button type="button" data-lists="email"${disabled}>Prepare email</button>
+      <button type="button" data-lists="activate">Make active</button>
       ${list.smart ? "" : `<details class="field-list-options"><summary aria-label="List actions">⋯</summary>
         <div class="field-list-toolbar">
           <button type="button" data-lists="rename">Rename</button>
@@ -927,7 +1214,10 @@ function renderListEdit(){
           <button type="button" class="grave" data-lists="drop">Delete list</button>
         </div></details>`}
     </div>
-    <input type="search" id="fieldMemberSearch" value="${esc(fieldMemberQuery)}" placeholder="Search members" aria-label="Search members">
+    <div class="field-list-member-tools">
+      <input type="search" id="fieldMemberSearch" value="${esc(fieldMemberQuery)}" placeholder="Search members" aria-label="Search members">
+      ${list.smart ? "" : '<button type="button" data-ledit="add">Add people</button>'}
+    </div>
     ${fieldListNotice()}
     <div id="fieldMemberRows"></div>`;
   renderFieldMemberRows();
@@ -944,7 +1234,7 @@ function renderFieldMemberRows(){
       ${fieldPersonActionButton(it.crd, it.name || "Unnamed")}
       ${fieldList.smart ? "" : `<button type="button" class="field-list-remove" data-ledit="drop" data-crd="${esc(it.crd)}" aria-label="Remove ${esc(it.name || "contact")}">Remove</button>`}
     </li>`).join("")}</ul>` : `<p class="lists-none">${fieldList.items.length ? "No members match your search." : "This list has no members yet."}</p>`;
-  if (host.firstElementChild) host.firstElementChild.scrollTop = fieldListScroll;
+  $("lists").scrollTop = fieldListScroll;
 }
 async function selectFieldList(id){
   const request = ++fieldListRequest;
@@ -960,7 +1250,7 @@ async function selectFieldList(id){
 async function openFieldListMember(crd){
   const item = fieldList.items.find(row => String(row.crd) === crd);
   if (!item) return;
-  fieldListScroll = $("fieldMemberRows")?.firstElementChild?.scrollTop || 0;
+  fieldListScroll = $("lists").scrollTop;
   if (ActAddresses.isContactKey(crd)) {
     await ActAddresses.openByKey(crd);
     return;
@@ -968,8 +1258,6 @@ async function openFieldListMember(crd){
   const row = rowByCrd(crd) || await locateFlagged(crd, item.name);
   if (!row) throw new Error("This advisor's contact card is unavailable.");
   fieldListReturn = crd;
-  listsOpen = false;
-  renderLists();
   openSheet(row);
 }
 
@@ -1025,14 +1313,22 @@ function renderLists(){
   el.hidden = !listsOpen;
   if (!listsOpen) return;
   if (fieldList) return renderListEdit();
-  $("listsInner").innerHTML = fieldListHeader("Lists") + `
-    <div class="field-list-toolbar"><button type="button" data-lists="new">New list</button></div>
-    <div class="field-list-toolbar">
-      <input type="search" id="fieldListsSearch" value="${esc(fieldListQuery)}" placeholder="Search lists" aria-label="Search lists">
-      <select id="fieldListsType" aria-label="List type">
-        ${[["all","All types"],["list","Lists"],["smart","Smart views"],["filter","Saved filters"]]
-          .map(([value,label]) => `<option value="${value}"${value === fieldListType ? " selected" : ""}>${label}</option>`).join("")}
-      </select>
+  $("listsInner").innerHTML = `
+    <h2 id="listsTitle" class="field-sr" tabindex="-1">Lists</h2>
+    <div class="field-tab-top">
+      <div class="field-search">${fieldSearchIcon}
+        <input type="search" id="fieldListsSearch" value="${esc(fieldListQuery)}" placeholder="Search lists" aria-label="Search lists" autocomplete="off">
+      </div>
+      <button type="button" class="field-tab-icon" data-lists="new" aria-label="New list">+</button>
+    </div>
+    <div id="fieldListsType" class="field-joined" role="group" aria-label="List type">
+      ${[["all","All"],["list","Lists"],["smart","Smart views"]].map(([key,label]) =>
+        `<button type="button" data-field-list-type="${key}" aria-pressed="${key === fieldListType}">${label}</button>`).join("")}
+    </div>
+    <div class="field-tab-context"><b id="fieldListCount"></b>
+      <label class="field-sort"><span>Sort:</span>
+        <select id="fieldListSort" aria-label="Sort lists">${[["recent","Recent"],["name","Name"],["count","Contacts"]].map(([key,label]) =>
+          `<option value="${key}"${key === fieldListSort ? " selected" : ""}>${label}</option>`).join("")}</select><span aria-hidden="true">▾</span></label>
     </div>
     ${fieldListNotice()}<div id="fieldDirectoryRows"></div>`;
   renderFieldDirectoryRows();
@@ -1041,26 +1337,66 @@ function renderFieldDirectoryRows(){
   const host = $("fieldDirectoryRows");
   if (!host || !listsOpen || fieldList) return;
   const entries = (Dial.state.lists || []).filter(list => !standingKindOf(list.id)).map(list => ({
-    id:list.id, name:list.name, type:"list", action:"view", subtitle:`List · ${list.count} contacts${list.id === Dial.state.listId ? " · Call queue" : ""}`,
+    id:list.id, name:list.name, type:"list", action:"view", subtitle:"List", count:list.count,
+    at:list.updatedUtc, active:list.id === Dial.state.listId,
   }));
-  for (const [kind, , label] of FLAG_SETS)
-    entries.push({ id:kind, name:label, type:"smart", action:"smart", subtitle:`Smart view · ${flaggedField(kind).length} contacts` });
+  for (const [kind, {label}] of Object.entries(FIELD_ROLE_META))
+    entries.push({ id:kind, name:label, type:"smart", action:"smart", subtitle:"Smart view · updates automatically",
+      count:flaggedField(kind).length, active:standingKindOf(Dial.state.listId) === kind });
   for (const a of savedAudiences)
-    entries.push({ id:a.id, name:a.name, type:"filter", subtitle:`Saved filter · ${a.scope}` });
+    entries.push({ id:a.id, name:a.name, type:"filter", subtitle:"Saved filter", count:a.count, at:a.updatedUtc });
   const q = fieldListQuery.trim().toLowerCase();
+  const compare = {
+    recent:(a,b) => String(b.at || "").localeCompare(String(a.at || "")),
+    name:(a,b) => a.name.localeCompare(b.name,undefined,{sensitivity:"base"}),
+    count:(a,b) => (b.count ?? -1) - (a.count ?? -1),
+  }[fieldListSort];
   const rows = entries.filter(row => (fieldListType === "all" || row.type === fieldListType)
-    && row.name.toLowerCase().includes(q));
-  host.innerHTML = (rows.length ? `<ul class="lists-ul">${rows.map(row => `<li class="lists-row">${row.type === "filter"
-    ? `<a class="field-list-open" href="index.html?audience=${encodeURIComponent(row.id)}#audience">
-      <b>${esc(row.name)}</b><small>${esc(row.subtitle)} · Open in full map</small></a>`
-    : `<button type="button" class="field-list-open" data-lists="${row.action}" data-id="${esc(row.id)}">
-      <b>${esc(row.name)}</b><small>${esc(row.subtitle)}</small></button>`}</li>`).join("")}</ul>`
-    : `<p class="lists-none">${q ? "No lists match your search." : "No lists in this view."}</p>`)
-    + (["all","filter"].includes(fieldListType) ? (audiencesLoading
-      ? '<p class="lists-none" role="status">Loading saved filters…</p>' : audiencesError
-      ? `<p class="lists-error" role="status">${esc(audiencesError)} <button type="button" data-audiences-retry>Try again</button></p>` : "") : "");
+    && row.name.toLowerCase().includes(q))
+    .sort((a,b) => Number(Boolean(b.active)) - Number(Boolean(a.active)) || compare(a,b));
+  $("fieldListCount").textContent = rows.length + (rows.length === 1 ? " list" : " lists");
+  for (const button of $("fieldListsType").querySelectorAll("button"))
+    button.setAttribute("aria-pressed", String(button.dataset.fieldListType === fieldListType));
+  host.innerHTML = (rows.length ? `<ul class="lists-ul">${rows.map(row => {
+    const icon = row.type === "list" ? fieldBookmarkIcon : row.type === "smart"
+      ? `<svg viewBox="0 0 24 24" aria-hidden="true">${FIELD_ROLE_META[row.id].icon}</svg>`
+      : fieldFilterIcon;
+    const content = `<span class="field-list-icon ${row.type === "list" ? "is-bookmark" : ""}">${icon}</span>
+      <span class="field-list-copy"><span><b>${esc(row.name)}</b> ${row.active ? '<span class="queued field-list-active">✓ Active</span>' : ""}</span>
+      <small>${row.subtitle}</small></span>
+      <span class="field-list-size">${row.count ?? ""}</span><span class="field-list-arrow" aria-hidden="true">›</span>`;
+    if (row.type === "filter") return `<li class="lists-row">
+      <a class="field-list-open field-directory-row" href="index.html?audience=${encodeURIComponent(row.id)}#audience">${content}</a></li>`;
+    const kind = row.type === "smart" ? esc(row.id) : "";
+    const target = `data-directory-action data-id="${esc(row.id)}" data-kind="${kind}"`;
+    const noContacts = row.count ? "" : " disabled";
+    return `<li class="lists-row">
+      <button type="button" class="field-list-open field-directory-row" data-lists="${row.action}"
+        data-id="${esc(row.id)}">${content}</button>
+      ${row.type === "list" ? fieldOutreachPreview(row.id) : ""}
+      <div class="field-directory-actions" role="group" aria-label="Actions for ${esc(row.name)}">
+        <button type="button" data-lists="${kind ? "flag-call" : "call"}" ${target}${noContacts}>${FIELD_PHONE_ICON} Call</button>
+        <button type="button" data-lists="email" ${target}${noContacts}>${FIELD_MAIL_ICON} Email</button>
+        <button type="button" data-lists="activate" ${target}${row.active ? " disabled" : ""}>
+          ${row.active ? fieldActiveIcon : fieldBookmarkIcon} ${row.active ? "Active" : "Make active"}</button>
+      </div></li>`;
+  }).join("")}</ul>` : `<p class="field-screen-status">${q ? "No lists match your search." : "No lists in this view."}</p>`)
+    + (fieldListType === "all" && audiencesError
+      ? `<p class="lists-error" role="status">${esc(audiencesError)} <button type="button" data-audiences-retry>Try again</button></p>` : "");
 }
+
+async function activateFieldList(id, smart) {
+  try {
+    if (!await Dial.confirmCallSwitch(smart ? (Dial.state.lists.find(list => standingKindOf(list.id) === id)?.id || ROLE_LIST_IDS[id]) : id)) return;
+    if (smart) await openFlagListField(id);
+    else if (id !== Dial.state.listId) await Dial.openList(id);
+    renderDial();
+    renderFieldDirectoryRows();
+  } catch (error) { reportFieldListError(error); }
+}
+
 document.addEventListener("input", event => {
+  if (event.target.id === "fieldHistorySearch") drawFieldHistory();
   if (event.target.id === "fieldListsSearch") {
     fieldListQuery = event.target.value;
     renderFieldDirectoryRows();
@@ -1071,8 +1407,8 @@ document.addEventListener("input", event => {
   }
 });
 document.addEventListener("change", event => {
-  if (event.target.id !== "fieldListsType") return;
-  fieldListType = event.target.value;
+  if (event.target.id !== "fieldListSort") return;
+  fieldListSort = event.target.value;
   renderFieldDirectoryRows();
 });
 
@@ -1151,6 +1487,108 @@ function fieldPersonActionButton(crd, name, text = "&hellip;"){
     aria-label="Label or add ${esc(name || "this person")} to a list">${text}</button>`;
 }
 
+function openFieldAddPeople(list, opener) {
+  const dialog = fieldContactDialog("Add people to " + list.name, opener);
+  dialog.classList.add("field-add-dialog");
+  const body = dialog.querySelector(".act-dialog-body");
+  body.innerHTML = `<div class="field-tab-top"><div class="field-search">${fieldSearchIcon}
+      <input type="search" placeholder="Search advisors or ACT! contacts"
+        aria-label="Search advisors or ACT! contacts" autocomplete="off">
+    </div></div>
+    <p class="field-add-status" role="status">Type at least two letters to search.</p>
+    <div class="field-add-scroll"><div class="field-add-results" hidden>
+      <h4>Advisors</h4><div class="field-add-advisors"></div>
+    </div><div class="field-add-act" hidden></div></div>`;
+  const input = body.querySelector("input");
+  const status = body.querySelector("[role=status]");
+  const group = body.querySelector(".field-add-results");
+  const results = body.querySelector(".field-add-advisors");
+  const actResults = body.querySelector(".field-add-act");
+  let request = 0, timer, adding = false;
+  const members = new Set(list.items.map(item => String(item.crd)));
+  const add = async (item, button) => {
+    if (adding || members.has(String(item?.crd))) return;
+    if (!item || item.unconfirmed || Dial.isDnc(item.crd)) {
+      status.textContent = "This person can’t be added to the list.";
+      return;
+    }
+    adding = button.disabled = true;
+    try {
+      const saved = await Dial.addToList(list.id, item);
+      members.add(String(item.crd));
+      button.querySelector(".field-add-action").textContent = "Added";
+      status.textContent = `${item.name} is on ${list.name}.`;
+      if (fieldList?.id === list.id) {
+        fieldListScroll = $("lists").scrollTop;
+        fieldList = saved;
+        renderListEdit();
+      }
+      renderDial();
+    } catch (error) { button.disabled = false; status.textContent = error.message; }
+    finally { adding = false; }
+  };
+  input.addEventListener("input", () => {
+    const query = input.value.trim();
+    const current = ++request;
+    clearTimeout(timer);
+    group.hidden = true;
+    results.replaceChildren();
+    ActAddresses.searchInto(actResults, "");
+    if (query.length < 2) { status.textContent = "Type at least two letters to search."; return; }
+    status.textContent = "Searching…";
+    timer = setTimeout(async () => {
+      ActAddresses.searchInto(actResults, query, () => {
+        if (!actResults.hidden && status.textContent === "No matching advisors to add.") status.textContent = "";
+      }, () => {}, (contact, button) => {
+        add(ActAddresses.snapshot(contact), button);
+      }, contact => !members.has(String(contact.contactKey)));
+      try {
+        const people = (await searchFieldAttendees(query)).filter(person => !members.has(person.id));
+        if (!dialog.open || current !== request) return;
+        group.hidden = !people.length;
+        status.textContent = people.length || !actResults.hidden ? "" : "No matching advisors to add.";
+        for (const person of people) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "act-search-result";
+          button.innerHTML = `<span class="field-add-person"><b>${esc(person.name)}</b>
+            <small>${esc(person.subtitle)}</small></span><span class="field-add-action">Add</span>`;
+          button.addEventListener("click", async () => {
+            try {
+              const row = rowByCrd(person.id) || await locateFlagged(person.id, person.name);
+              await add(row && await snapshotForQueue(row), button);
+            } catch (error) { status.textContent = error.message; }
+          });
+          results.append(button);
+        }
+      } catch {
+        if (dialog.open && current === request) status.textContent = "Advisor search is unavailable. Try again.";
+      }
+    }, 180);
+  });
+  dialog.addEventListener("close", () => {
+    clearTimeout(timer);
+    ActAddresses.searchInto(actResults, "");
+    if (fieldList?.id === list.id) $("lists").querySelector('[data-ledit="add"]')?.focus();
+  }, {once:true});
+  input.focus();
+}
+
+function fieldContactDialog(name, opener) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "act-dialog";
+  dialog.setAttribute("aria-label",name);
+  dialog.innerHTML = `<header><h3>${esc(name)}</h3><form method="dialog">
+    <button type="submit" class="ask-btn">Close</button></form></header><div class="act-dialog-body"></div>`;
+  document.body.append(dialog);
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    opener?.focus({ preventScroll:true });
+  }, { once:true });
+  dialog.showModal();
+  return dialog;
+}
+
 let personActionBack = null;
 function closePersonActionsField(){
   if (!personActionBack) return;
@@ -1159,34 +1597,43 @@ function closePersonActionsField(){
   personActionBack = null;
   if (trigger && trigger.isConnected) {
     trigger.setAttribute("aria-expanded", "false");
-    trigger.focus();
+    trigger.focus({ preventScroll:true });
   }
 }
 
 function openPersonActionsField(trigger){
   closePersonActionsField();
   const crd = String(trigger.dataset.personActions || "");
-  const row = rowByCrd(crd);
-  const name = trigger.dataset.personName || (row && row[COL.name]) || `CRD ${crd}`;
-  // Standing role lists are projections of the toggles above, not ordinary
-  // destinations. Manually adding here would be silently undone on rebuild.
-  const lists = (Dial.state.lists || []).filter((list) => !standingKindOf(list.id));
+  const queryRow = trigger.closest("#list > li");
+  const row = queryRow ? $("list")._shown[Number(queryRow.querySelector(".who").dataset.open)] : rowByCrd(crd);
+  const name = trigger.dataset.personName || row?.[COL.name] || `CRD ${crd}`;
+  const lists = (Dial.state.lists || []).filter(list => !standingKindOf(list.id));
+  const choices = lists.length ? lists.map(list => `<button type="button" data-person-list="${esc(list.id)}"
+    data-person-crd="${esc(crd)}"><span>${esc(list.name)}</span><small>${Number(list.count) || 0}</small></button>`).join("")
+    : '<p class="lists-none">Create a call list first.</p>';
   const back = document.createElement("div");
   back.className = "person-action-back";
   back._trigger = trigger;
-  back.innerHTML = `<div class="person-action-dialog" role="dialog" aria-modal="true"
-      aria-labelledby="personActionTitle">
-    <div class="field-sheet-heading">
-      <h3 id="personActionTitle">${esc(name)}</h3>
-      <button type="button" class="field-sheet-close" data-person-close aria-label="Close list picker">&times;</button>
-    </div>
-    <p class="person-action-label">Sales roles</p>
-    <div class="person-action-roles">${flagMarksField(crd)}</div>
-    <p class="person-action-label">Add to a call list</p>
-    <div class="person-action-lists">${lists.length ? lists.map((list) =>
-      `<button type="button" data-person-list="${esc(list.id)}"
-        data-person-crd="${esc(crd)}"><span>${esc(list.name)}</span><small>${Number(list.count) || 0}</small></button>`).join("")
-      : `<p class="lists-none">Create a call list first.</p>`}</div>
+  back._row = row;
+  const actions = `<div class="person-action-lists field-overflow">
+    <button type="button" data-person-member${!Dial.state.ready || standingKindOf(Dial.state.listId) ? " disabled" : ""}>
+      <span>${Dial.inQueue(crd) ? "Remove from " : "Add to "}${esc(Dial.state.listName || "Call list")}</span></button>
+    <button type="button" data-person-choose aria-expanded="false">Choose list…</button>
+    <div class="person-action-lists" data-person-list-choices hidden>${choices}</div>
+    <button type="button" data-person-act>Open in ACT!</button>
+    <button type="button" data-flag="dd" data-advisor="${esc(crd)}" aria-pressed="${Dial.flaggedByMe(crd,"dd")}">Research</button>
+    <a href="https://adviserinfo.sec.gov/individual/summary/${encodeURIComponent(crd)}" target="_blank" rel="noopener noreferrer">Credentials</a>
+    <button type="button" data-flag="scheduler" data-advisor="${esc(crd)}" aria-pressed="${Dial.flaggedByMe(crd,"scheduler")}">Schedule</button>
+    <button type="button" data-person-copy="phone"${row?.[COL.phone] || row?.[COL.mobile] ? "" : " disabled"}>Copy phone</button>
+    <button type="button" data-person-copy="email"${row?.[COL.email] ? "" : " disabled"}>Copy email</button>
+  </div>`;
+  back.innerHTML = `<div class="person-action-dialog" role="dialog" aria-modal="true" aria-labelledby="personActionTitle">
+    <div class="field-sheet-heading"><h3 id="personActionTitle">${esc(name)}</h3>
+      <button type="button" class="field-sheet-close" data-person-close aria-label="Close list picker">&times;</button></div>
+    ${queryRow ? actions : `<p class="person-action-label">Sales roles</p>
+      <div class="person-action-roles">${flagMarksField(crd)}</div>
+      <p class="person-action-label">Add to a call list</p>
+      <div class="person-action-lists">${choices}</div>`}
     <p class="person-action-status" role="status"></p></div>`;
   personActionBack = back;
   trigger.setAttribute("aria-expanded", "true");
@@ -1195,29 +1642,12 @@ function openPersonActionsField(trigger){
 }
 
 document.addEventListener("keydown", (event) => {
-  if (!personActionBack && listsOpen && !event.target.closest("dialog[open]")) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      $("listsClose")?.click();
-      return;
-    }
-    if (event.key !== "Tab") return;
-    const focusable = [...$("lists").querySelectorAll(
-      'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled])')];
-    if (!focusable.length) return;
-    const first = focusable[0], last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault(); last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault(); first.focus();
-    }
-    return;
-  }
   if (!personActionBack) return;
   if (event.key === "Escape") return closePersonActionsField();
   if (event.key !== "Tab") return;
   const focusable = [...personActionBack.querySelectorAll(
-    'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled])')];
+    'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled])')]
+    .filter(element => !element.closest("[hidden]"));
   if (!focusable.length) return;
   const first = focusable[0], last = focusable[focusable.length - 1];
   if (event.shiftKey && document.activeElement === first) {
@@ -1241,17 +1671,65 @@ document.addEventListener("click", async (event) => {
     closePersonActionsField();
     return;
   }
+  const back = personActionBack;
+  const row = back._row;
+  const opener = back._trigger;
+  const status = back.querySelector(".person-action-status");
+  const command = event.target.closest("[data-person-member],[data-person-choose],[data-person-act],[data-person-copy]");
+  if (command) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (command.hasAttribute("data-person-choose")) {
+      const choices = back.querySelector("[data-person-list-choices]");
+      choices.hidden = !choices.hidden;
+      command.setAttribute("aria-expanded", String(!choices.hidden));
+      return;
+    }
+    if (command.hasAttribute("data-person-act")) {
+      closePersonActionsField();
+      const dialog = fieldContactDialog("ACT! contact · " + opener.dataset.personName, opener);
+      const id = opener.dataset.personActions;
+      const address = row ? fieldWorkingAddress(row) : "";
+      dialog.querySelector(".act-dialog-body").innerHTML = `${ActAddresses.badgeSlot(id)}${ActAddresses.slot(id)}
+        <section${address ? "" : " hidden"}><h4>Office address</h4><p data-field-working-address>${esc(address)}</p></section>
+        ${ActAddresses.officeSlot(id)}`;
+      return;
+    }
+    command.disabled = true;
+    try {
+      if (command.dataset.personCopy) {
+        const email = command.dataset.personCopy === "email";
+        const value = email ? row[COL.email] : fieldPhoneDisplay(row[COL.phone_pretty] || row[COL.phone] || row[COL.mobile]);
+        await navigator.clipboard.writeText(value);
+        status.textContent = email ? "Email copied." : "Phone copied.";
+      } else {
+        const id = opener.dataset.personActions;
+        const list = Dial.state.listId;
+        const onList = Dial.inQueue(id);
+        if (onList) await Dial.removeFromList(list,id);
+        else {
+          const item = row && await snapshotForQueue(row);
+          if (!item || item.unconfirmed || Dial.isDnc(id)) throw new Error("This advisor can’t be added to a call list.");
+          await Dial.addToList(list,item);
+        }
+        command.textContent = (Dial.inQueue(id) ? "Remove from " : "Add to ") + Dial.state.listName;
+        status.textContent = onList ? "Removed." : "Added.";
+        renderDial();
+      }
+    } catch (error) { status.textContent = error.message || "That action couldn’t be completed."; }
+    finally { command.disabled = false; }
+    return;
+  }
   const listButton = event.target.closest("[data-person-list]");
   if (!listButton) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  const status = personActionBack.querySelector(".person-action-status");
   listButton.disabled = true;
   if (status) status.textContent = "Adding...";
   try {
     const crd = listButton.dataset.personCrd;
     const row = rowByCrd(crd) || await locateFlagged(crd,
-      personActionBack.querySelector("h3")?.textContent || "").catch(() => null);
+      back.querySelector("h3")?.textContent || "").catch(() => null);
     if (!row) throw new Error("Load this person's details before adding them to a list.");
     const result = await Dial.addToList(listButton.dataset.personList, snapshotOf(row));
     if (status) status.textContent = result && result.added === false
@@ -1269,9 +1747,9 @@ document.addEventListener("click", async (event) => {
 // Which standing flag a REAL list corresponds to, by name. Mirrors the desk;
 // the two must agree or the same list means different things per device.
 const FIELD_ROLE_META = {
-  key: { label: "Key People", symbol: "&#128273;" },
-  dd: { label: "Research", symbol: "&#128269;" },
-  scheduler: { label: "Schedulers", symbol: "&#128197;" },
+  key: { label: "Key People", icon: `<path d="${KEY_PATH}"/>` },
+  dd: { label: "Research", icon: `<path d="${SEARCH_PATH}"/><path d="${SEARCH_HANDLE_PATH}"/>` },
+  scheduler: { label: "Schedulers", icon: `<path d="${CALENDAR_PATH}"/><path d="${CLOCK_PATH}" fill="var(--panel-2)"/>` },
 };
 const ROLE_LIST_IDS = { key: "role-key", dd: "role-analyst", scheduler: "role-scheduler" };
 const LEGACY_ROLE_IDS = {
@@ -1408,16 +1886,35 @@ async function openFlagListField(kind, { start = false } = {}){
   return true;
 }
 
-const FLAG_SETS = Object.entries(FIELD_ROLE_META)
-  .map(([kind, meta]) => [kind, meta.symbol, meta.label]);
-
 function defaultListName(){
   return `List ${new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
 }
 
+function fieldOutreachPreview(id) {
+  const summary = fieldListOutreach[id];
+  if (!summary) return "";
+  const date = at => new Date(at).toLocaleDateString(undefined, { month:"short", day:"numeric",
+    ...(new Date(at).getFullYear() !== new Date().getFullYear() ? {year:"numeric"} : {}) });
+  return `<div class="field-list-outreach">${[["Call",summary.call],["Email",summary.email]]
+    .filter(([,run]) => run).map(([label,run]) =>
+      `<small><b>${label}</b> ? ${esc(date(run.at))} ? ${run.count === run.total ? "Full" : "Partial"} (${run.count}/${run.total})</small>`)
+    .join("")}</div>`;
+}
+
+async function loadFieldListOutreach() {
+  const request = ++fieldListOutreachRequest;
+  try {
+    const response = await fetch("/api/log?list_outreach=1", {cache:"no-store"});
+    if (!response.ok) return;
+    const data = await response.json();
+    if (request !== fieldListOutreachRequest) return;
+    fieldListOutreach = data.lists || {};
+    renderFieldDirectoryRows();
+  } catch { /* Directory actions remain available offline. */ }
+}
+
 async function openLists(){
-  if (!listsOpen) listsReturnFocus = document.activeElement;
-  listsOpen = true;
+  selectFieldSection("lists");
   renderLists();
   // Refreshed rather than trusted. The counts in Dial.state.lists were last
   // fetched at some point in the past, and a screen whose whole job is to say
@@ -1429,14 +1926,19 @@ async function openLists(){
   // The phone keeps its nearby-search first paint and never downloads audience
   // membership or evaluates dynamic filters.
   loadAudienceSummaries().catch(() => {});
+  loadFieldListOutreach();
 }
 
 async function handleFieldListAction(button){
   const { lists:action, id, kind } = button.dataset;
-  const list = fieldList;
+  const directory = button.hasAttribute("data-directory-action");
+  const list = directory
+    ? kind ? { smart:kind, name:FIELD_ROLE_META[kind].label, items:flaggedField(kind) } : { id }
+    : fieldList;
   button.disabled = true;
   try {
     if (action === "view") return await selectFieldList(id);
+    if (action === "activate" && list) return await activateFieldList(list.smart || list.id, !!list.smart);
     if (action === "new") {
       const name = prompt("Name for the new list", defaultListName())?.trim();
       if (name) await selectFieldList((await Dial.saveNewList(name, [])).id);
@@ -1466,15 +1968,13 @@ async function handleFieldListAction(button){
         await Dial.openList(id, { resume:false });
       }
       Dial.start();
-      listsOpen = false;
+      selectFieldSection("advisors");
     } else if (action === "email") {
       const saved = list.smart ? { items:await Promise.all(list.items.map(async item => {
         const row = item.row || rowByCrd(item.crd) || await locateFlagged(item.crd, item.name);
         return row ? snapshotOf(row) : item;
       })) } : await Dial.readList(list.id);
       const recipients = await window.AdvisorEmailData.list(saved);
-      listsOpen = false;
-      renderLists();
       return await EmailComposer.open(recipients);
     } else {
       const saved = await Dial.readList(list.id);
@@ -2080,6 +2580,61 @@ async function saveSetting(patch){
   }
 }
 
+function renderActiveListPicker(){
+  const S = Dial.state;
+  const standing = standingKindOf(S.listId);
+  const selected = standing ? "__" + standing : S.listId;
+  const options = S.lists.filter(list => !standingKindOf(list.id));
+  if (!standing && !options.some(list => list.id === S.listId))
+    options.unshift({ id:S.listId, name:S.listName || "Call list", count:S.items.length });
+  for (const [kind, meta] of Object.entries(FIELD_ROLE_META)) {
+    const count = standing === kind ? S.items.length : flaggedField(kind).length;
+    if (count || standing === kind) options.push({ id:"__" + kind, name:meta.label, count });
+  }
+  const list = $("fieldListChoices");
+  const markup = options.map(({ id, name, count }) => `<li><button type="button"
+    data-field-list-choice="${esc(id)}"${id === selected ? ' aria-current="true"' : ""}>
+    <span>${esc(name)}</span><small>${Number(count).toLocaleString()} contact${count === 1 ? "" : "s"}</small>
+    ${id === selected ? '<span class="field-picker-check" aria-hidden="true">✓</span>' : ""}
+  </button></li>`).join("") + '<li><button type="button" data-field-list-choice="__new" class="field-picker-new">+ New list</button></li>';
+  if (list.dataset.markup !== markup) {
+    list.innerHTML = markup;
+    list.dataset.markup = markup;
+  }
+}
+
+$("fieldListChange").addEventListener("click", () => {
+  renderActiveListPicker();
+  $("fieldListPicker").showModal();
+});
+$("fieldListPicker").addEventListener("click", async event => {
+  const picker = event.currentTarget;
+  const button = event.target.closest("[data-field-list-choice]");
+  if (!button) {
+    if (event.target === picker) {
+      const box = picker.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right ||
+          event.clientY < box.top || event.clientY > box.bottom) picker.close();
+    }
+    return;
+  }
+  const value = button.dataset.fieldListChoice;
+  picker.close();
+  if (button.hasAttribute("aria-current")) return;
+  const name = value === "__new" ? prompt("Name for the new list", "")?.trim() : "";
+  if (value === "__new" && !name) return;
+  activeListActionsOpen = listMenuOpen = false;
+  try {
+    if (value === "__new") await Dial.createList(name);
+    else if (["__key","__dd","__scheduler"].includes(value)) await openFlagListField(value.slice(2));
+    else await Dial.openList(value);
+  } catch (error) {
+    dialErr = error.message || "That list could not be opened.";
+    setFinderStatus(dialErr);
+  }
+  renderDial();
+});
+
 function renderDial(){
   const S = Dial.state;
 
@@ -2091,13 +2646,13 @@ function renderDial(){
   // queued, and the one button that starts working through them.
   const bar = $("queueBar");
   const n = S.items.length;
-  const ordinaryLists = S.lists.filter((list) => !standingKindOf(list.id));
   const activeStanding = standingKindOf(S.listId);
   if (activeStanding && !flaggedField(activeStanding).length && !standingCleanup) {
     standingCleanup = Dial.deleteList(S.listId)
       .catch((err) => { dialErr = err.message || "The empty role list could not be retired."; })
       .finally(() => { standingCleanup = null; renderDial(); });
   }
+  refreshFinderMembership();
   const dock = $("fieldListDock");
   dock.hidden = !S.ready || S.running;
   if (dock.hidden) { activeListActionsOpen = false; listMenuOpen = false; }
@@ -2107,21 +2662,11 @@ function renderDial(){
   $("fieldSwipeHint").textContent = activeStanding ? "Updated by contact labels" : "Swipe right to add to";
   $("fieldListActions").setAttribute("aria-expanded", String(activeListActionsOpen));
   $("fieldListActions").setAttribute("aria-label", "Actions for " + activeName);
-  const standingOptions = Object.entries(FIELD_ROLE_META).map(([kind, meta]) => {
-    const active = activeStanding === kind;
-    const count = active ? n : flaggedField(kind).length;
-    return count || active ? `<option value="__${kind}">${meta.symbol} ${meta.label} (${count})</option>` : "";
-  }).join("");
-  const listChoices = ordinaryLists.map(list => `<option value="${esc(list.id)}">${esc(list.name)} (${list.count})</option>`).join("");
-  const activeFallback = activeStanding || ordinaryLists.some(list => list.id === S.listId) ? ""
-    : `<option value="${esc(S.listId)}">${esc(activeName)} (${n})</option>`;
-  const selector = $("qList");
-  const options = activeFallback + listChoices + standingOptions + '<option value="__new">+ New list…</option>';
-  if (selector.dataset.options !== options) {
-    selector.innerHTML = options;
-    selector.dataset.options = options;
+  const picker = $("fieldListPicker");
+  if (picker.open) {
+    if (dock.hidden) picker.close();
+    else renderActiveListPicker();
   }
-  selector.value = activeStanding ? "__" + activeStanding : S.listId;
   const p = Dial.progress();
   const finished = n > 0 && p.left === 0;
   bar.hidden = dock.hidden || !activeListActionsOpen;
@@ -2293,7 +2838,7 @@ async function recordOutcome(disposition){
   const note = (box ? box.value : sessNote).trim();
   try {
     const res = await Dial.log({ ...cur, disposition, note, purpose: sessPurpose,
-                                 kind: "outcome" });
+                                 kind: "outcome", listRun: Dial.currentListRun() });
     // Not an error -- the outcome IS saved -- but the rep should not be left
     // believing the CRM has it when it does not.
     dialErr = Dial.actNotice(res.act);
@@ -2714,14 +3259,30 @@ document.addEventListener("click", (e) => {
     return;
   }
 
-  const open = e.target.closest("[data-open]");
+  const open = e.target.closest("#list [data-open], #list [data-expand-advisor]");
   if (open) {
-    const r = $("list")._shown[+open.dataset.open];
-    if (r.remoteCell) {
-      hydrate(r[COL.crd], r.remoteCell).catch(() => null).then(full => openSheet(full || r));
-    } else {
-      openSheet(r);
-    }
+    const row = $("list")._shown[Number(open.dataset.open ?? open.dataset.expandAdvisor)];
+    if (row) setAdvisorExpanded(open.closest("li"), row, expandedAdvisorCrd !== String(row[COL.crd]));
+    return;
+  }
+
+  const team = e.target.closest("[data-inline-team]");
+  if (team) {
+    const detail = team.closest(".field-advisor-detail");
+    const row = $("list")._shown[Number(team.closest("li").querySelector(".who").dataset.open)];
+    const name = row[COL.team];
+    const dialog = fieldContactDialog(name, team);
+    const body = dialog.querySelector(".act-dialog-body");
+    body.textContent = "Loading team roster…";
+    practicesFor(row[COL.state]).then(all => {
+      if (!dialog.isConnected) return;
+      const practice = detail._practice || all[row[COL.team_key]];
+      const teammates = (practice?.m || []).filter(([id]) => String(id) !== String(row[COL.crd]));
+      body.innerHTML = teammates.length
+        ? `<ul class="field-team-roster">${teammates.map(([,name,state]) =>
+          `<li>${esc(name)}${state ? ` <small>${esc(state)}</small>` : ""}</li>`).join("")}</ul>`
+        : "<p>No other teammates are listed.</p>";
+    });
     return;
   }
 
@@ -2760,6 +3321,10 @@ document.addEventListener("click", (e) => {
         // Both marks, because they render as a pair and the other one has to
         // keep showing what it showed.
         if (marks) marks.outerHTML = flagMarksField(crd);
+        else {
+          flag.setAttribute("aria-pressed",String(Dial.flaggedByMe(crd,kind)));
+          flag.disabled = false;
+        }
         // The two standing lists are built from these flags; if the sheet
         // above them is open it is now out of date.
         if (listsOpen) renderLists();
@@ -2809,9 +3374,9 @@ document.addEventListener("click", (e) => {
     const slot = li && li.querySelector("[data-open]");
     const shown = $("list")._shown || [];
     const r = (slot && shown[Number(slot.dataset.open)]) || rowByCrd(crd);
-    if (r) {
-      openSheet(r);
-      ContactActivityView.dial($("sheetInner"), phone);
+    if (r && slot) {
+      if (expandedAdvisorCrd !== crd) setAdvisorExpanded(li, r, true, false);
+      ContactActivityView.dial(li, phone);
     }
     return;
   }
@@ -2876,10 +3441,51 @@ document.addEventListener("click", (e) => {
     openLists();
     return;
   }
-  if (e.target.closest("#listsBtn")) {
-    fieldList = null;
-    fieldListsError = "";
-    openLists();
+  const fieldTab = e.target.closest("[data-field-tab]");
+  if (fieldTab) {
+    e.preventDefault();
+    const section = fieldTab.dataset.fieldTab;
+    if (section === fieldSection) return;
+    if (section === "lists") openLists();
+    else if (section === "history") openFieldHistory();
+    else selectFieldSection("advisors");
+    return;
+  }
+  const listType = e.target.closest("[data-field-list-type]");
+  if (listType) {
+    fieldListType = listType.dataset.fieldListType;
+    renderFieldDirectoryRows();
+    return;
+  }
+  if (e.target.closest("#fieldHistoryDates, [data-field-show-dates]")) {
+    const picker = $("fieldHistoryDatePicker");
+    for (const button of picker.querySelectorAll("[data-field-history-days]"))
+      button.setAttribute("aria-pressed", String(Number(button.dataset.fieldHistoryDays) === fieldHistoryDays));
+    picker.showModal();
+    return;
+  }
+  const days = e.target.closest("[data-field-history-days]");
+  if (days) {
+    fieldHistoryDays = Number(days.dataset.fieldHistoryDays);
+    $("fieldHistoryDatePicker").close();
+    drawFieldHistory();
+    return;
+  }
+  if (e.target.closest("#fieldHistoryDiscarded")) {
+    fieldHistoryShowDiscarded = !fieldHistoryShowDiscarded;
+    $("fieldHistoryDiscarded").textContent = fieldHistoryShowDiscarded ? "Hide discarded" : "Show discarded";
+    $("fieldHistoryDiscarded").setAttribute("aria-expanded",String(fieldHistoryShowDiscarded));
+    drawFieldHistory();
+    return;
+  }
+  const historyFilter = e.target.closest("[data-history-filter]");
+  if (historyFilter) {
+    fieldHistoryFilter = historyFilter.dataset.historyFilter;
+    drawFieldHistory();
+    return;
+  }
+  if (e.target.closest("#fieldHistoryRetry")) {
+    loadFieldActivity();
     return;
   }
   if (e.target.closest("#lmEdit")) {
@@ -2887,15 +3493,6 @@ document.addEventListener("click", (e) => {
     renderDial();
     openLists();
     selectFieldList(Dial.state.listId).catch(reportFieldListError);
-    return;
-  }
-  if (e.target.closest("#listsClose")) {
-    listsOpen = false;
-    fieldList = null;
-    ++fieldListRequest;
-    renderLists();
-    if (listsReturnFocus && listsReturnFocus.isConnected) listsReturnFocus.focus();
-    listsReturnFocus = null;
     return;
   }
   if (e.target.closest("[data-audiences-retry]")) {
@@ -2912,9 +3509,10 @@ document.addEventListener("click", (e) => {
       renderLists();
       $("fieldListsSearch")?.focus();
     } else if (action === "member") openFieldListMember(crd).catch(reportFieldListError);
+    else if (action === "add") openFieldAddPeople(fieldList, ledit);
     else if (action === "drop" && confirm("Remove this contact from the list?")) {
       const list = fieldList;
-      fieldListScroll = $("fieldMemberRows")?.firstElementChild?.scrollTop || 0;
+      fieldListScroll = $("lists").scrollTop;
       Dial.removeFromList(list.id, crd).then(saved => {
         if (fieldList !== list) return;
         fieldList = saved; renderListEdit(); renderDial();
@@ -3181,7 +3779,7 @@ let sw = null;
 function rowOf(t){ return t.closest ? t.closest("#list li") : null; }
 
 $("list").addEventListener("touchstart", (e) => {
-  if (e.touches.length !== 1) return;
+  if (e.touches.length !== 1 || e.target.closest(".field-advisor-detail")) return;
   const li = rowOf(e.target);
   if (!li) return;
   sw = { li, x0: e.touches[0].clientX, y0: e.touches[0].clientY, dx: 0, locked: null };
@@ -3225,26 +3823,60 @@ $("list").addEventListener("touchend", async () => {
 
   if (Dial.inQueue(crd)) { flashRow(slot, "Already in list"); return; }
   if (standingKindOf(Dial.state.listId)) { flashRow(slot, "Use the contact label"); return; }
-  const res = await Dial.add(await snapshotForQueue(r));
-  const msg = res.added ? "Added to list" : "Already in list";
-  // Render BEFORE flashing. The other way round put the confirmation on a row
-  // that render() then replaced, so the swipe silently worked and looked as
-  // though nothing had happened.
-  render(ROWS);
-  flashRow(slot, msg);
+  const listId = Dial.state.listId;
+  const item = await snapshotForQueue(r);
+  if (Dial.state.listId !== listId) return;
+  const res = await Dial.add(item);
+  refreshFinderMembership();
+  flashRow(slot, res.added ? "Added to list" : "Already in list", res.added ? async () => {
+    await Dial.removeFromList(listId, crd);
+    refreshFinderMembership();
+  } : null);
 });
 
-function flashRow(slot, msg){
+function flashRow(slot, msg, undo){
   const li = $("list").children[slot];
   if (!li) return;
+  li.querySelector(".swipe-flash")?.remove();
   const tag = document.createElement("span");
   tag.className = "swipe-flash";
-  tag.textContent = msg;
+  const status = document.createElement("span");
+  status.setAttribute("role","status");
+  status.textContent = msg;
+  tag.append(status);
+  if (undo) {
+    tag.classList.add("swipe-flash-undo");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Undo";
+    button.onclick = async () => {
+      button.disabled = true;
+      try { await undo(); tag.remove(); }
+      catch (error) { status.textContent = error.message; button.disabled = false; }
+    };
+    tag.append(button);
+  }
   li.appendChild(tag);
-  setTimeout(() => tag.remove(), 1100);
+  setTimeout(() => tag.remove(), undo ? 6000 : 1100);
 }
 
 const locationMenu = $("fieldLocation");
+const finderControls = $("fieldFinderControls");
+let finderScrollReference = Math.max(0, window.scrollY);
+
+finderControls.addEventListener("focusin", () => finderControls.classList.remove("field-finder-hidden"));
+window.addEventListener("scroll", () => {
+  const y = Math.max(0, window.scrollY);
+  const active = document.activeElement;
+  if (y < 4 || locationMenu.open ||
+      (finderControls.contains(active) && active.matches("input, select, :focus-visible"))) {
+    finderControls.classList.remove("field-finder-hidden");
+  } else if (Math.abs(y - finderScrollReference) >= 14) {
+    finderControls.classList.toggle("field-finder-hidden", y > finderScrollReference);
+  } else return;
+  finderScrollReference = y;
+}, { passive:true });
+
 $("nearBtn").addEventListener("click", () => {
   locationMenu.open = false;
   nearMe();
@@ -3315,19 +3947,7 @@ document.addEventListener("change", (e) => {
     renderDial();
     return;
   }
-  if (e.target.id === "qList") {
-    const value = e.target.value;
-    const name = value === "__new" ? prompt("Name for the new list", "")?.trim() : "";
-    if (value === "__new" && !name) { renderDial(); return; }
-    activeListActionsOpen = listMenuOpen = false;
-    const select = value === "__new" ? Dial.createList(name)
-      : ["__key","__dd","__scheduler"].includes(value) ? openFlagListField(value.slice(2)) : Dial.openList(value);
-    select.then(() => { renderDial(); if (ROWS.length) render(ROWS); }).catch(error => {
-      dialErr = error.message || "That list could not be opened.";
-      setFinderStatus(dialErr);
-      renderDial();
-    });
-  }
+
 });
 
 /* ---------- coming back after a while -------------------------------------

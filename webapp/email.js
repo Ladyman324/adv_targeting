@@ -1048,6 +1048,7 @@
     const value = (id) => document.getElementById(id)?.value || "";
     const checked = (selector) => [...document.querySelectorAll(selector)].map((box) => box.value);
     return { recipients: keptRecipients(), sourceListId: sourceList?.id || "", sourceListName: sourceList?.name || "",
+      sourceListSize: sourceList?.size || 0,
       templateId: value("emailTemplate"), attachmentIds: checked("#emailDocs input:checked"),
       materialFamilyIds: checked(".email-family:checked"), ccColleague: value("ccColleague").trim(),
       followUpDays: Number(value("followUpDays")) };
@@ -3477,11 +3478,13 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     return ["NO SEND", "muted"];
   }
 
-  function historyRow(b, byId, child = false) {
+  function historyRow(b, byId, child = false, field = false) {
     const canFollow = b.status === "completed" && b.mode === "send"
       && !b.parentBatchId && !b.followUpSentUtc && Number(b.sentCount) > 0;
     const canDiscard = ["editing", "invalid"].includes(b.status) && !b.mode && !b.approvedUtc;
-    const stamp = batchScheduleText(b) || b.createdUtc || "";
+    const created = new Date(b.createdUtc);
+    const stamp = batchScheduleText(b) || (field && Number.isFinite(created.getTime())
+      ? shortEasternDateTime(created) : b.createdUtc || "");
     const [chipText, chipTone] = historyChip(b);
     return `<div class="email-history-row${child ? " is-follow-up" : ""}">
       <button type="button" class="email-history-open" data-email="open-batch" data-id="${esc(b.id)}">
@@ -3498,9 +3501,11 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       </div></div>`;
   }
 
-  function historyView() {
+  function historyView(target = document.getElementById("emailBody")) {
+    const field = target.hasAttribute("data-field-email-history");
     const byId = new Map(historyBatches.map((b) => [b.id, b]));
-    const visible = historyBatches.filter((b) => historyShowDiscarded || b.status !== "canceled");
+    const discardedOnly = target.dataset.fieldEmailHistory === "discarded";
+    const visible = historyBatches.filter(b => discardedOnly ? b.status === "canceled" : historyShowDiscarded || b.status !== "canceled");
     const children = new Map();
     for (const b of visible) if (b.parentBatchId && byId.has(b.parentBatchId)) {
       const group = children.get(b.parentBatchId) || [];
@@ -3514,14 +3519,26 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       ["Other activity", originals.filter((b) => ["drafts_ready", "canceled"].includes(b.status)
         || (["completed", "partial_failure"].includes(b.status) && !Number(b.sentCount)))],
     ];
-    document.getElementById("emailBody").innerHTML = `<div class="email-history">
-      <div class="email-history-top"><p>Recent email batches &middot; ${historyBatches.length} shown</p>
-        <button type="button" class="ask-btn ghost" data-email="history-toggle-discarded">${historyShowDiscarded ? "Hide" : "Show"} discarded</button></div>
+    target.innerHTML = `<div class="email-history">
+      ${discardedOnly ? "" : `<div class="email-history-top"><p>Recent email batches &middot; ${historyBatches.length} shown</p>
+        <button type="button" class="ask-btn ghost" data-email="history-toggle-discarded">${historyShowDiscarded ? "Hide" : "Show"} discarded</button></div>`}
       ${sections.filter(([, rows]) => rows.length).map(([label, rows]) => `<section class="email-history-section">
         <h3>${label} <span>${rows.length}</span></h3>${rows.map((b) =>
-          historyRow(b, byId) + (children.get(b.id) || []).map((item) => historyRow(item, byId, true)).join(""))
+          historyRow(b, byId, false, field) + (children.get(b.id) || []).map((item) => historyRow(item, byId, true, field)).join(""))
           .join("")}</section>`).join("") || "<p>No email batches in this view.</p>"}
     </div>`;
+  }
+
+  async function loadFieldHistory(target) {
+    target.innerHTML = '<p class="email-loading" role="status">Loading email activity…</p>';
+    try {
+      const data = await api("batches", null, "GET");
+      historyBatches = data.batches || [];
+      historyView(target);
+    } catch (error) {
+      target.innerHTML = `<p class="email-error">${esc(error.message)}</p>
+        <button type="button" class="ask-btn" data-email="history-retry">Try again</button>`;
+    }
   }
 
   async function openHistory() {
@@ -4031,9 +4048,10 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       }
     }
     if (action === "history") { cleanEmailUrl(); return openHistory(); }
+    if (action === "history-retry") return loadFieldHistory(button.closest("[data-field-email-history]"));
     if (action === "history-toggle-discarded") {
       historyShowDiscarded = !historyShowDiscarded;
-      historyView();
+      historyView(button.closest("[data-field-email-history]") || undefined);
       return;
     }
     if (action === "history-discard") {
@@ -4041,8 +4059,21 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       if (!batch || !["editing", "invalid"].includes(batch.status) || batch.mode) return;
       if (!confirm(`Discard the unapproved draft batch "${batch.name || "Email batch"}"? Nothing will be sent. The record remains under Show discarded.`)) return;
       button.disabled = true;
-      try { await api("discard_draft", { batchId: batch.id }); batchPreviewCache.delete(batch.id); await openHistory(); }
-      catch (e) { button.disabled = false; notice(e.message, true); }
+      const fieldHistory = button.closest("[data-field-email-history]");
+      try {
+        await api("discard_draft", { batchId: batch.id });
+        batchPreviewCache.delete(batch.id);
+        await (fieldHistory ? loadFieldHistory(fieldHistory) : openHistory());
+      } catch (e) {
+        button.disabled = false;
+        if (fieldHistory) {
+          const status = document.createElement("p");
+          status.className = "email-error";
+          status.textContent = e.message;
+          fieldHistory.prepend(status);
+        }
+        else notice(e.message, true);
+      }
       return;
     }
     if (action === "follow-up-options") {
@@ -4745,7 +4776,7 @@ They stay on your call list and keep their history — this only takes them out 
    * harmless -- the file picker beside it still works, and the server validates
    * every document id regardless of what the client offered. */
   const documents = () => (catalog && catalog.documents) || [];
-  global.EmailComposer = { open, openHistory, openAdmin, openFollowUp, openMailboxConnection,
+  global.EmailComposer = { open, openHistory, loadFieldHistory, openAdmin, openFollowUp, openMailboxConnection,
                            openBatch: (id) => openBatchById(id, true), isAdmin, loadSettingsData,
                            internalRecipients, documents, mountSignatureSettings };
   global.DirectSendOps = { accept: acceptDirect, watch: watchDirect,
