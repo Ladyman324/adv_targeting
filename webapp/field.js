@@ -308,7 +308,6 @@ function render(rows, note){
   } else if (expanded) {
     mountInlineAdvisor(expanded, shown[expanded.dataset.slot]);
   } else {
-    list.style.removeProperty("--field-expand-space");
   }
   watchSearchDetails(shown);
 
@@ -434,10 +433,21 @@ function mountInlineAdvisor(detail, row) {
   building?.addEventListener("click", () => {
     const dialog = fieldContactDialog("Other advisors in this building", building);
     dialog.querySelector(".act-dialog-body").innerHTML = `<ul class="field-building-roster">${neighbors
-      .sort((a,b) => a[COL.name].localeCompare(b[COL.name])).map(person => {
+      .sort((a,b) => a[COL.name].localeCompare(b[COL.name])).map((person,index) => {
         const info = [person[COL.title], person[COL.firm]].filter(Boolean).map(esc).join(" &middot; ");
-        return `<li><b>${esc(person[COL.name])}</b>${info ? `<small>${info}</small>` : ""}</li>`;
+        return `<li><button type="button" data-building-person="${index}"><span><b>${esc(person[COL.name])}</b>
+          ${info ? `<small>${info}</small>` : ""}</span><span aria-hidden="true">&rsaquo;</span></button></li>`;
       }).join("")}</ul>`;
+    dialog.querySelector(".field-building-roster").addEventListener("click", event => {
+      const button = event.target.closest("[data-building-person]");
+      if (!button) return;
+      dialog.addEventListener("close", () => {
+        buildingContactReturn = building;
+        openSheet(neighbors[Number(button.dataset.buildingPerson)]);
+        $("sheetClose").focus({preventScroll:true});
+      }, {once:true});
+      dialog.close();
+    });
   });
   updateInlineAssets(detail,row);
   const host = detail.querySelector("[data-contact-activity]");
@@ -460,7 +470,8 @@ function mountInlineAdvisor(detail, row) {
   });
 }
 
-function setAdvisorExpanded(item, row, expand, scroll = true) {
+function setAdvisorExpanded(item, row, expand) {
+  const top = item.getBoundingClientRect().top;
   const list = $("list");
   const previous = list.querySelector(".field-advisor-detail:not([hidden])");
   if (previous) {
@@ -475,7 +486,6 @@ function setAdvisorExpanded(item, row, expand, scroll = true) {
     delete previous._practice;
   }
   expandedAdvisorCrd = expand ? String(row[COL.crd]) : "";
-  list.style.removeProperty("--field-expand-space");
   if (!expand) return;
   const detail = item.querySelector(".field-advisor-detail");
   detail.hidden = false;
@@ -484,14 +494,10 @@ function setAdvisorExpanded(item, row, expand, scroll = true) {
   chevron.setAttribute("aria-expanded","true");
   chevron.setAttribute("aria-label","Collapse " + row[COL.name]);
   mountInlineAdvisor(detail,row);
-  if (scroll) {
-    const top = window.scrollY + item.getBoundingClientRect().top;
-    const bodyEnd = window.scrollY + document.body.getBoundingClientRect().bottom;
-    const space = Math.max(0, Math.ceil(top + window.innerHeight - bodyEnd));
-    if (space) list.style.setProperty("--field-expand-space",space + "px");
-    if (finderControls.contains(document.activeElement)) document.activeElement.blur();
-    finderControls.classList.add("field-finder-hidden");
-    window.scrollTo({ top, behavior:"instant" });
+  // Closing a row above this one can move the tapped row before it expands.
+  const shift = item.getBoundingClientRect().top - top;
+  if (Math.abs(shift) >= 1) {
+    window.scrollBy({ top:shift, behavior:"instant" });
     finderScrollReference = Math.max(0, window.scrollY);
   }
 }
@@ -983,23 +989,7 @@ addEventListener("unhandledrejection", (e) => {
   if (msg) { dialErr = msg; renderDial(); }
 });
 let sessCollapsed = false;         // session card shrunk while searching
-// The note lives OUT here rather than in the textarea, because the session card
-// re-renders on every Dial change -- including once a second while the
-// auto-dial countdown runs. Read from the DOM instead and a rep typing during
-// that countdown would watch their sentence disappear.
-let sessNote = "";                 // note for the person currently in front of us
-let sessNoteOpen = false;          // whether the rep opened the note box
-// CRDs whose ad-hoc outcome grid is open. Keyed by person rather than a single
-// boolean because the sheet is re-rendered for whoever is opened next, and a
-// shared flag would leave the grid hanging open on the following advisor as
-// though something were half-logged against them.
-// The note being typed against an off-queue call. Held here for the same reason
-// sessNote is: the sheet is rebuilt whenever it re-renders, and a value living
-// only in the textarea disappears with it.
-// Why the call was made, for the person in front of us and for an off-queue
-// card. Held out here for the same reason the notes are -- the card re-renders
-// once a second while the auto-dial counts down, and a selection living only in
-// a CSS class would blink out from under the rep's thumb.
+let sessSaving = false;
 let sessPurpose = "";
 let listMenuOpen = false;          // the ⋮ list menu
 let activeListActionsOpen = false;
@@ -1013,6 +1003,7 @@ let fieldListOutreachRequest = 0;
 let fieldMemberQuery = "";
 let fieldListScroll = 0;
 let fieldListReturn = "";
+let buildingContactReturn = null;
 let fieldListRequest = 0;
 let fieldListsError = "";
 let fieldSection = "advisors";
@@ -1020,7 +1011,7 @@ let fieldHistoryFilter = "all";
 let fieldHistoryShowDiscarded = false;
 const fieldBatchStatus = {
   editing:"In review", reviewed:"In review", drafts_ready:"Outlook drafts", scheduled:"Scheduled",
-  schedule_held:"On hold", sending:"Sending", completed:"Completed", partial_failure:"Partial failure",
+  schedule_held:"On hold", sending:"Sending", completed:"None sent", partial_failure:"Partial failure",
   paused:"Paused", canceled:"Discarded", action_required:"Needs attention",
 };
 let fieldHistoryEvents = [];
@@ -1066,9 +1057,14 @@ function drawFieldHistory() {
   for (const row of fieldHistoryEvents) {
     const date = new Date(row.at);
     const type = historyTypeNames[row.kind];
-    const batchStatus = fieldBatchStatus[row.status] || "Email batch";
+    const sent = Number(row.sent) || 0;
+    const recipients = Number(row.recipients) || 0;
+    const delivery = sent > 0 && sent < recipients ? "partial"
+      : row.status === "completed" && recipients > 0 && sent >= recipients ? "full" : "";
+    const batchState = fieldBatchStatus[row.status] || "Email batch";
+    const batchStatus = delivery === "partial" ? "Partially sent" : delivery === "full" ? "Fully sent" : batchState;
     if (!type || !Number.isFinite(+date) || date < since || (row.status === "canceled" && !fieldHistoryShowDiscarded) ||
-        (query && ![row.name,type,row.note,row.label,row.batchId ? batchStatus : ""].some(value => String(value || "").toLowerCase().includes(query)))) continue;
+        (query && ![row.name,type,row.note,row.label,row.batchId ? batchStatus : "", row.batchId ? batchState : ""].some(value => String(value || "").toLowerCase().includes(query)))) continue;
     counts.all++;
     counts[row.kind]++;
     if (fieldHistoryFilter !== "all" && fieldHistoryFilter !== row.kind) continue;
@@ -1081,7 +1077,11 @@ function drawFieldHistory() {
         data-email="open-batch" data-id="${esc(row.batchId)}">
         <span class="field-history-icon is-mail">${icon}</span>
         <span class="field-history-copy"><b>${esc(row.name)}</b>
-          <small>${esc(batchStatus)} &middot; ${row.sent || 0}/${row.recipients || 0} sent</small></span>
+          <span class="field-batch-meta">
+            <span class="field-batch-status" data-status="${esc(row.status || "")}" data-delivery="${delivery}">${esc(batchStatus)}</span>
+            <small>${sent}/${recipients} sent${delivery === "partial" && !["completed","partial_failure"].includes(row.status)
+              ? ` &middot; ${esc(batchState)}` : ""}</small>
+          </span></span>
         <time datetime="${esc(row.at)}">${esc(stamp)}</time></button></li>`);
       continue;
     }
@@ -1967,6 +1967,7 @@ async function handleFieldListAction(button){
       } else if (id !== Dial.state.listId) {
         await Dial.openList(id, { resume:false });
       }
+      sessCollapsed = false;
       Dial.start();
       selectFieldSection("advisors");
     } else if (action === "email") {
@@ -2713,7 +2714,7 @@ function renderDial(){
   // Progress through the CYCLE, not position in the array. On a saved list
   // worked monthly, "31 of 148 this pass" is the number the rep cares about;
   // the array index is an implementation detail that reordering would change.
-  const pos = `${Math.min(p.done + 1, S.items.length)} of ${S.items.length}`
+  const pos = `${p.done} of ${S.items.length} worked`
             + (S.cycle > 1 ? ` &middot; pass ${S.cycle}` : "");
   const nxt = S.items[Dial.state.items.findIndex(
     (it, i) => i > S.cursor && !Dial.isDone(it.crd))];
@@ -2741,12 +2742,14 @@ function renderDial(){
 
   sess.innerHTML = `
     <div class="sess-top">
-      ${Dial.canBack() ? `<button id="qBack" class="ghost-btn">&lsaquo; Back</button>` : ""}
-      <span class="sess-pos">${pos}</span>
-      <button id="qPause" class="ghost-btn">Pause</button>
+      <div class="sess-list"><b>${esc(S.listName)}</b><span class="sess-pos">${pos}</span></div>
+      <div class="sess-controls">
+        ${Dial.canBack() ? `<button id="qBack" class="ghost-btn"${sessSaving ? " disabled" : ""}>&lsaquo; Back</button>` : ""}
+        <button id="qPause" class="ghost-btn"${sessSaving ? " disabled" : ""}>Pause</button>
+      </div>
     </div>
     ${priorLine}
-    <h2 class="sess-name">${esc(cur.name)}</h2>
+    <h2 class="sess-name" tabindex="-1">${esc(cur.name)}</h2>
     <div class="sess-sub">${esc([cur.firm, [cur.city, cur.state].filter(Boolean).join(", ")]
         .filter(Boolean).join(" &middot; ")).replace(/&amp;middot;/g, "&middot;")}</div>
     <div class="sess-acts">
@@ -2756,45 +2759,35 @@ function renderDial(){
         : !Dial.telHref(cur.crd, cur.phone, cur)
           ? `<span class="sess-call blocked">&#9940; Contact details need current verification</span>`
           : `<a class="sess-call" href="${esc(Dial.telHref(cur.crd, cur.phone, cur))}"
-          data-sess-call="${esc(cur.crd)}">&#9742; Call${kindLabel ? " (" + kindLabel + ")" : ""}</a>`}
+          data-sess-call="${esc(cur.crd)}">${FIELD_PHONE_ICON} Call${kindLabel ? " (" + kindLabel + ")" : ""}</a>`}
       <!-- The draft is built from the purpose chip below, so choosing
            "Materials" and tapping Email opens a compose window already
            written. No chip chosen means a blank compose window, which is the
            honest default: pre-filling a guess is how boilerplate reaches a
            prospect over the rep's own signature. -->
       ${cur.email ? `<a class="ghost" href="#"
-          data-sess-mail="${esc(cur.crd)}">&#9993; Email${
+          data-sess-mail="${esc(cur.crd)}">${FIELD_MAIL_ICON} Email${
             sessPurpose ? " (" + esc(Dial.purposeLabel(sessPurpose)) + ")" : ""}</a>` : ""}
       <button class="ghost" data-sess-open="${esc(cur.crd)}">Details</button>
     </div>
     ${cur.phone ? "" : `<p class="sess-nonum">&#9888; No number on file for this
        person &mdash; the card shows only what we hold. Log <b>Skip</b> to move on.</p>`}
-    <p class="sess-hint">How did it go? Logging an outcome moves to the next call.</p>
-    ${purposeRow("sess", sessPurpose)}
-    <!-- Collapsed by default. A note is worth having and is not worth a
-         permanently open textarea between the rep's thumb and the outcome grid;
-         on a phone that box is the difference between one screen and two.
-         Its text reaches the CRM, so it is the rep's own words, not a field. -->
-    <details class="sess-note"${sessNoteOpen ? " open" : ""}>
-      <summary>Add a note${sessNote ? " &bull;" : ""}</summary>
-      <textarea id="sessNote" rows="3"
-        placeholder="Note — saved with the outcome">${esc(sessNote)}</textarea>
-    </details>
-    <!-- A 3x3 grid rather than a wrapping row. Equal cells mean each outcome
-         sits in the same place every time, which is what a thumb learns; a
-         ragged flex row also left "Do not call" alone on its own line, giving
-         the one irreversible button the most isolated and easiest-to-hit
-         position on the card. Skip spans two cells so the grid closes. -->
-    <div class="outcome sess-out">
-      ${Dial.OUTCOMES.filter((o) => !o.grave).map((o) =>
-        `<button data-sess-outcome="${o.key}">${esc(o.label)}</button>`).join("")}
-      <button class="span2 ghost-btn" data-sess-outcome="skipped">Skip, no call made</button>
-      ${Dial.OUTCOMES.filter((o) => o.grave).map((o) =>
-        `<button class="grave" data-sess-outcome="${o.key}">${esc(o.label)}</button>`).join("")}
+    <p class="sess-hint" role="status">${sessSaving ? "Saving outcome?" : "How did the call go?"}</p>
+    <div class="outcome sess-out" role="group" aria-label="Call result">
+      <button type="button" class="sess-connected" data-sess-outcome="connected"${sessSaving ? " disabled" : ""}>Connected</button>
+      <button type="button" data-sess-outcome="voicemail"${sessSaving ? " disabled" : ""}>Voicemail</button>
+      <button type="button" data-sess-outcome="attempted"${sessSaving ? " disabled" : ""}>No answer</button>
     </div>
     <div class="sess-foot">
-      ${nxt ? `<span class="sess-next">Next: ${esc(nxt.name)}</span>` : `<span class="sess-next">Last one</span>`}
+      ${nxt ? `<span class="sess-next">Next: ${esc(nxt.name)}</span>` : '<span class="sess-next">Last one</span>'}
+      <button type="button" class="ghost-btn" data-sess-outcome="skipped"${sessSaving ? " disabled" : ""}>Skip</button>
     </div>
+    <details class="sess-more"><summary>More options</summary>
+      <div class="outcome sess-out">${Dial.OUTCOMES.filter(o => !["connected","voicemail","attempted"].includes(o.key)).map(o =>
+        `<button type="button" data-sess-outcome="${o.key}"${o.grave ? ' class="grave"' : ""}${sessSaving ? " disabled" : ""}>
+        ${esc(o.key === "wrong-number" ? "Wrong number" : o.label)}</button>`).join("")}</div>
+      ${purposeRow("sess", sessPurpose)}
+    </details>
     <!-- Two separate switches. The field view only ever stated the announce
          setting in passing -- "Auto-dial next, saying the name first" -- so a
          rep could read it but not change it without going to a desktop. -->
@@ -2826,41 +2819,68 @@ function armFieldAutoDial(){
 
 // The disposition path, and the only place in the field view that refuses to
 // carry on when a write fails. Nothing advances until the server has the record.
-async function recordOutcome(disposition){
+function openQueueConnected() {
   const cur = Dial.current();
-  if (!cur) return;
-  if (!Dial.confirmGrave(disposition, cur)) return;
-  const btns = $("session").querySelectorAll("[data-sess-outcome]");
-  btns.forEach((b) => { b.disabled = true; });
-  // Read once, here, rather than trusting sessNote alone: a rep who types and
-  // taps an outcome in the same breath can beat the input event.
-  const box = document.getElementById("sessNote");
-  const note = (box ? box.value : sessNote).trim();
+  if (!cur || sessSaving) return;
+  Dial.cancelAuto();
+  const listId = Dial.state.listId;
+  const host = document.createElement("div");
+  host.className = "field-queue-form";
+  host.innerHTML = ContactActivityView.slot;
+  document.body.append(host);
+  const activity = host.querySelector("[data-contact-activity]");
+  const row = rowByCrd(String(cur.crd));
+  ContactActivityView.mount(activity, {
+    crd:cur.crd, name:cur.name, phone:cur.phone, inline:true,
+    usedName:row?.[COL.sal],
+    saveConnected: async ({note, products, attendees}) => {
+      if (Dial.state.listId !== listId || Dial.current()?.crd !== cur.crd)
+        throw new Error("The call queue changed. Return to the queue before saving.");
+      const details = [
+        products.length ? "Products discussed: " + products.join(", ") : "",
+        attendees.length ? "Attendees: " + attendees.join(", ") : "",
+        note.trim(),
+      ].filter(Boolean).join("\n");
+      if (details.length > 4000) throw new Error("Shorten the note to allow room for products and attendees.");
+      await recordOutcome("connected", details, true);
+    },
+  });
+  host.querySelector(".ca-sheet").addEventListener("close", () => {
+    host.remove();
+    $("session").querySelector(".sess-name")?.focus({preventScroll:true});
+  }, {once:true});
+  ContactActivityView.openConnected(activity);
+  if (row?.[COL.team_key]) practicesFor(row[COL.state]).then(all => {
+    const practice = all[row[COL.team_key]];
+    if (!host.isConnected || !practice) return;
+    ContactActivityView.setTeam(activity, (practice.m || []).filter(([id]) => String(id) !== String(cur.crd))
+      .map(([id,name]) => ({kind:"contact",id:String(id),name})));
+  }).catch(() => {});
+}
+
+async function recordOutcome(disposition, note = "", keepForm = false) {
+  const cur = Dial.current();
+  if (!cur || sessSaving || !Dial.confirmGrave(disposition, cur)) return;
+  sessSaving = true;
+  Dial.cancelAuto();
+  renderDial();
+  let saved = false;
   try {
     const res = await Dial.log({ ...cur, disposition, note, purpose: sessPurpose,
-                                 kind: "outcome", listRun: Dial.currentListRun() });
-    // Not an error -- the outcome IS saved -- but the rep should not be left
-    // believing the CRM has it when it does not.
+      kind:"outcome", listRun:Dial.currentListRun() });
+    saved = true;
     dialErr = Dial.actNotice(res.act);
-    // Only after the server has it. Clearing on tap would throw away the note
-    // on exactly the failure where the rep still needs it.
-    sessNote = ""; sessNoteOpen = false; sessPurpose = "";
-    // Three ways to leave this person, each already positioning the cursor:
-    // do-not-call removed them, call back moved them to the end, and anything
-    // else leaves them in place so the cursor has to move.
+    sessPurpose = "";
     if (Dial.REQUEUE.has(disposition)) await Dial.requeue(cur.crd);
     else if (!res.removedCurrent) await Dial.advance();
     armFieldAutoDial();
-  } catch (e) {
-    // Stay on this person. Losing our place is a far smaller harm than a rep
-    // believing a call was recorded when it was not.
-    // The server's message is authoritative; only add the reassurance it did
-    // not already give, so the box never reads "Nothing was saved. Nothing was
-    // saved."
-    dialErr = /saved/i.test(e.message) ? e.message
-                                       : `${e.message} Nothing was saved.`;
+  } catch (error) {
+    if (!saved && keepForm) throw error;
+    dialErr = saved ? "Outcome saved. The queue could not advance." : error.message;
+  } finally {
+    sessSaving = false;
+    renderDial();
   }
-  renderDial();
 }
 
 /* ---------- national name search -----------------------------------------
@@ -3339,6 +3359,10 @@ document.addEventListener("click", (e) => {
 
   if (e.target.closest("#sheetClose")) {
     $("sheet").hidden = true;
+    if (buildingContactReturn) {
+      buildingContactReturn.focus({preventScroll:true});
+      buildingContactReturn = null;
+    }
     if (fieldListReturn) {
       const id = fieldListReturn;
       fieldListReturn = "";
@@ -3375,7 +3399,7 @@ document.addEventListener("click", (e) => {
     const shown = $("list")._shown || [];
     const r = (slot && shown[Number(slot.dataset.open)]) || rowByCrd(crd);
     if (r && slot) {
-      if (expandedAdvisorCrd !== crd) setAdvisorExpanded(li, r, true, false);
+      if (expandedAdvisorCrd !== crd) setAdvisorExpanded(li, r, true);
       ContactActivityView.dial(li, phone);
     }
     return;
@@ -3720,11 +3744,6 @@ document.addEventListener("click", (e) => {
     return;
   }
 
-  // Remembered so the box is still open after the next re-render, which the
-  // countdown fires every second.
-  const sNote = e.target.closest(".sess-note > summary");
-  if (sNote) { sessNoteOpen = !sessNoteOpen; return; }
-
   // Tapping the chosen chip clears it. Repainted in place rather than through a
   // re-render, because the session card rebuild would also rebuild the note
   // textarea and take the cursor out of it mid-sentence.
@@ -3759,7 +3778,11 @@ document.addEventListener("click", (e) => {
   }
 
   const sOut = e.target.closest("[data-sess-outcome]");
-  if (sOut) { recordOutcome(sOut.dataset.sessOutcome); return; }
+  if (sOut) {
+    if (sOut.dataset.sessOutcome === "connected") openQueueConnected();
+    else recordOutcome(sOut.dataset.sessOutcome);
+    return;
+  }
 
   // Ad-hoc outcome from the detail sheet, outside any session.
 });
@@ -3862,6 +3885,25 @@ function flashRow(slot, msg, undo){
 
 const locationMenu = $("fieldLocation");
 const finderControls = $("fieldFinderControls");
+// Fixed elements use the layout viewport. On phones, browser controls or the
+// keyboard can temporarily make the visible viewport shorter.
+const fieldViewport = window.visualViewport;
+if (fieldViewport) {
+  const root = document.documentElement;
+  let appliedInset = 0;
+  const pinFieldNavigation = () => {
+    const inset = fieldViewport.scale === 1
+      ? Math.max(0, Math.round(root.clientHeight - fieldViewport.height - fieldViewport.offsetTop))
+      : 0;
+    if (inset === appliedInset) return;
+    appliedInset = inset;
+    root.style.setProperty("--field-viewport-bottom", inset + "px");
+  };
+  for (const event of ["resize", "scroll"]) fieldViewport.addEventListener(event, pinFieldNavigation, {passive:true});
+  window.addEventListener("resize", pinFieldNavigation, {passive:true});
+  pinFieldNavigation();
+}
+
 let finderScrollReference = Math.max(0, window.scrollY);
 
 finderControls.addEventListener("focusin", () => finderControls.classList.remove("field-finder-hidden"));
@@ -3903,7 +3945,6 @@ $("q").addEventListener("input", (e) => search(e.target.value));
 // Delegated, because the textarea is destroyed and rebuilt on every re-render.
 document.addEventListener("input", (e) => {
   if (!e.target) return;
-  if (e.target.id === "sessNote") sessNote = e.target.value;
   if (e.target.id === "placeQ") {
     placeTerm = e.target.value;
     // Only the results are re-rendered; the box the rep is typing in is left

@@ -59,10 +59,10 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
           const payload = request.postDataJSON();
           const list = queues.find(row => row.id === payload.id);
           queueWrites.push(request.method() === "PUT" ? "save" : payload.operation);
-          if (request.method() === "PUT") list.items = payload.items;
+          if (request.method() === "PUT") Object.assign(list, {items:payload.items,cursor:payload.cursor});
           else if (payload.operation === "add") list.items.push(payload.item);
           else list.items = list.items.filter(row => row.crd !== payload.crd);
-          return json({...list,count:list.items.length,cursor:0,added:true,removed:true});
+          return json({...list,count:list.items.length,cursor:list.cursor || 0,added:true,removed:true});
         }
         if (request.method() === "POST") {
           const payload = request.postDataJSON();
@@ -128,6 +128,8 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
               {kind:"call", name:"Sample call contact", at:new Date(Date.now()-86400000).toISOString(),note:"Call note"},
               {kind:"meeting", name:"Sample meeting contact", at:new Date(Date.now()-5*86400000).toISOString(),note:"Meeting note"},
               {kind:"email", batchId:"fixture-batch", name:"Portfolio update", at:new Date(Date.now()-9*86400000).toISOString(),status:"completed",sent:1,recipients:1},
+              {kind:"email", batchId:"fixture-review", name:"Quarterly follow-up", at:new Date(Date.now()-10*86400000).toISOString(),status:"editing",sent:0,recipients:2},
+              {kind:"email", batchId:"fixture-partial", name:"Regional outreach", at:new Date(Date.now()-10*86400000).toISOString(),status:"completed",sent:3,recipients:5},
             ] });
             if (url.searchParams.has("staff")) return json({ self: { name: "Bo Ladyman", id: "bo@eicatlanta.com" },
               people: [{ name: "Julia Colleague", id: "julia@eicatlanta.com", kind: "internal_user", subtitle: "Associate" }] });
@@ -155,8 +157,29 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
         addEventListener("DOMContentLoaded", () => { TrainingVideo.maybePrompt = () => {}; });
       });
       await page.goto(origin + "/field.html");
-      await page.waitForFunction(() => BOOK_STATE === "ready" && Dial.state.lists.length);
-      await page.evaluate(rows => { TILE_CACHE.set("sample", rows); render(rows, "Fixture"); }, [advisor, prospect]);
+      await page.locator("#fieldListDock").waitFor().catch(error => { throw new Error(errors.join(" | ") || error.message); });
+      for (let attempt=0; attempt<80 && !await page.evaluate(() => BOOK_STATE === "ready"); attempt++)
+        await new Promise(resolve => setTimeout(resolve, 50));
+      assert.equal(await page.evaluate(() => BOOK_STATE), "ready");
+      const navPosition = () => page.locator(".field-nav").evaluate(el => el.getBoundingClientRect().bottom);
+      const dock = page.locator("#fieldListDock");
+      await dock.evaluate(el => { el.hidden = true; });
+      assert.equal(await dock.isVisible(),false);
+      const navBeforeLocation = await navPosition();
+      assert.equal(await page.locator("#list > li").count(),0);
+      assert.equal(navBeforeLocation,750);
+      await page.evaluate(() => {
+        Object.defineProperty(visualViewport,"height",{configurable:true,value:710});
+        visualViewport.dispatchEvent(new Event("resize"));
+      });
+      assert.equal(await navPosition(),710);
+      await page.evaluate(() => {
+        delete visualViewport.height;
+        visualViewport.dispatchEvent(new Event("resize"));
+      });
+      await page.evaluate(rows => { TILE_CACHE.set("sample", rows); render(rows, "Fixture"); renderDial(); }, [advisor, prospect]);
+      assert.equal(await navPosition(),navBeforeLocation);
+      assert.ok((await page.locator("#fieldListDock").boundingBox()).y < (await page.locator(".field-nav").boundingBox()).y);
       const nav = page.getByRole("navigation", { name: "Field navigation" });
       assert.equal(await nav.getByRole("link", { name:"Advisors" }).getAttribute("aria-current"), "page");
       await nav.getByRole("button", { name:"Lists and saved audiences" }).waitFor();
@@ -211,7 +234,13 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const historyPage=page.locator("#fieldHistory");
       await historyPage.getByText("Sample call contact").waitFor();
       await historyPage.getByRole("button",{name:/Portfolio update/}).waitFor();
-      await historyPage.getByRole("button",{name:"All 3",exact:true}).waitFor();
+      await historyPage.getByRole("button",{name:/Portfolio update/})
+        .locator(".field-batch-status").getByText("Fully sent",{exact:true}).waitFor();
+      await historyPage.getByRole("button",{name:/Quarterly follow-up/})
+        .locator(".field-batch-status").getByText("In review",{exact:true}).waitFor();
+      await historyPage.getByRole("button",{name:/Regional outreach/})
+        .locator(".field-batch-status").getByText("Partially sent",{exact:true}).waitFor();
+      await historyPage.getByRole("button",{name:"All 5",exact:true}).waitFor();
       await historyPage.getByText("Yesterday",{exact:true}).waitFor();
       await historyPage.getByRole("searchbox",{name:"Search history"}).fill("Portfolio");
       await historyPage.getByRole("button",{name:"All 1",exact:true}).waitFor();
@@ -221,7 +250,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal(await historyPage.getByText("Sample call contact").count(),0);
       await historyPage.getByText("Sample meeting contact").waitFor();
       assert.equal(await historyPage.getByRole("button",{name:/Portfolio update/}).isVisible(),false);
-      await historyPage.getByRole("button",{name:"Emails 1",exact:true}).tap();
+      await historyPage.getByRole("button",{name:"Emails 3",exact:true}).tap();
       await historyPage.getByRole("button",{name:/Portfolio update/}).waitFor();
       await historyPage.getByRole("button",{name:"Change date range",exact:true}).tap();
       const dates=page.getByRole("dialog",{name:"Date range",exact:true});
@@ -346,27 +375,29 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
         return [rect.x - rowRect.x, rect.y - rowRect.y, rect.width, rect.height];
       });
       const before = await Promise.all([name,call,email].map(metrics));
-      const summaryHeight = (await rowTop.boundingBox()).height;
+      const {height:summaryHeight,y:anchorY} = await rowTop.boundingBox();
       await chevron.tap();
       assert.equal(await trigger.getAttribute("aria-expanded"), "true");
       await row.getByRole("button", {name:"Collapse " + advisor[1]}).waitFor();
       assert.deepEqual(await Promise.all([name,call,email].map(metrics)), before);
       assert.equal((await rowTop.boundingBox()).height, summaryHeight);
-      assert.ok(Math.abs((await row.boundingBox()).y) <= 2, "the expanded advisor scrolls to the top");
+      assert.ok(Math.abs((await rowTop.boundingBox()).y - anchorY) <= 2, "the expanded advisor stays at the same height");
       assert.equal(await sheet.isVisible(), false);
       const finderControls = page.locator("#fieldFinderControls");
       const hiddenFinder = () => finderControls.evaluate(el => el.getBoundingClientRect().bottom <= 1);
-      assert.equal(await hiddenFinder(), true);
-      await page.evaluate(() => scrollBy(0, -40));
-      await page.locator("#fieldFinderControls:not(.field-finder-hidden)").waitFor({state:"attached"});
+      assert.equal(await hiddenFinder(), false);
+      await page.setViewportSize({width,height:540});
       await page.evaluate(() => scrollBy(0, 40));
       await page.locator("#fieldFinderControls.field-finder-hidden").waitFor({state:"attached"});
+      await page.evaluate(() => scrollBy(0, -40));
+      await page.locator("#fieldFinderControls:not(.field-finder-hidden)").waitFor({state:"attached"});
       await page.locator("#q").evaluate(input => input.focus({ preventScroll:true }));
       await page.evaluate(() => scrollBy(0, -32));
       await page.evaluate(() => scrollBy(0, 32));
       assert.equal(await hiddenFinder(), false, "focused search keeps the controls visible");
       await page.locator("#q").evaluate(input => input.blur());
       await page.evaluate(() => scrollTo(0, 0));
+      await page.setViewportSize({width,height:750});
 
       const detail = row.locator(".field-advisor-detail");
       const dividers = detail.locator(".field-inline-divider");
@@ -391,7 +422,9 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const buildingRoster = page.getByRole("dialog",{name:"Other advisors in this building"});
       await buildingRoster.getByText("Jane Prospect",{exact:true}).waitFor();
       assert.equal(await buildingRoster.getByText(advisor[1],{exact:true}).count(),0);
-      await buildingRoster.getByRole("button",{name:"Close",exact:true}).tap();
+      await buildingRoster.getByRole("button",{name:/Jane Prospect/}).tap();
+      await sheet.getByRole("heading",{name:"Jane Prospect",exact:true}).waitFor();
+      await sheet.getByRole("button",{name:"Close contact"}).tap();
       assert.equal(await building.evaluate(node => node === document.activeElement),true);
       await detail.getByRole("button", {name:/Harbour Team/}).tap();
       const roster = page.getByRole("dialog", {name:"Harbour Team"});
@@ -645,6 +678,48 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await listsPage.getByRole("searchbox",{name:"Search members"}).fill("Avery");
       await listsPage.getByRole("button",{name:/Avery Faraway.*Remote Advisory/}).waitFor();
       assert.equal(await page.evaluate(() => Dial.state.listId),"custom");
+      const practiceItems = [advisor, remote].map(person => ({
+        crd:person[0], name:person[1], firm:person[3], phone:person[6], email:person[8],
+      }));
+      queues.push({id:"practice",name:"Practice calls",items:practiceItems,cycle:1,
+        cycleStartedUtc:new Date().toISOString()});
+      await listsPage.locator('[data-ledit="back"]').tap();
+      await page.getByRole("searchbox",{name:"Search lists"}).fill("Practice calls");
+      await page.evaluate(async () => { await Dial.loadLists(); renderLists(); });
+      await listsPage.getByRole("group",{name:"Actions for Practice calls"}).getByRole("button",{name:"Call",exact:true}).tap();
+      const queuePanel = page.locator("#session");
+      await queuePanel.getByText("0 of 2 worked",{exact:true}).waitFor();
+      await queuePanel.getByRole("heading",{name:advisor[1],exact:true}).waitFor();
+      const beforeSave = writes.length;
+      await queuePanel.getByRole("button",{name:"Connected",exact:true}).tap();
+      const queueForm = page.getByRole("dialog",{name:/Call.*Connected/});
+      await queueForm.waitFor();
+      await queueForm.getByRole("button",{name:/All-Cap Value/}).tap();
+      await page.evaluate(() => {
+        window.SpeechRecognition = class {
+          get processLocally() { return this.local; }
+          set processLocally(value) { this.local = value; }
+          start() {
+            if (!this.local) throw Error("Expected local recognition");
+            this.onstart();
+            this.onresult({resultIndex:0,results:[Object.assign([{transcript:"Sample dictation"}],{isFinal:true})]});
+          }
+          stop() { this.onend(); }
+          abort() {}
+        };
+      });
+      await queueForm.getByRole("button",{name:"Dictate note"}).tap();
+      assert.equal(await queueForm.getByRole("textbox",{name:"Note on call"}).inputValue(),"Sample dictation");
+      await queueForm.getByRole("button",{name:"Save call"}).tap();
+      await queuePanel.getByRole("heading",{name:remote[1],exact:true}).waitFor();
+      assert.equal(writes.length,beforeSave+1);
+      assert.equal(writes.at(-1)[1].disposition,"connected");
+      assert.match(writes.at(-1)[1].note,/Products discussed: ACV/);
+      assert.match(writes.at(-1)[1].note,/Sample dictation/);
+      await queuePanel.getByText("1 of 2 worked",{exact:true}).waitFor();
+      await queuePanel.getByRole("button",{name:"No answer",exact:true}).tap();
+      await queuePanel.waitFor({state:"hidden"});
+      assert.equal(writes.at(-1)[1].disposition,"attempted");
       assert.deepEqual(errors, []);
       console.log("Field layout and queue actions verified at " + width
         + " px (sample row height " + Math.round(rowBox.height) + " px)");
