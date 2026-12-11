@@ -323,6 +323,7 @@
     host.classList.toggle("ca-field", field);
     host.classList.toggle("ca-inline-activity", !!inline);
     let staffData;
+    let recognition = null;
     const me = () => staffData?.self?.id ? staffData.self : config.me?.() || {};
     function personName(value) {
       const key = staffKey(value);
@@ -435,11 +436,11 @@
       footer.classList.toggle("ca-footer-error", isError);
     }
 
-    function begin(kind, dial) {
+    function begin(kind, dial, connected = false) {
       if (!state || state.kind !== kind || dial) {
         const shared = state?.mode === "form" && !dial ? state : null;
-        state = { id: crypto.randomUUID(), kind, mode: dial || (field && kind === "call") ? "prompt" : "form",
-          result: "", products: shared?.products || new Set(), attendees: shared?.attendees || new Map(),
+        state = { id: crypto.randomUUID(), kind, mode: !connected && (dial || (field && kind === "call")) ? "prompt" : "form",
+          result: connected ? "connected" : "", products: shared?.products || new Set(), attendees: shared?.attendees || new Map(),
           note: shared?.note || "", dialedAt: dial?.at,
           phone: dial?.phone || config.phone || "", source: dial ? "dialer_prompt" : "manual",
           omittedDefaults: shared?.omittedDefaults || new Set(), more: false };
@@ -459,6 +460,9 @@
     }
 
     function closeForm() {
+      const activeRecognition = recognition;
+      recognition = null;
+      activeRecognition?.abort();
       drafts.delete(crd);
       state = null;
       if (picker.open) picker.close();
@@ -509,7 +513,7 @@
         <div><h4 id="${formId}-title" tabindex="-1">${escape(title)}</h4>
         <p>${escape(card.name)}${dialTime
           ? ` · <span class="ca-dial-time">${escape(dialTime)}</span>` : ""}</p></div>
-        ${!prompt && kind === "call" ? '<button type="button" class="ca-text" data-ca-change>Change</button>' : ""}
+        ${!prompt && kind === "call" && !config.saveConnected ? '<button type="button" class="ca-text" data-ca-change>Change</button>' : ""}
       </header>`;
     }
 
@@ -578,9 +582,9 @@
         ${sheet ? '<div class="ca-voice"><div class="ca-note-box">' : ""}
         <textarea class="ca-note" rows="2" maxlength="4000" data-ca-note aria-label="${placeholder}"
           placeholder="${placeholder}"${sheet ? ` aria-describedby="${formId}-dictate"` : ""}>${escape(state.note)}</textarea>
-        ${sheet ? `<button type="button" class="ca-mic" data-ca-dictate aria-label="Dictate note"
-          title="Dictate note" aria-describedby="${formId}-dictate">${icon("mic")}</button></div>
-          <p class="ca-dictate-hint" id="${formId}-dictate" role="status">Use your keyboard’s microphone to dictate.</p></div>` : ""}
+        ${sheet ? `<button type="button" class="ca-mic" data-ca-dictate aria-label="${recognition ? "Stop dictation" : "Dictate note"}"
+          title="${recognition ? "Stop dictation" : "Dictate note"}" aria-pressed="${Boolean(recognition)}" aria-describedby="${formId}-dictate">${icon("mic")}</button></div>
+          <p class="ca-dictate-hint" id="${formId}-dictate" role="status">${recognition ? "Listening…" : "Use your keyboard’s microphone to dictate."}</p></div>` : ""}
       </form>`;
       showSheet();
       if (sheet && state.note) sizeNote(region.querySelector("[data-ca-note]"));
@@ -863,6 +867,18 @@
       region.querySelectorAll("button").forEach(button => { button.disabled = true; });
       showStatus("Saving " + chosen.kind + "…");
       try {
+        if (config.saveConnected) {
+          await config.saveConnected({
+            note:chosen.note, products:[...chosen.products],
+            attendees:[
+              ...(!chosen.omittedDefaults.has("contact") ? [card.name] : []),
+              ...(!chosen.omittedDefaults.has("self") ? [selfName()] : []),
+              ...[...chosen.attendees.values()].map(person => person.name),
+            ].filter(Boolean),
+          });
+          closeForm();
+          return;
+        }
         const result = await request("/api/log", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ op: "contact_activity", id: chosen.id, crd, name: card.name,
@@ -1014,11 +1030,46 @@
       if (!state) return;
       if ("caCancel" in d) { closeForm(); showStatus(""); return; }
       if ("caDictate" in d) {
+        if (recognition) { recognition.stop(); return; }
         const note = region.querySelector("[data-ca-note]");
         note.focus({ preventScroll:true });
         note.setSelectionRange(note.value.length, note.value.length);
-        region.querySelector(".ca-dictate-hint").textContent =
-          "Tap the microphone on your keyboard, then review what it types.";
+        const fallback = "Tap the microphone on your keyboard, then review what it types.";
+        const hint = message => {
+          const status = region.querySelector(".ca-dictate-hint");
+          if (status) status.textContent = message;
+          const control = region.querySelector("[data-ca-dictate]");
+          if (control) {
+            control.setAttribute("aria-pressed",String(Boolean(recognition)));
+            control.setAttribute("aria-label",recognition ? "Stop dictation" : "Dictate note");
+          }
+        };
+        const Speech = root.SpeechRecognition || root.webkitSpeechRecognition;
+        if (!Speech || !("processLocally" in Speech.prototype)) { hint(fallback); return; }
+        const dictation = new Speech();
+        dictation.processLocally = true;
+        dictation.lang = document.documentElement.lang || "en-US";
+        dictation.continuous = true;
+        recognition = dictation;
+        const finish = message => {
+          if (recognition !== dictation) return;
+          recognition = null;
+          hint(message);
+        };
+        dictation.onstart = () => { if (recognition === dictation) hint("Listening\u2026"); };
+        dictation.onend = () => finish("Dictation finished.");
+        dictation.onerror = () => finish(fallback);
+        dictation.onresult = event => {
+          if (recognition !== dictation || !state) return;
+          const input = region.querySelector("[data-ca-note]");
+          const words = Array.from(event.results).slice(event.resultIndex)
+            .filter(result => result.isFinal).map(result => result[0].transcript.trim()).filter(Boolean).join(" ");
+          if (!input || !words) return;
+          input.value = [input.value.trimEnd(), words].filter(Boolean).join(" ").slice(0,input.maxLength);
+          input.dispatchEvent(new Event("input",{bubbles:true}));
+        };
+        try { hint("Starting microphone\u2026"); dictation.start(); }
+        catch { finish(fallback); }
         return;
       }
       if ("caChange" in d) {
@@ -1151,6 +1202,7 @@
       if (full.open && !fullData) { renderHistory(); load(true); }
     });
     controllers.set(host, {
+      openConnected: () => begin("call", null, true),
       dial(phone) {
         const dial = { phone, at: Date.now() };
         if (sheet) {
@@ -1175,7 +1227,7 @@
       },
     });
     renderForm();
-    load();
+    if (!config.saveConnected) load();
     loadStaff().then(payload => {
       if (!host.isConnected) return;
       staffData = payload;
@@ -1281,6 +1333,7 @@
   root.ContactActivityView = { ownerEmail,
     slot: staticSlot, mount, assets, hint,
     dial: (parent, phone) => lookup(parent)?.dial(phone),
+    openConnected: parent => lookup(parent)?.openConnected(),
     setTeam: (parent, team) => lookup(parent)?.team(team),
     refresh: (parent,key) => lookup(parent)?.refresh(key),
     setDefaults: config => { defaults = config; },
