@@ -228,9 +228,11 @@ module.exports = async function (context, req) {
       }
       if (op === "template_image") {
         const template = await store.getTemplate(String(req.query.templateId || ""));
-        const image = ((template && template.images) || [])
+        const snapshot = req.query.batchId && req.query.messageId
+          ? await store.getMessage(who.id,String(req.query.batchId),String(req.query.messageId)) : null;
+        const image = (snapshot ? (snapshot.inlineImages || []).filter(i=>i.kind!=="signature-photo") : (template && template.images) || [])
           .find((i) => String(i.id) === String(req.query.imageId || ""));
-        if (!image) throw service.httpError(404, "No such chart on that template.");
+        if (!image || (req.query.sha && req.query.sha !== image.sha256)) throw service.httpError(404, "No such chart on that template.");
         const bytes = await store.templateImageBytes(image);
         context.res = { status: 200, isRaw: true, body: bytes, headers: {
           "Content-Type": image.contentType || "application/octet-stream",
@@ -470,7 +472,7 @@ module.exports = async function (context, req) {
       const bytes = Buffer.from(String(body.dataBase64 || ""), "base64");
       if (!bytes.length) throw service.httpError(400, "The uploaded image was empty or not valid base64.");
       const saved = await store.putTemplateImage(who, { templateId: body.templateId,
-        imageId: body.imageId, name: body.name, bytes, maxBytes: service.attachmentLimit() });
+        imageId: body.imageId, name: body.name, naturalWidth:body.naturalWidth, bytes, maxBytes: service.attachmentLimit() });
       return ok(context, { ok: true, saved, templates: await store.listTemplates() }, 201);
     }
     if (["put_document", "update_document", "delete_document", "put_material_routes"].includes(op)) {

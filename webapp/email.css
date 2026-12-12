@@ -1105,3 +1105,44 @@
 .mail-steps [aria-current] b{color:var(--panel)}
 .mail-settings #customDays[hidden]{display:none}
 .mail-prepare #emailCreateButton{width:auto;min-width:170px}
+
+/* Inline charts share one width across both preview modes and the mail editor. */
+.email-compose:has(.chart-workspace){width:min(1310px,98vw)}
+.email-tpl.chart-workspace{width:100%;height:100%;min-height:0;box-sizing:border-box;max-width:none;display:grid;grid-template-columns:minmax(370px,1fr) minmax(0,660px);grid-template-rows:minmax(0,1fr) auto;gap:14px 20px}
+.chart-form,.chart-scroll{min-width:0;overflow:auto;scrollbar-gutter:stable}
+.chart-form{padding-right:12px}
+.chart-form fieldset{min-width:0}
+.chart-form .email-doclist li{flex-wrap:wrap}
+.chart-form .email-doc-main{overflow-wrap:anywhere}
+.chart-workspace .email-done-actions .ask-btn{width:auto;flex:0 0 auto}
+.chart-workspace .email-done-actions{grid-column:1/-1;border-top:1px solid var(--hair);padding-top:12px;align-items:center}
+.chart-studio{display:flex;min-height:0;min-width:0;flex-direction:column;gap:10px;font-size:13px}
+.chart-studio header,.chart-tools>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.chart-studio header{justify-content:space-between}
+.chart-studio :is(button,select,input){font:inherit;color:var(--ink);background:var(--panel-2);border:1px solid var(--hair);border-radius:7px;padding:7px 10px}
+.chart-studio button{cursor:pointer}
+.chart-studio button:hover,.chart-studio button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.chart-studio input[type=number]{width:66px}
+.chart-studio [hidden]{display:none!important}
+.chart-scroll{flex:1;background:var(--panel-2);border-radius:10px;padding:12px 0}
+.chart-scroll #tplPrev1{background:#fff;color:#21282d;margin:0 auto;box-sizing:border-box;width:min(100%,624px);border:0;padding:12px;max-height:none;overflow-wrap:anywhere;min-height:100%;font:14px/1.5 Arial,sans-serif}
+.chart-studio[data-screen=mobile] #tplPrev1{width:min(100%,399px)}
+.chart-studio small,.chart-tools output{color:var(--muted);font-size:12px}
+.chart-tools{padding:10px;border:1px solid var(--hair);border-radius:10px;display:grid;gap:7px;font-size:12px;overflow:auto;max-height:42%}
+.chart-tools strong{flex:1;overflow-wrap:anywhere}
+.chart-tools output.warning{color:var(--warn)}
+.mail-chart{display:block;max-width:100%;position:relative;margin-block:12px;line-height:0}
+.mail-chart img{display:block;max-width:100%;height:auto}
+.mail-chart[style*="px;"] img{width:100%}
+.email-rich-editor .mail-chart[data-token]{background:transparent}
+.chart-studio .mail-chart{cursor:pointer}
+.chart-studio .mail-chart:is(.selected,:hover,:focus-visible){outline:2px solid #178778;outline-offset:1px}
+.mail-chart.selected i{position:absolute;bottom:-6px;width:12px;height:12px;background:#178778;border:2px solid white;border-radius:3px;touch-action:none;cursor:nwse-resize;right:-6px}
+.mail-chart.selected i[data-edge="-1"]{left:-6px;right:auto;cursor:nesw-resize}
+.chart-signature{margin-top:20px;max-width:100%;overflow:auto}
+@media(max-width:1020px){
+ .email-tpl.chart-workspace{display:block;height:auto;padding:12px}
+ .chart-form,.chart-scroll{overflow:visible;scrollbar-gutter:auto}
+ .chart-studio{padding:16px 0}
+ .chart-workspace .email-done-actions{position:sticky;bottom:0;background:var(--panel);z-index:1;padding-bottom:10px}
+}

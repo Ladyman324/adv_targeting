@@ -560,7 +560,7 @@ async function validateBatch(who, batchId, options = {}) {
           crd: mate.crd, name: mate.name, email: mate.email,
         })));
         const refresh = identityPresentationRefresh(
-          message, approved, batch, sender, images);
+          message, approved, batch, sender, message.inlineImages || images);
         presentationChanged = refresh.changed;
         if (refresh.blocked) {
           identityErrors.push({
@@ -589,8 +589,11 @@ async function validateBatch(who, batchId, options = {}) {
     const reviewed = presentationChanged ? false
       : (options.reviewed === true ? true : message.reviewed);
     const candidate = { ...message, ...identityPatch, reviewed };
+    const available = knownImageIds && message.inlineImages
+      ? new Set(message.inlineImages.filter(i=>i.kind!=="signature-photo" && knownImageIds.has(i.id)).map(i=>i.id))
+      : knownImageIds;
     const validation = await validateMessage(candidate, duplicates, cfg, currentDocsById,
-      Number(batch.commonRevision) || 0, knownImageIds, identityErrors);
+      Number(batch.commonRevision) || 0, available, identityErrors);
     return store.patchMessage(who.id, batchId, message.id, { ...identityPatch, reviewed, validation,
       state: validation.errors.length ? "invalid" : (message.state === "invalid" ? "editing" : message.state) }, message.etag);
   });
@@ -1378,7 +1381,7 @@ ${bodyTemplate}`.matchAll(core.IMAGE_TOKEN)) {
       if (overwrite) patch.subjectOverridden = false;
     }
     if (overwrite || !m.bodyOverridden) {
-      Object.assign(patch, core.renderBody(bodyTemplate, bodyRichHtml, recipient, sender, images));
+      Object.assign(patch, core.renderBody(bodyTemplate, bodyRichHtml, recipient, sender, m.inlineImages || images));
       if (overwrite) patch.bodyOverridden = false;
     }
     await store.patchMessage(who.id, batch.id, m.id, patch, m.etag);
@@ -1403,7 +1406,7 @@ async function updateMessage(who, input) {
     patch.subjectOverridden = false;
   } else if ("subject" in input) { patch.subject = String(input.subject || "").slice(0, 500); patch.subjectOverridden = true; }
   const tpl = await store.getTemplate(batch.templateId);
-  const tplImages = (tpl && tpl.images) || [];
+  const tplImages = message.inlineImages || (tpl && tpl.images) || [];
   const sender = (await auth.status(who.id).catch(() => null) || {}).profile || null;
   if ("bodyText" in input || "bodyRichHtml" in input) {
     Object.assign(patch, core.renderBody(String(input.bodyText || "").slice(0, core.config().maxBodyChars),
@@ -1890,7 +1893,7 @@ async function followUpOriginals(who, batch, st = store) {
   return (await st.listMessages(who.id, parent.id)).filter((m) => m.state === "sent").map((m) => ({
     graphMessageId: m.graphMessageId, subject: m.subject || "", bodyText: m.bodyText || "",
     bodyHtml: m.bodyHtml || "", signatureHtml: m.signatureHtml || "",
-    inlineImages: m.inlineImages || [], templateId: parent.templateId || "",
+    inlineImages: m.inlineImages || [], templateId: parent.templateId || "", batchId:parent.id, messageId:m.id,
     senderMail: parent.senderMail || parent.graphMailbox || "",
     sentUtc: m.sentUtc || "", name: m.recipientName || "", email: m.recipientEmail || "",
     attachments: (m.attachments || []).map((d) => ({ name: d.name || "Document" })),

@@ -541,7 +541,21 @@ async function putTemplate(who, input) {
   const lint = core.lintTemplate({ subject, bodyText, maxBodyChars: core.config().maxBodyChars });
   const existing = await getOptional("templates", "approved", id);
   // existing is null for a template being created, which is the normal case here.
+  if (existing && input.version && Number(input.version)!==Number(existing.version || 1))
+    throw Object.assign(new Error("Another administrator saved changes. Reopen the template before saving."),{statusCode:409});
   const images = parse(existing ? existing.imagesJson : "", []);
+  // Only presentation settings may be supplied by the editor. Blob paths, IDs and
+  // content hashes must come from this template's stored image records.
+  for (const edit of input.imageEdits || []) {
+    const image = images.find(i => i.id === edit.id);
+    if (!image || edit.sha256 !== image.sha256)
+      throw Object.assign(new Error("Chart changed. Reopen this template before saving."), {statusCode:409});
+    if (!Number.isInteger(edit.width) || edit.width < 32 || edit.width > 600 ||
+        !["left","center","right"].includes(edit.alignment))
+      throw Object.assign(new Error("Choose a chart width from 32 to 600 px and a valid alignment."), {statusCode:400});
+    image.displayWidth = edit.width;
+    image.alignment = edit.alignment;
+  }
   // Every {{image:x}} must name an image approved onto THIS template. Otherwise
   // the token is sent as literal text, which is the same silent failure the
   // merge-field linting exists to prevent.
@@ -582,7 +596,18 @@ async function putTemplate(who, input) {
     published: existing ? existing.published !== false : false,
     version: (Number(existing && existing.version) || 0) + 1,
     updatedUtc: now(), updatedBy: clean(who && who.name, 256) };
-  await (await table("templates")).upsertEntity(entity, "Replace");
+  for (const edit of input.imageEdits || []) {
+    if (!edit.replacement) continue;
+    const image = images.find(i => i.id === edit.id);
+    const bytes = Buffer.from(edit.replacement,"base64");
+    if (bytes.length > core.config().maxAttachmentBytes)
+      throw Object.assign(new Error("The replacement exceeds the attachment limit."), {statusCode:400});
+    Object.assign(image, await storeChart(id, image.id, bytes));
+  }
+  entity.imagesJson = json(images);
+  const templates = await table("templates");
+  if (existing) await templates.updateEntity(entity,"Replace",{etag:existing.etag});
+  else await templates.createEntity(entity);
   return { id, version: entity.version, warnings: lint.warnings, replaced: !!existing };
 }
 
@@ -643,23 +668,30 @@ async function imageContainer() {
   return c;
 }
 
-async function putTemplateImage(who, { templateId, imageId, name, bytes, maxBytes }) {
+async function storeChart(tid, iid, bytes) {
+  const contentType = imageTypeOf(bytes);
+  const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+  const blobName = `${tid}/${iid}-${sha256.slice(0,16)}`;
+  await (await imageContainer()).getBlockBlobClient(blobName).uploadData(bytes,
+    { blobHTTPHeaders: { blobContentType: contentType }, metadata: { sha256 } });
+  return {blobName,contentType,size:bytes.length,sha256};
+}
+
+async function putTemplateImage(who, { templateId, imageId, name, bytes, maxBytes, naturalWidth }) {
   const tid = safeDocId(templateId), iid = safeDocId(imageId || name);
   const existing = await getOptional("templates", "approved", tid);
   if (!existing) { const e = new Error("Save the template before adding charts to it."); e.statusCode = 404; throw e; }
-  const contentType = imageTypeOf(bytes);
   if (maxBytes && bytes.length > maxBytes) {
     const e = new Error("That image exceeds the application attachment limit."); e.statusCode = 400; throw e;
   }
-  const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
-  const blobName = `${tid}/${iid}-${sha256.slice(0, 16)}`;
-  await (await imageContainer()).getBlockBlobClient(blobName).uploadData(bytes,
-    { blobHTTPHeaders: { blobContentType: contentType }, metadata: { sha256 } });
-  const images = parse(existing.imagesJson, []).filter((i) => i.id !== iid);
-  images.push({ id: iid, name: clean(name || iid, 200), blobName, contentType,
-    size: bytes.length, sha256, cid: `${iid}@eicadvisormap` });
-  await (await table("templates")).upsertEntity({ partitionKey: "approved", rowKey: tid,
-    imagesJson: json(images), updatedUtc: now(), updatedBy: clean(who && who.name, 256) }, "Merge");
+  const images = parse(existing.imagesJson, []);
+  if (images.some(i=>i.id===iid) || iid.length>61)
+    throw Object.assign(new Error("Choose a unique chart name up to 61 characters. Use Replace to update an existing image."),{statusCode:400});
+  images.push({ id: iid, name: clean(name || iid, 200), ...await storeChart(tid,iid,bytes),
+    displayWidth: Number.isInteger(naturalWidth) ? Math.min(600,Math.max(32,naturalWidth)) : 600,
+    alignment:"left", cid: `${iid}@eicadvisormap` });
+  await (await table("templates")).updateEntity({ partitionKey: "approved", rowKey: tid,
+    imagesJson: json(images), updatedUtc: now(), updatedBy: clean(who && who.name, 256) }, "Merge",{etag:existing.etag});
   return { templateId: tid, imageId: iid, placeholder: `{{image:${iid}}}`, images };
 }
 
@@ -668,17 +700,15 @@ async function deleteTemplateImage(who, templateId, imageId) {
   const existing = await getOptional("templates", "approved", tid);
   if (!existing) { const e = new Error("That template does not exist."); e.statusCode = 404; throw e; }
   const all = parse(existing.imagesJson, []);
-  const gone = all.find((i) => i.id === iid);
   // Refuse while the body still references it: allowing the delete would turn a
   // rendered chart into the literal text "{{image:chart}}" on the next send.
   if (String(existing.bodyText || "").toLowerCase().includes(`{{image:${iid}}}`)) {
     const e = new Error(`The body still uses {{image:${iid}}}. Remove the placeholder first.`);
     e.statusCode = 409; throw e;
   }
-  await (await table("templates")).upsertEntity({ partitionKey: "approved", rowKey: tid,
-    imagesJson: json(all.filter((i) => i.id !== iid)), updatedUtc: now() }, "Merge");
-  try { if (gone && gone.blobName) await (await imageContainer()).getBlockBlobClient(gone.blobName).deleteIfExists(); }
-  catch { /* orphan blob costs pennies */ }
+  await (await table("templates")).updateEntity({ partitionKey: "approved", rowKey: tid,
+    imagesJson: json(all.filter((i) => i.id !== iid)), updatedUtc: now() }, "Merge",{etag:existing.etag});
+  // Prepared messages still reference this immutable image by content hash.
   return { templateId: tid, imageId: iid };
 }
 

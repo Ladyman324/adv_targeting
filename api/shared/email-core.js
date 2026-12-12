@@ -359,6 +359,18 @@ function blockToHtml(lines) {
   return out.join("");
 }
 
+// The HTML width attribute is intentional. Some desktop mail clients ignore CSS sizing.
+function chartHtml(image) {
+  const width = Number.isInteger(image.displayWidth) && image.displayWidth >= 32 && image.displayWidth <= 600
+    ? image.displayWidth : 0;
+  const align = image.alignment === "right" ? "right" : image.alignment === "center" ? "center" : "left";
+  const margin = align === "center" ? "12px auto" : align === "right" ? "12px 0 12px auto" : "12px 0";
+  const escape = s => String(s || "").replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/[<>]/g,"");
+  return `<img src="cid:${escape(image.cid)}" alt="${escape(image.name || image.id)}" `
+    + (width ? `width="${width}" ` : "")
+    + `style="${width ? "width:"+width+"px;" : ""}max-width:100%;height:auto;display:block;margin:${margin}">`;
+}
+
 function plainTextToSafeHtml(text, images = []) {
   const byId = new Map((images || []).map((i) => [String(i.id).toLowerCase(), i]));
   const escaped = String(text || "")
@@ -372,9 +384,7 @@ function plainTextToSafeHtml(text, images = []) {
   return html.replace(IMAGE_TOKEN, (whole, raw) => {
     const image = byId.get(String(raw).toLowerCase());
     if (!image) return whole;
-    const alt = String(image.name || raw).replace(/[<>"']/g, "");
-    return `<img src="cid:${image.cid}" alt="${alt}" `
-      + `style="max-width:100%;height:auto;display:block;margin:12px 0">`;
+    return chartHtml(image);
   });
 }
 
@@ -440,7 +450,7 @@ function renderBody(bodyText, bodyRichHtml, recipient, sender, images = []) {
   const byId = new Map((images || []).map(image => [String(image.id).toLowerCase(), image]));
   let rendered = rich.replace(IMAGE_TOKEN, (whole, id) => {
     const image = byId.get(String(id).toLowerCase());
-    return image ? `<img src="cid:${escape(image.cid)}" alt="${escape(image.name || id)}" style="max-width:100%;height:auto;display:block;margin:12px 0">` : whole;
+    return image ? chartHtml(image) : whole;
   });
   // Paragraph/list spacing is explicit so the editor and Outlook agree.
   rendered = rendered.replace(/<(p|div)>/g, '<$1 style="margin:0 0 12px">')
@@ -466,6 +476,7 @@ function sanitizeEmailHtml(html) {
     // images by default, so a linked chart would simply be missing.
     allowedSchemesByTag: { img: ["cid"] },
     allowedStyles: {
+      img: { margin: [/^12px (auto|0 12px auto)$/] },
       "*": {
         color: [/^#[0-9a-f]{3,8}$/i, /^rgb\(/i],
         "font-family": [/^[a-z0-9 ,.'"-]+$/i],

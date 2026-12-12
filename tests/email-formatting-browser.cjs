@@ -49,18 +49,20 @@ async function saveIndividual(page) {
       await page.route("**/*", async route => {
         const url = new URL(route.request().url());
         assert.equal(url.origin, "https://email-test.invalid");
-        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/' + (viewport.width < 500 ? 'field.css' : 'style.css') + '"><link rel="stylesheet" href="/email.css"></head><body><script src="/email.js"></script></body></html>' });
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/' + (viewport.width < 500 ? 'field.css' : 'style.css') + '"><link rel="stylesheet" href="/email.css"></head><body><script src="/email.js"></script></body></html>' });
         if (["/style.css", "/field.css", "/email.css", "/email.js"].includes(url.pathname)) return route.fulfill({ contentType: url.pathname.endsWith(".js") ? "text/javascript" : "text/css", body: fs.readFileSync(path.join(root, "webapp", url.pathname.slice(1)), "utf8") });
         assert.equal(url.pathname, "/api/email");
         const op = url.searchParams.get("op"), body = route.request().postDataJSON() || {};
         requests.push({ op, body });
+        if(op==="template_image") return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="900" height="450"><rect width="900" height="450" fill="#147c78"/></svg>'});
         if (op === "catalog") return route.fulfill({ json: { templates: [template], documents: [], isAdmin: true, config: {}, limits: {}, internalRecipients: [],
           policy: { directSendAvailable: false }, connection: { connected: true, profile: { displayName: "Example Sender", jobTitle: "Director" } } } });
         if (op === "lint_template") return route.fulfill({ json: { ok: true, errors: [], warnings: [] } });
         if (op === "capacity_plan") return route.fulfill({ json: { deliveryPlan: { fit: true, hash: "mock", days: [], externalUnits: 1 } } });
         if (op === "put_template") {
           template = { ...template, ...body, ...core.normalizeRichBody(body.bodyRichHtml), version: 2 };
-          return route.fulfill({ json: { id: template.id, version: 2 } });
+          for(const i of template.images||[]){ const edit=body.imageEdits.find(x=>x.id===i.id); if(edit)Object.assign(i,{displayWidth:edit.width,alignment:edit.alignment}); }
+          return route.fulfill({ json: {saved:{id:template.id,version:2},templates:[template]} });
         }
         if (op === "update_message") {
           const m = data.messages[0];
@@ -119,6 +121,50 @@ async function saveIndividual(page) {
       await page.locator("#tplSave").click();
       await page.waitForFunction(() => document.querySelector("#tplSave")?.textContent === "Saved");
       assert.ok(requests.some(r => r.op === "put_template" && r.body.bodyRichHtml));
+      const chart={id:"test",cid:"test@map",sha256:"abc",name:"Test chart",size:512,displayWidth:600};
+      template.images=[chart];template.bodyText+="\n{{image:test}}";template.bodyRichHtml+="<p>{{image:test}}</p>";
+      await page.evaluate(()=>window.EmailComposer.openAdmin("templates"));
+      await page.locator('[data-email="tpl-edit"]').first().click();
+      const img=page.locator("#tplPrev1 img").first();
+      await img.click();
+      await page.locator(".chart-tools output").filter({hasText:"900 × 450"}).waitFor();
+      if(viewport.width>1000){
+        assert.equal((await img.boundingBox()).width,600);
+        await page.locator("button[data-screen=mobile]").click();
+        assert.equal((await img.boundingBox()).width,375);
+        await page.locator("button[data-screen=desktop]").click();
+        await page.locator("[data-edge='1']").scrollIntoViewIfNeeded();
+        const handle=await page.locator("[data-edge='1']").boundingBox();
+        await page.mouse.move(handle.x+5,handle.y+5);await page.mouse.down();await page.mouse.move(handle.x-95,handle.y+5);await page.mouse.up();
+        assert.equal((await img.boundingBox()).width,500);
+      }
+      const replacement=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=180;c.height=90;return c.toDataURL().split(",")[1];});
+      await page.locator('.chart-tools input[type=file]').setInputFiles({name:"small.png",mimeType:"image/png",buffer:Buffer.from(replacement,"base64")});
+      await page.locator(".chart-tools output").filter({hasText:"Enlarging"}).waitFor({timeout:5000});
+      await page.locator("[data-tool=reset]").click();
+      assert.equal((await img.boundingBox()).width,180);
+      await page.locator("[aria-label='Image width in pixels']").fill("150");
+      assert.equal((await img.boundingBox()).width,150);
+      await page.locator("button[data-width='200']").click();
+      assert.equal((await img.boundingBox()).height,100);
+      await page.locator("[data-align=center]").click();
+      await page.locator("#tplSave").click();
+      await page.waitForFunction(()=>document.querySelector("#tplSave")?.textContent==="Saved");
+      assert.equal(template.images[0].displayWidth,200);
+      assert.equal(template.images[0].alignment,"center");
+      await page.evaluate(()=>window.EmailComposer.open([{crd:"123",name:"Dana",email:"dana@example.test"}]));
+      await page.locator("#sharedBodyEditor img").waitFor();
+      data.messages[0].inlineImages=template.images;
+      data.messages[0].bodyText="Test {{image:test}}";
+      data.messages[0].bodyRichHtml="";
+      data.messages[0].bodyHtml=core.renderBody("Test {{image:test}}","",null,null,template.images).bodyHtml;
+      await page.evaluate(id=>window.EmailComposer.openBatch(id),batchId);
+      await page.locator('.mail-steps [data-stage="1"]').click();
+      await page.locator("#emailOneBodyEditor img").waitFor({timeout:5000});
+      await page.locator("#emailOneBodyEditor").evaluate(el=>el.dispatchEvent(new Event("input")));
+      assert.match(await page.locator("#emailOneBody").inputValue(),/\{\{image:test\}\}/);
+      assert.doesNotMatch(await page.locator("#emailOneBody").evaluate(el=>el._richHtml),/img src|template_image/);
+      assert.equal(await page.locator(".email-preview img[width='200']").count(),1);
       assert.equal(requests.filter(r => ["approve", "send", "direct_send"].includes(r.op)).length, 0);
       assert.deepEqual(errors, []);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

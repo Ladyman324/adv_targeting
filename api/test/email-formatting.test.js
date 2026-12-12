@@ -139,3 +139,16 @@ test("an approved identity presentation refresh retains template formatting", ()
     { commonSubject: "Hello", commonBodyText: "Hi {{first_name}}", commonBodyRichHtml: html }, sender, []);
   assert.equal(refreshed.changed, true); assert.match(refreshed.patch.bodyHtml, /<b>Dana<\/b>/);
 });
+
+test("inline charts keep their approved size and alignment in plain and formatted bodies",()=>{
+  const core=require("../shared/email-core");
+  const token="{{image:quarter}}";
+  for(const rich of ["","<p>"+token+"</p>"]){
+    const render=props=>core.renderBody(token,rich,null,null,[{id:"quarter",cid:"cid-1",name:"Quarter",...props}]).bodyHtml;
+    const html=render({displayWidth:320,alignment:"center"});
+    assert.match(html,/width="320"/);
+    assert.match(html,/max-width:100%;height:auto;display:block;margin:12px auto/);
+    assert.match(render({alignment:"right"}),/margin:12px 0 12px auto/);
+    assert.doesNotMatch(render({displayWidth:9999,alignment:"unsafe"}),/9999|unsafe/);
+  }
+});

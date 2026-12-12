@@ -1092,6 +1092,10 @@
         return mark;
       }));
     }
+    for(const mark of editor.querySelectorAll("[data-token]")){
+      if(/^\{\{\s*image:/i.test(mark.dataset.token))mark.replaceWith(mark.dataset.token);
+    }
+    illustrate(editor,t.id,t.images);
     const subject=document.getElementById("sharedSubject");
     let pattern=t.subject;
     subject.oninput=()=>{pattern=subject.value;};
@@ -1108,6 +1112,7 @@
       subject.value=pattern.replace(salesToken,display);
       if(inputs.every(n=>!n.required||n.value.trim()) && document.getElementById("emailNotice")?.textContent==="Complete the required message fields.")notice("");
       editor.querySelectorAll("[data-token]").forEach(mark=>{
+        if(mark.dataset.chart)return;
         mark.textContent=mark.dataset.token.replace(salesToken,display);
         mark.classList.toggle("needs-value",mark.textContent.startsWith("[["));
       });
@@ -2022,7 +2027,7 @@ function routesHtml() {
       missingDocumentIds: [...new Set(missingDocumentIds)] };
   }
 
-  const templateFingerprint = (t) => JSON.stringify([t.name, t.documentNumber, t.author,
+  const templateFingerprint = (t) => JSON.stringify([(t.images||[]).map(i=>[i.id,i.displayWidth,i.alignment,!!i.replacement]),t.name, t.documentNumber, t.author,
     t.approvalDate, t.subject, t.bodyText, cleanRichHtml(t.bodyRichHtml || ""), t.repNotes,
     messageFields(t).map(f=>[f.key,f.label,f.type,f.required,f.help||"",f.choices||"",f.format||"long"]),
     [...(t.requiredMaterialFamilyIds || [])].sort(), [...(t.requiredDocumentIds || [])].sort()]);
@@ -2209,7 +2214,7 @@ function routesHtml() {
       if (range && editor.contains(range.commonAncestorContainer)) { selection.removeAllRanges(); selection.addRange(range); }
     };
     const rawHtml=()=>{
-      if(id!=="sharedBody") return editor.innerHTML;
+      if(!editor.querySelector("[data-token]")) return editor.innerHTML;
       const clone=editor.cloneNode(true);
       clone.querySelectorAll("[data-token]").forEach(n=>n.replaceWith(n.dataset.token));
       return clone.innerHTML;
@@ -2278,6 +2283,149 @@ function routesHtml() {
     box._insertRichText = value => { restore(); command("insertText", value); };
   }
 
+  // Keep the token as the serialized value. The preview is never submitted as user HTML.
+  function chartUrl(tid,img,batchId,messageId) {
+    const params=new URLSearchParams({op:"template_image",templateId:tid,imageId:img.id,sha:img.sha256||""});
+    if(batchId && messageId){params.set("batchId",batchId);params.set("messageId",messageId);}
+    return "/api/email?"+params;
+  }
+  function chartMarkup(tid,img,admin=false,batchId,messageId) {
+    const src=img.localSrc || chartUrl(tid,img,batchId,messageId);
+    const margin=img.alignment==="center"?"auto auto":img.alignment==="right"?"auto 0":"0 auto";
+    const w=Number(img.displayWidth);
+    return `<span class="mail-chart" data-chart="${esc(img.id)}" style="width:${w>0?w+'px':'fit-content'};margin-inline:${margin}"
+      ${admin?'role="button" tabindex="0" aria-label="Format '+esc(img.name)+'"':""}>
+      <img src="${esc(src)}" alt="${esc(img.name)}" draggable="false">${admin?'<i data-edge="-1"></i><i data-edge="1"></i>':""}</span>`;
+  }
+  function illustrate(editor,templateId,images,batchId,messageId){
+    if(!editor || !images?.length)return;
+    const walker=document.createTreeWalker(editor,NodeFilter.SHOW_TEXT), nodes=[];
+    while(walker.nextNode()) nodes.push(walker.currentNode);
+    for(const n of nodes){
+      const parts=n.data.split(/(\{\{\s*image:[a-z0-9-]+\s*\}\})/gi);
+      if(parts.length===1) continue;
+      n.replaceWith(...parts.map((token,index)=>{
+        if(!(index%2))return token;
+        const img=images.find(i=>i.kind!=="signature-photo" && i.id===token.split(":")[1].slice(0,-2).trim().toLowerCase());
+        if(!img)return token;
+        const el=document.createElement("span");
+        el.innerHTML=chartMarkup(templateId,img,false,batchId,messageId);
+        const chart=el.firstElementChild;
+        chart.dataset.token=token;chart.contentEditable="false";
+        return chart;
+      }));
+    }
+  }
+  function previewTemplate(t){
+    const preview=document.getElementById("tplPrev1");
+    if(!preview)return;
+    const sample=document.getElementById("tplSample").value==="thin"?SAMPLE_THIN:SAMPLE;
+    preview.innerHTML=previewHtml(t,sample)+
+      '<div class="chart-signature">'+(catalog.signatureHtml||"Example Sender<br>EIC")+'</div>';
+  }
+  function chartTools(t){
+    const panel=document.querySelector(".chart-studio"),tools=panel.querySelector(".chart-tools");
+    const preview=panel.querySelector("#tplPrev1");
+    const width=tools.querySelector("input[type=number]");
+    let current, original, dragging;
+    const selected=()=>[...preview.querySelectorAll(".mail-chart")].filter(n=>n.dataset.chart===current?.id);
+    const info=tools.querySelector("output");
+    function update(){
+      if(!current)return;
+      const w=current.displayWidth||Math.min(original?.naturalWidth||600,600);
+      width.value=w;
+      const ratio=original?.naturalHeight/original?.naturalWidth;
+      info.textContent=original?.naturalWidth ?
+        `Original ${original.naturalWidth} × ${original.naturalHeight} · ${bytes(current.size)}   /   Display ${w} × ${Math.round(w*ratio)} px`+
+        (w>original.naturalWidth?" · Enlarging may blur this image.":""):"Checking resolution…";
+      info.classList.toggle("warning",w>original?.naturalWidth);
+      tools.querySelectorAll("[data-width],[data-align]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.width?
+        Number(b.dataset.width)===w:b.dataset.align===(current.alignment||"left")));
+      for(const chart of selected()){
+        chart.classList.add("selected");
+        chart.style.width=current.displayWidth?w+"px":"fit-content";
+        chart.style.marginInline=current.alignment==="right"?"auto 0":current.alignment==="center"?"auto":"0 auto";
+      }
+    }
+    function select(id){
+      current=t.images.find(i=>i.id===id);
+      if(!current)return;
+      preview.querySelectorAll(".selected").forEach(n=>n.classList.remove("selected"));
+      tools.hidden=false;
+      tools.querySelector("strong").textContent=current.name;
+      original=new Image();
+      original.onload=update;
+      original.onerror=()=>{info.textContent="Image unavailable. Replace it or reload the template.";};
+      original.src=current.localSrc||chartUrl(t.id,current);
+      update();
+    }
+    function resize(value){
+      current.displayWidth=Math.max(32,Math.min(600,Math.round(value)));
+      update();paintSaveState();
+    }
+    panel.onchange=e=>{
+      if(e.target.id==="tplSample"){previewTemplate(collectTemplate());update();}
+    };
+    width.onchange=()=>resize(width.valueAsNumber||current.displayWidth||600);
+    width.oninput=()=>{if(width.valueAsNumber>=32 && width.valueAsNumber<=600)resize(width.valueAsNumber);};
+    panel.onclick=e=>{
+      const b=e.target.closest("button"),chart=e.target.closest("[data-chart]");
+      if(chart){select(chart.dataset.chart);chart.scrollIntoView({block:"nearest"});return;}
+      if(!b)return;
+      if(b.dataset.screen){
+        panel.dataset.screen=b.dataset.screen;
+        panel.querySelectorAll("[data-screen]").forEach(x=>x.setAttribute("aria-pressed",x===b));return;
+      }
+      if(b.dataset.width)resize(+b.dataset.width);
+      if(b.dataset.align){current.alignment=b.dataset.align;resize(+width.value);}
+      if(b.dataset.tool==="reset"){current.alignment="left";resize(original.naturalWidth||600);}
+      if(b.dataset.tool==="replace")tools.querySelector("[type=file]").click();
+      if(b.dataset.tool==="close"){tools.hidden=true;selected().forEach(n=>n.classList.remove("selected"));current=null;}
+      if(b.dataset.tool==="remove"){
+        const pattern=new RegExp("\\{\\{\\s*image:"+current.id+"\\s*\\}\\}","gi");
+        const edit=document.getElementById("tplBodyEditor");
+        edit.innerHTML=edit.innerHTML.replace(pattern,"");
+        edit.dispatchEvent(new Event("input",{bubbles:true}));
+        tools.hidden=true;current=null;
+      }
+    };
+    preview.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();e.target.click();}};
+    preview.onpointerdown=e=>{
+      if(!e.target.dataset.edge)return;
+      e.preventDefault();
+      const el=e.target.closest(".mail-chart");
+      dragging={x:e.clientX,w:el.offsetWidth,factor:Number(e.target.dataset.edge)*(current.alignment==="center"?2:1)};
+      preview.setPointerCapture(e.pointerId);
+    };
+    preview.onpointermove=e=>{if(dragging)resize(dragging.w+dragging.factor*(e.clientX-dragging.x));};
+    preview.onlostpointercapture=()=>{dragging=null;};
+    tools.querySelector("[type=file]").onchange=async e=>{
+      const file=e.target.files[0],image=current;
+      if(!file)return;
+      e.target.value="";
+      try{
+        const data=await readAsBase64(file);
+        const check=new Image();
+        check.src="data:"+file.type+";base64,"+data;
+        await check.decode();
+        if(!/^image\/(png|jpeg|gif)$/.test(file.type))throw Error();
+        image.localSrc=check.src;image.replacement=data;image.size=file.size;
+        image.displayWidth ||= Math.min(600,check.naturalWidth);
+        previewTemplate(collectTemplate());select(image.id);paintSaveState();
+      }catch{info.textContent="Choose a valid PNG, JPEG or GIF.";}
+    };
+    document.querySelectorAll("[data-format-chart]").forEach(btn=>btn.onclick=()=>{
+      select(btn.dataset.formatChart);
+      const chart=selected()[0];
+      if(chart)chart.scrollIntoView({block:"nearest"});
+      else info.textContent="Insert the image in the message to preview it.";
+    });
+    preview.addEventListener("error",e=>{
+      if(e.target.closest(".mail-chart"))e.target.alt="Image unavailable · "+e.target.alt;
+    },true);
+    panel.syncSelection=update;
+  }
+
   function previewHtml(tpl, r) {
     const images = tpl.images || [];
     const body = mergePreview(tpl.bodyText, r);
@@ -2285,7 +2433,7 @@ function routesHtml() {
       : esc(body).split(/\n{2,}/).map(previewBlock).join(""))
       .replace(/\{\{\s*image:([a-z0-9-]+)\s*\}\}/gi, (whole, id) => {
         const img = images.find((i) => i.id.toLowerCase() === String(id).toLowerCase());
-        return img ? `<span class="email-img-chip">&#128200; ${esc(img.name)}</span>`
+        return img ? chartMarkup(tpl.id,img,true)
                    : `<span class="email-error">${esc(whole)} — no such chart</span>`;
       });
     return `<p class="email-prev-subject"><b>Subject:</b> ${esc(mergePreview(tpl.subject, r)) || "<i>empty</i>"}</p>${html}`;
@@ -2324,7 +2472,7 @@ function routesHtml() {
   }
 
   function templateEditView(message = "", bad = false) {
-    const t = editing, docs = (catalog && catalog.documents) || [];
+    const t = editing = structuredClone(editing), docs = (catalog && catalog.documents) || [];
     const requirements = templateRequirements(t, docs);
     const req = new Set(requirements.documentIds);
     const reqFamilies = new Set(requirements.familyIds);
@@ -2363,7 +2511,7 @@ function routesHtml() {
         + '</ul></fieldset>'
       : '';
     document.getElementById("emailTitle").textContent = t.id ? `Edit: ${t.name}` : "New template";
-    document.getElementById("emailBody").innerHTML = `<div class="email-tpl">
+    document.getElementById("emailBody").innerHTML = `<div class="email-tpl chart-workspace"><div class="chart-form">
       ${message ? `<p class="${bad ? "email-error" : "email-ok"}">${esc(message)}</p>` : ""}
       <div class="email-tpl-meta">
         <label class="email-label">Title<input id="tplName" maxlength="120" value="${esc(t.name || "")}"></label>
@@ -2385,6 +2533,7 @@ function routesHtml() {
         <ul class="email-doclist">${(t.images || []).length ? t.images.map((i) => `<li>
           <span class="email-doc-main"><b>${esc(i.name)}</b><small><code>{{image:${esc(i.id)}}}</code>
             &middot; ${bytes(i.size)}</small></span>
+          <button type="button" class="email-small" data-format-chart="${esc(i.id)}">Size</button>
           <button type="button" class="email-small" data-email="tpl-img-insert" data-id="${esc(i.id)}">Insert</button>
           <button type="button" class="grave email-small" data-email="tpl-img-delete" data-id="${esc(i.id)}">Remove</button>
           </li>`).join("") : `<li class="email-doc-none">No charts on this template.</li>`}</ul>
@@ -2394,10 +2543,21 @@ function routesHtml() {
           <button type="button" class="ask-btn" data-email="tpl-img-upload">Upload chart</button>`
           : `<p class="email-fine">Save the template once before adding charts.</p>`}
       </fieldset>
-      <div class="email-tpl-prev">
-        <div><p class="eyebrow">Preview — complete contact</p><div id="tplPrev1" class="email-rendered"></div></div>
-        <div><p class="eyebrow">Preview — missing first name</p><div id="tplPrev2" class="email-rendered"></div></div>
-      </div>
+      </div><section class="chart-studio" data-screen="desktop">
+        <header><b>Live preview</b><div><button type="button" data-screen="desktop" aria-pressed="true">Desktop</button><button type="button" data-screen="mobile" aria-pressed="false">Mobile</button></div>
+          <select id="tplSample" aria-label="Preview recipient"><option value="full">Complete contact</option><option value="thin">Missing first name</option></select></header>
+        <div class="chart-tools" hidden>
+          <div><strong></strong><button type="button" data-tool="replace">Replace</button><input type="file" accept="image/png,image/jpeg,image/gif" hidden>
+          <button type="button" data-tool="remove" title="Remove all occurrences from this message">Remove from body</button>
+          <button type="button" data-tool="close" aria-label="Close image tools">×</button></div>
+          <div>${[["Small",200],["Medium",320],["Large",450],["Full width",600]].map(([label,w])=>`<button type="button" data-width="${w}" title="${w} px">${label}</button>`).join("")}
+          <label>Custom <input type="number" min="32" max="600" aria-label="Image width in pixels"> px</label></div>
+          <div>${["Left","Center","Right"].map(x=>`<button type="button" data-align="${x.toLowerCase()}">${x}</button>`).join("")}
+          <button type="button" data-tool="reset">Reset size</button></div><output></output>
+        </div>
+        <div class="chart-scroll"><div id="tplPrev1" class="email-rendered"></div></div>
+        <small>Select an image to resize or align it. Desktop fits 600 px, mobile fits 375 px. Use Test to me to check Outlook.</small>
+      </section>
       <div class="email-done-actions">
         <button type="button" id="tplSave" class="ask-btn primary" data-email="tpl-save">Save template</button>
         ${t.id ? `<button type="button" class="ask-btn" data-email="tpl-test"
@@ -2405,6 +2565,7 @@ function routesHtml() {
         <button type="button" class="ask-btn" data-email="tpl-back">Back</button></div></div>`;
     wireRichEditor("tplBody", t.bodyRichHtml);
     authorFields(t);
+    chartTools(t);
     for (const id of ["tplSubject", "tplBody"]) {
       const el = document.getElementById(id);
       if (el) el.addEventListener("input", () => { clearTimeout(lintTimer); lintTimer = setTimeout(runLint, 350); });
@@ -2424,7 +2585,9 @@ function routesHtml() {
 
   function collectTemplate() {
     const g = (id) => (document.getElementById(id) || {}).value || "";
-    return { ...editing, name: g("tplName").trim(), documentNumber: g("tplDoc").trim(),
+    return { ...editing, imageEdits:(editing.images||[]).filter(i=>i.displayWidth).map(i=>({
+      id:i.id,sha256:i.sha256,width:i.displayWidth,alignment:i.alignment||"left",replacement:i.replacement
+    })), name: g("tplName").trim(), documentNumber: g("tplDoc").trim(),
       author: g("tplAuthor").trim(), approvalDate: g("tplApproved").trim(),
       fields:authorValues(), subject: g("tplSubject"), bodyText: g("tplBody"), bodyRichHtml: richValue("tplBody"), repNotes: g("tplNotes"),
       requiredMaterialFamilyIds: [...document.querySelectorAll(".tpl-family-req:checked")].map((x) => x.value),
@@ -2434,8 +2597,8 @@ function routesHtml() {
 
   async function runLint() {
     const t = collectTemplate();
-    document.getElementById("tplPrev1").innerHTML = previewHtml(t, SAMPLE);
-    document.getElementById("tplPrev2").innerHTML = previewHtml(t, SAMPLE_THIN);
+    previewTemplate(t);
+    document.querySelector(".chart-studio")?.syncSelection();
     const box = document.getElementById("tplLint");
     /* A sender field the ACCOUNT cannot fill blocks every batch this template
      * is ever used for, and the server reports it only at approval time as
@@ -2811,7 +2974,7 @@ ${t.bodyText}`);
    * inlineImages list supplies the mapping, so nothing is guessed from the
    * markup, and an unknown cid is left alone rather than pointed somewhere.
    */
-  function previewWithImages(html, images, templateId) {
+  function previewWithImages(html, images, templateId, batchId, messageId) {
     if (!html || !(images || []).length) return html || "";
     const byCid = new Map((images || []).map((i) => [String(i.cid || "").toLowerCase(), i]));
     return String(html).replace(/src="cid:([^"]+)"/gi, (whole, cid) => {
@@ -2820,8 +2983,7 @@ ${t.bodyText}`);
       if (image.kind !== "signature-photo" && !templateId) return whole;
       const url = image.kind === "signature-photo"
         ? `/api/email?op=signature_photo&sha=${encodeURIComponent(image.sha256)}`
-        : `/api/email?op=template_image&templateId=${encodeURIComponent(templateId)}`
-          + `&imageId=${encodeURIComponent(image.id)}`;
+        : esc(chartUrl(templateId,image,batchId,messageId));
       return `src="${url}"`;
     });
   }
@@ -3223,7 +3385,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
             ? `<p><b>Bcc:</b> ${(m.bcc || []).map((a) => `${esc(a)}<span class="env-note">${
                 esc(bccReason(a, b))}</span>`).join(", ")}</p>` : ""}
           <p><b>Subject:</b> ${esc(m.subject)}</p><p><b>Attachments:</b> ${attachments.length ? attachments.map((a) => `${esc(a.name)} (${bytes(a.size)})`).join(", ") : "None"}</p></div>
-          <div class="email-rendered">${previewWithImages((m.bodyHtml || "") + (m.signatureHtml || ""), m.inlineImages, b.templateId)}
+          <div class="email-rendered">${previewWithImages((m.bodyHtml || "") + (m.signatureHtml || ""), m.inlineImages, b.templateId,b.id,m.id)}
           ${b.parentBatchId ? originalEmailHtml((detail.originals || []).find((o) => o.graphMessageId === m.followUpOfGraphId), b.graphMailbox) : ""}</div></section>
         <aside id="emailDeliveryPlan" class="email-plan${deliveryPlan && deliveryPlan.fit === false ? " cannot-fit" : ""}">
           ${capacityPlanCardHtml(deliveryPlan, b, locked)}</aside>
@@ -3262,6 +3424,8 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     });
     wireRichEditor("emailCommonBody", b.commonBodyRichHtml);
     wireRichEditor("emailOneBody", m.bodyRichHtml);
+    for(const id of ["emailOneBodyEditor","emailCommonBodyEditor"])
+      illustrate(document.getElementById(id),b.templateId,m.inlineImages,b.id,m.id);
     messageWorkspace(b,m,locked);
     wireAutoSave();
     if(document.querySelector(".email-grid")?.dataset.stage!=="0") markOpened();
@@ -3427,7 +3591,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     const sent = original.sentUtc ? new Date(original.sentUtc) : null;
     const body = previewWithImages((original.bodyHtml
       || `<div class="email-followup-text">${esc(original.bodyText || "Original text unavailable.")}</div>`)
-      + (original.signatureHtml || ""), original.inlineImages, original.templateId);
+      + (original.signatureHtml || ""), original.inlineImages, original.templateId, original.batchId, original.messageId);
     return `<blockquote class="email-thread-quote" aria-label="Quoted original message">
       <div class="email-thread-header">
         <div><b>From:</b> ${esc(original.senderMail || senderMail)}</div>
@@ -4160,18 +4324,25 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
      * signature, same guardrails.
      */
     if (action === "tpl-test") {
+      if(document.getElementById("tplSave") && templateDirty())return alert("Save the template before testing it.");
       const mailbox = catalog.connection && catalog.connection.mailbox;
       if (!mailbox) return notice("Connect your Microsoft 365 mailbox first.", true);
       const name = button.dataset.name || "this template";
-      if (!confirm(`Send "${name}" to ${mailbox}?
+      if (!confirm(`Prepare a test of "${name}" for ${mailbox}?
 
 `
-        + `A one-person batch addressed to you, with the template's required `
-        + `attachments and charts exactly as a rep would send it.`)) return;
+        + `This opens a one-person preview with inline charts. Review it before sending.`)) return;
       button.disabled = true;
       try {
         const me = (catalog.connection.profile || {});
-        detail = await api("create_batch", {
+        const testTemplate=catalog.templates.find(t=>t.id===button.dataset.id);
+        const fieldValues={};
+        for(const f of messageFields(testTemplate)){
+          const value=prompt(f.label+(f.type==="date"?" (YYYY-MM-DD)":f.type==="time"?" (HH:MM)":f.type==="choice"?" ("+f.choices+")":""));
+          if(value===null){button.disabled=false;return;}
+          fieldValues[f.key]=value;
+        }
+        detail = await api("create_batch", {fieldValues,
           name: `Test — ${name}`,
           templateId: button.dataset.id,
           attachmentIds: [],
@@ -4187,7 +4358,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         editing = null;
         cursor = 0;
         composerView();
-      } catch (e) { button.disabled = false; notice(e.message, true); }
+      } catch (e) { button.disabled = false; alert(e.message); }
       return;
     }
     if (action === "tpl-back") { editing = null; return templatesView(); }
@@ -4222,7 +4393,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       button.disabled = true;
       const draft = collectTemplate();
       try {
-        const r = await api("put_template", draft);
+        const r = await api("put_template", {...draft,images:undefined});
         catalog.templates = r.templates || catalog.templates || [];
         editing = (r.templates || []).find((x) => x.id === (r.saved || {}).id) || draft;
         savedSnapshot = templateFingerprint(editing);
@@ -4253,15 +4424,19 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       return;
     }
     if (action === "tpl-img-delete") {
+      if(templateDirty())return alert("Save your template edits before removing a chart from the library.");
+      if(!confirm("Remove this chart from the template library?"))return;
       try {
         const r = await api("delete_template_image", { templateId: editing.id, imageId: button.dataset.id });
         catalog.templates = r.templates;
         editing = r.templates.find((x) => x.id === editing.id) || editing;
+        savedSnapshot=templateFingerprint(editing);
         templateEditView("Chart removed.");
       } catch (e) { templateEditView(e.message, true); }
       return;
     }
     if (action === "tpl-img-upload") {
+      if(templateDirty())return alert("Save your template edits before uploading another chart.");
       const input = document.getElementById("tplImgFile");
       const file = input && input.files && input.files[0];
       const name = (document.getElementById("tplImgName").value || "").trim();
@@ -4270,10 +4445,14 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       button.disabled = true;
       try {
         const dataBase64 = await readAsBase64(file);
-        const r = await api("put_template_image", { templateId: editing.id, imageId: name, name, dataBase64 });
+        const original=new Image();
+        original.src="data:"+file.type+";base64,"+dataBase64;
+        await original.decode();
+        const r = await api("put_template_image", { templateId: editing.id, imageId: name, name, dataBase64, naturalWidth:original.naturalWidth });
         catalog.templates = r.templates;
         editing = r.templates.find((x) => x.id === editing.id) || editing;
-        templateEditView(`Added ${name}. Use ${r.saved.placeholder} in the body.`);
+        savedSnapshot=templateFingerprint(editing);
+        templateEditView(`Added ${name}. Click Insert, then select the image in the preview to size it.`);
       } catch (e) { button.disabled = false; templateEditView(e.message, true); }
       return;
     }
