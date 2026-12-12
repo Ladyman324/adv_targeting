@@ -310,6 +310,7 @@ function render(rows, note){
   } else {
   }
   watchSearchDetails(shown);
+  if (shown.length) loadTouches();
 
   $("more").hidden = shown.length >= matched.length;
   if (!$("more").hidden) {
@@ -322,6 +323,46 @@ function render(rows, note){
   const next = RADII[radiusIdx + 1];
   $("wider").hidden = !HERE || !next;
   if (!$("wider").hidden) $("wider").textContent = `Search wider (${next} miles)`;
+}
+
+const touches = new Map();
+let requestedTouches = false;
+function rememberTouch(id, at, kind) {
+  const time = Date.parse(at);
+  if (!Number.isFinite(time) || time > Date.now() || touches.get(String(id))?.time >= time) return;
+  touches.set(String(id), {time, kind});
+}
+function touchBadge(id) {
+  const touch = touches.get(String(id));
+  if (!touch) return "";
+  const days = Math.floor((Date.now() - touch.time) / 86400000);
+  const age = days < 1 ? "today" : days < 14 ? days+"d" : days < 60 ? Math.floor(days/7)+"w" : Math.floor(days/30)+"mo";
+  const title = ({call:"Connected call",meeting:"Meeting",email:"Inbound email"})[touch.kind] + " · " + new Date(touch.time).toLocaleDateString();
+  const symbol = touch.kind === "call" ? FIELD_PHONE_ICON : touch.kind === "meeting" ? fieldCalendarIcon :
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5 5 19M5 6v13h13"/></svg>';
+  return `<span class="field-touch" role="img" aria-label="${esc(title)}" title="${esc(title)}">${symbol}${age}</span>`;
+}
+function loadTouches() {
+  if (requestedTouches) return;
+  requestedTouches = true;
+  // Use existing bulk reads. Never request one ACT! timeline per visible row.
+  function drawTouches() {
+    for (const detail of $("list").querySelectorAll(".field-advisor-detail"))
+      detail.parentElement.querySelector("[data-touch]").innerHTML = touchBadge(detail.dataset.crd);
+  }
+  fetch("/api/log?mine=1&limit=100", {cache:"no-store"}).then(response => response.ok ? response.json() : {}).then(data => {
+    for (const row of data.events || []) {
+      if (row.disposition === "connected") rememberTouch(row.crd, row.at, "call");
+    }
+    drawTouches();
+  }).catch(() => {});
+  fetch("/api/email?op=activity_filter_summary", {cache:"no-store"}).then(response => {
+    if (!response.ok) throw Error();
+    return response.json();
+  }).then(data => {
+    for (const [id, at] of data.replyEntries || []) rememberTouch(id, at, "email");
+    drawTouches();
+  }).catch(() => { requestedTouches = false; });
 }
 
 function contactRowHtml(r, i){
@@ -337,11 +378,13 @@ function contactRowHtml(r, i){
       : "EIC account book on file"}">${
       assetTotal > 0 ? esc(money(assetTotal)) : "EIC book"}</span>` : "",
     isRanked(r) ? `<span class="badge rank" title="Barron's or Forbes ranked${rankedYear(r) ? `; latest recognition ${esc(rankedYear(r))}` : ''}">&#9733;${rankedYear(r) ? ` ${esc(rankedYear(r))}` : ''}</span>` : "",
+    `<span data-touch>${touchBadge(r[COL.crd])}</span>`,
     activeListBadge(r[COL.crd]),
   ].join("");
-  const sub = [r[COL.title], r[COL.firm]].filter(Boolean).map(esc).join(" &middot; ");
+  const sub = esc(r[COL.firm] || "");
   const location = [r[COL.city], r[COL.state]].filter(Boolean).join(", ");
   const where = [location, dist].filter(Boolean).map(esc).join(" &middot; ");
+  const title = esc(r[COL.title] || "");
   const name = esc(r[COL.name]);
   const telUrl = Dial.telHref(r[COL.crd], r[COL.phone]);
   const tel = !r[COL.phone] ? ""
@@ -365,7 +408,7 @@ function contactRowHtml(r, i){
         <button type="button" class="who" data-open="${i}" aria-expanded="${expanded}" aria-controls="${detailId}">
           <span class="nm" title="${name}">${name}</span>
           ${sub ? `<span class="sub" title="${sub}">${sub}</span>` : ""}
-          ${where ? `<span class="dist" title="${where}">${where}</span>` : ""}
+          ${where || title ? `<span class="dist" title="${title}"><span>${title}</span>${title && where ? " · " : ""}${where}</span>` : ""}
         </button>
         <div class="field-row-actions">
           <button type="button" class="field-row-chevron" data-expand-advisor="${i}"
@@ -377,7 +420,7 @@ function contactRowHtml(r, i){
       </div>
       <div class="contact-bottom">
         <div class="contact-badges">${badges}</div>
-        <div class="acts">${tel}${mail}</div>
+        <div class="acts">${tel || '<span aria-label="Phone unavailable">'+FIELD_PHONE_ICON+'</span>'}${mail || '<span aria-label="Email unavailable">'+FIELD_MAIL_ICON+'</span>'}</div>
       </div>
     </div>
     <div class="field-advisor-detail" id="${detailId}" data-slot="${i}" data-crd="${esc(r[COL.crd])}"${expanded ? "" : " hidden"}></div>
@@ -419,16 +462,24 @@ function mountInlineAdvisor(detail, row) {
     return;
   }
   const teamName = row[COL.team];
-  const contactLine = fieldContactLine(row);
+  const phone = row[COL.phone] || row[COL.mobile];
+  const number = esc(fieldPhoneDisplay(row[COL.phone_pretty] || phone));
+  const href = row[COL.tier] === "review" ? "" : Dial.telHref(row[COL.crd], phone);
+  const email = esc(row[COL.email] || "");
+  const label = row[COL.phone] ? (isDirect(row) ? "Direct" : "Office") : "Mobile";
+  const phoneRow = FIELD_PHONE_ICON + '<span>' + number + '</span><small>' + label + '</small>';
+  const contactLine = (number ? href ? `<a aria-label="${number}" href="${esc(href)}" data-call="${esc(row[COL.crd])}">${phoneRow}</a>`
+    : `<div>${phoneRow}</div>` : "") + (email ? `<a href="mailto:${email}" title="Opens your mail app">${FIELD_MAIL_ICON}<span>${email}</span></a>` : "");
   const neighbors = [...new Map(sameBuilding(row).map(person => [person[COL.crd], person])).values()];
-  const divider = '<div class="field-inline-divider" aria-hidden="true"></div>';
-  detail.innerHTML = `${divider}${contactLine ? `<div class="field-inline-contact">${contactLine}</div>` : ""}
-  ${neighbors.length ? `<button type="button" class="field-inline-building" aria-haspopup="dialog">
-    ${neighbors.length} other advisor${neighbors.length === 1 ? "" : "s"} in this building <span aria-hidden="true">&rsaquo;</span>
-  </button>` : ""}
-  ${teamName ? `<div class="field-inline-team">
-    <span>Team</span><button type="button" data-inline-team>${esc(teamName)} <span aria-hidden="true">›</span></button>
-  </div>` : ""}<div data-inline-assets></div>${divider}${ContactActivityView.slot}`;
+  detail.innerHTML = `<div class="field-inline-contact">${contactLine}
+    ${teamName ? `<button type="button" class="field-inline-team" data-inline-team>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2q0-5 7-5t7 5v2M16 4q6 3 0 7m2 4q4 1 4 6"/></svg>
+      <span>${esc(teamName)} ›</span></button>` : ""}</div>
+    <div data-inline-assets></div>${ContactActivityView.slot}
+    ${neighbors.length ? `<button type="button" class="field-inline-building" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 22h22M5 22V2h12v20m0-14h5v14M8 6h1m4 0h1M8 10h1m4 0h1M8 14h1m4 0h1M10 22v-4h2v4"/></svg>
+      ${neighbors.length} other advisor${neighbors.length === 1 ? "" : "s"} in this building <span aria-hidden="true">›</span>
+    </button>` : ""}`;
   const building = detail.querySelector(".field-inline-building");
   building?.addEventListener("click", () => {
     const dialog = fieldContactDialog("Other advisors in this building", building);
@@ -452,7 +503,16 @@ function mountInlineAdvisor(detail, row) {
   updateInlineAssets(detail,row);
   const host = detail.querySelector("[data-contact-activity]");
   const crd = row[COL.crd];
-  ContactActivityView.mount(host, { inline:true, crd, name:row[COL.name], email:row[COL.email],
+  ContactActivityView.mount(host, { inline:true, crd, onTimeline(rows) {
+    for (const event of rows) {
+      if (event.automated) continue;
+      if ((event.kind === "meeting" && !/cancel|schedul/i.test(event.label)) ||
+          (event.kind === "call" && /^(connected|complete)$/i.test(ContactActivityView.callOutcome(event.label))) ||
+          (event.kind === "email" && event.direction === "inbound")) rememberTouch(crd,event.at,event.kind);
+    }
+    const badge = detail.parentElement?.querySelector("[data-touch]");
+    if (badge) badge.innerHTML = touchBadge(crd);
+  }, name:row[COL.name], email:row[COL.email],
     usedName:row[COL.sal], phone:row[COL.phone] || row[COL.mobile],
     reviewOwner:ContactActivityView.ownerEmail(row[COL.owner],TERR), teamName,
     confirmDnc: card => Dial.confirmGrave("do-not-call",{ name:card.name, unconfirmed:row[COL.tier] === "review" }),
@@ -2654,7 +2714,7 @@ function renderDial(){
   const activeName = S.listName || "Call list";
   $("fieldActiveListName").textContent = activeName;
   $("fieldActiveListCount").textContent = " · " + n.toLocaleString();
-  $("fieldSwipeHint").textContent = activeStanding ? "Updated by contact labels" : "Swipe right to add to";
+  $("fieldListActions").title = activeStanding ? "Updated by contact labels" : "Swipe right to add to " + activeName;
   $("fieldListActions").setAttribute("aria-expanded", String(activeListActionsOpen));
   $("fieldListActions").setAttribute("aria-label", "Actions for " + activeName);
   const picker = $("fieldListPicker");

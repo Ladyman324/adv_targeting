@@ -132,7 +132,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
               {kind:"email", batchId:"fixture-partial", name:"Regional outreach", at:new Date(Date.now()-10*86400000).toISOString(),status:"completed",sent:3,recipients:5},
             ] });
             if (url.searchParams.has("staff")) return json({ self: { name: "Bo Ladyman", id: "bo@eicatlanta.com" },
-              people: [{ name: "Julia Colleague", id: "julia@eicatlanta.com", kind: "internal_user", subtitle: "Associate" }] });
+              people: [{name:"Allen White",id:"allen@eicatlanta.com",kind:"internal_user"}, { name: "Julia Colleague", id: "julia@eicatlanta.com", kind: "internal_user", subtitle: "Associate" }] });
             if (url.searchParams.has("attendee_recents")) return json({ teammates: [], colleagues: [] });
             if (url.searchParams.get("crd") === remote[0]) {
               const longHistory = Array.from({ length:11 }, (_, i) => ({
@@ -401,13 +401,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
 
       const detail = row.locator(".field-advisor-detail");
       const dividers = detail.locator(".field-inline-divider");
-      assert.equal(await dividers.count(),2);
-      assert.deepEqual(await dividers.evaluateAll(lines => lines.map(line => [
-        line.getAttribute("aria-hidden"), Math.round(line.offsetWidth / line.parentElement.clientWidth * 100),
-        getComputedStyle(line,"::before").backgroundColor,
-        Math.round((line.getBoundingClientRect().left - line.parentElement.getBoundingClientRect().left)
-          / line.parentElement.clientWidth * 100),
-      ])), [["true",40,"rgb(43, 58, 68)",30],["true",40,"rgb(43, 58, 68)",30]]);
+      assert.equal(await dividers.count(),0);
       const contactLine = detail.locator(".field-inline-contact");
       const numberLink = contactLine.getByRole("link", {name:"(404) 555-0101", exact:true});
       assert.equal(await numberLink.getAttribute("href"), "tel:4045550101");
@@ -417,7 +411,8 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const building = detail.getByRole("button",{name:"1 other advisor in this building",exact:true});
       const buildingY = (await building.boundingBox()).y;
       assert.ok((await contactLine.boundingBox()).y < buildingY);
-      assert.ok(buildingY < (await detail.locator(".field-inline-team").boundingBox()).y);
+      assert.ok(buildingY > (await detail.locator("[data-contact-activity]").boundingBox()).y);
+      assert.ok((await numberLink.boundingBox()).y < (await addressLink.boundingBox()).y);
       await building.tap();
       const buildingRoster = page.getByRole("dialog",{name:"Other advisors in this building"});
       await buildingRoster.getByText("Jane Prospect",{exact:true}).waitFor();
@@ -432,33 +427,31 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await roster.getByRole("button", {name:"Close",exact:true}).tap();
       assert.equal(await trigger.getAttribute("aria-expanded"), "true");
       const table = detail.getByRole("table", {name:"EIC assets"});
-      await table.getByRole("rowheader",{name:/Team/}).waitFor();
+      await table.getByRole("columnheader",{name:"Team"}).waitFor();
       assert.deepEqual(await table.locator("thead th").allTextContents().then(v => v.map(t => t.trim())),
-        ["Scope","Total","ACV","LCV","EICIX","MCV"]);
-      assert.equal(await table.locator("tbody tr").count(),2);
+        ["EIC Assets","Individual","Team"]);
+      assert.equal(await table.locator("tbody tr").count(),3);
       await table.getByRole("button",{name:/\$3\.5M.*2 accounts/}).tap();
       await page.locator(".ca-icon-tip").getByText(/2 accounts across 2 members/).waitFor();
       await page.keyboard.press("Escape");
-      assert.match(await table.locator("tbody").innerText(), /Team\s+\$3\.5M\s+\$1\.5M\s+\$2\.0M/);
-      assert.match(await table.locator("tbody").innerText(), /Indiv\.\s+\$1\.5M/);
+      assert.deepEqual(await table.locator("tbody th").allTextContents(),["ACV","LCV","Total"]);
+      assert.match(await table.locator("tbody tr").last().innerText(),/Total.*\$1\.5M.*\$3\.5M/);
       const fieldHistory = detail.locator("[data-contact-activity]");
       const tabs = fieldHistory.getByRole("group",{name:"Filter activity"});
       assert.equal(await tabs.evaluate(node => getComputedStyle(node).borderBottomWidth),"0px");
       assert.equal(await tabs.getByRole("button",{name:/^All /}).evaluate(node =>
         getComputedStyle(node).borderBottomColor),"rgb(80, 212, 188)");
       const entries = fieldHistory.locator(".ca-compact-item");
-      await fieldHistory.getByRole("button", {name:/Show all 6/}).waitFor();
+      await fieldHistory.getByRole("button", {name:/View all 6/}).waitFor();
       assert.equal(await entries.count(),3);
-      assert.deepEqual(await entries.locator("summary").evaluateAll(items => items.map(item => item.getBoundingClientRect().height)),
-        [24,24,24]);
-      assert.ok((await fieldHistory.boundingBox()).height <= 252);
-      const expandedHeight = (await detail.boundingBox()).height;
-      assert.ok(expandedHeight <= 464, "expanded row height: " + expandedHeight + " " + await detail.evaluate(el => [...el.children].map(child => child.className + ":" + child.offsetHeight).join(" ")));
+      assert.equal(await row.locator(".field-touch").count(),1);
+      assert.ok((await fieldHistory.boundingBox()).height <= 450);
+      assert.ok((await detail.boundingBox()).height <= 800);
       assert.equal(await entries.first().locator(".ca-compact-detail").isVisible(),false);
       await entries.first().locator("summary").tap();
       await entries.first().locator(".ca-compact-detail").getByText("Unique ETF meeting note.").waitFor();
       await entries.first().locator("summary").tap();
-      await fieldHistory.getByRole("button", {name:/Show all 6/}).tap();
+      await fieldHistory.getByRole("button", {name:/View all 6/}).tap();
       assert.equal(await entries.count(),6);
       await fieldHistory.getByRole("button", {name:/Show less/}).tap();
       assert.equal(await entries.count(),3);
@@ -527,8 +520,8 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
         window.webkitSpeechRecognition = undefined;
       });
       await mic.tap();
-      assert.equal(await callNote.evaluate(note => note === document.activeElement), true);
-      await connectedForm.getByText(/tap the microphone on your keyboard/i).waitFor();
+      assert.equal(await callNote.evaluate(note => note === document.activeElement), false);
+      await connectedForm.getByText(/unavailable in this browser/i).waitFor();
       await callNote.fill("Send the material on Thursday.");
       const lcv = connectedForm.getByRole("button", { name: /Large-Cap Value/ });
       assert.equal(await lcv.evaluate(button => getComputedStyle(button).backgroundColor), "rgb(16, 23, 29)");
@@ -539,6 +532,12 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await connectedForm.getByRole("button", { name: "+ Add" }).tap();
       const attendees = page.getByRole("dialog", { name: "Add attendees" });
       await attendees.getByRole("button", { name: "Bo Ladyman", exact:true }).tap();
+      await attendees.getByRole("button",{name:/Alex Advisor/}).waitFor();
+      assert.equal(await attendees.locator("h5").first().textContent(),"Teammates");
+      assert.ok(await attendees.evaluate(p => p.querySelector("input").getBoundingClientRect().bottom <= p.querySelector(".ca-picker-results").getBoundingClientRect().top));
+      await attendees.getByRole("button",{name:"Allen White"}).waitFor();
+      assert.ok(await attendees.locator(".ca-picker-results").evaluate(node => node.clientHeight >= 88));
+      await attendees.getByRole("button",{name:/Show more/}).tap();
       await attendees.getByRole("button", { name: "Julia Colleague Associate" }).tap();
       await attendees.getByRole("button", { name: "Done" }).tap();
       await connectedForm.getByRole("button", { name:"Remove Bo Ladyman" }).tap();
@@ -570,10 +569,44 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal(await meeting.getByRole("group", { name: "Call result" }).count(), 0);
       await meeting.getByRole("button", { name:"Dictate note" }).tap();
       const meetingNote = meeting.getByRole("textbox", { name: "Note on meeting" });
-      assert.equal(await meetingNote.evaluate(note => note === document.activeElement), true);
+      assert.equal(await meetingNote.evaluate(note => note === document.activeElement), false);
+      await page.evaluate(() => {
+        Object.defineProperty(navigator,"standalone",{configurable:true,value:true});
+        window.webkitSpeechRecognition = class {
+          start() { window.speechFixture = this; this.onstart(); }
+          emit(...parts) { this.onresult({results:parts.map(([transcript,isFinal])=>Object.assign([{transcript}],{isFinal}))}); }
+          stop() { this.onend(); }
+          abort() { this.aborted = true; }
+        };
+      });
+      await meetingNote.fill("Existing.");
+      const startVoice = meeting.getByRole("button",{name:"Dictate note"});
+      await startVoice.tap();
+      assert.equal(await meetingNote.evaluate(note => note === document.activeElement),false);
+      await page.evaluate(() => speechFixture.emit(["Inter",false]));
+      assert.equal(await meetingNote.inputValue(),"Existing. Inter");
+      await page.evaluate(() => {
+        speechFixture.emit(["Interim",true],["text",false]);
+        speechFixture.emit(["Interim",true],["text",true]);
+      });
+      await meeting.getByRole("button",{name:"Stop dictation"}).tap();
+      assert.equal(await meetingNote.inputValue(),"Existing. Interim text");
+      await startVoice.tap();
+      await page.evaluate(() => { speechFixture.emit(["More.",true]); speechFixture.onend(); });
+      assert.equal(await meetingNote.inputValue(),"Existing. Interim text More.");
+      await startVoice.tap();
+      await page.evaluate(() => speechFixture.onerror({error:"not-allowed"}));
+      await meeting.getByText(/speech access denied/).waitFor();
+      await startVoice.tap();
+      await meetingNote.fill("Manual edit");
+      assert.ok(await page.evaluate(() => speechFixture.aborted));
+      await page.evaluate(() => speechFixture.emit(["late",true]));
+      assert.equal(await meetingNote.inputValue(),"Manual edit");
       assert.equal(await meetingNote.evaluate(note => getComputedStyle(note).backgroundColor), "rgb(16, 23, 29)");
       await meetingNote.fill("Reviewed the portfolio.");
+      await startVoice.tap();
       await meeting.getByRole("button", { name: "Save meeting" }).tap();
+      assert.ok(await page.evaluate(() => speechFixture.aborted));
       await meeting.waitFor({ state:"hidden" });
       await activeList.waitFor({state:"visible"});
       assert.equal(await trigger.getAttribute("aria-expanded"), "true");
@@ -598,7 +631,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await activeList.waitFor({state:"visible"});
       assert.equal(activities.length, 3);
       assert.equal(activities[2].result, "voicemail");
-      await detail.locator(".ca-row-fresh .ca-compact-result").getByText("· Voicemail").waitFor();
+      await detail.locator(".ca-row-fresh .ca-compact-result").getByText("Voicemail").waitFor();
       await email.tap();
       await page.waitForFunction(crd => window.testEmailCrd === crd, advisor[0]);
       assert.equal(await sheet.isVisible(), false);
@@ -634,16 +667,8 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await remoteRow.locator(".who").press("Enter");
       const remoteDetail = remoteRow.locator(".field-advisor-detail");
       assert.equal(await remoteDetail.getByRole("button",{name:/advisor.*in this building/}).count(),0);
-      const individual = remoteDetail.getByRole("table",{name:"EIC assets"});
-      assert.deepEqual(await individual.locator("thead th").allTextContents().then(v => v.map(t => t.trim())),
-        ["Indiv.","ACV","LCV","EICIX","MCV"]);
-      assert.equal(await individual.locator("tbody tr").count(),1);
-      assert.equal(await individual.locator("tbody td").count(),5);
-      const widths = await individual.locator("thead th").evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width));
-      assert.ok(Math.max(...widths) - Math.min(...widths) < 1);
-      assert.equal(await individual.locator("td.ca-assets-empty").first().evaluate(el => getComputedStyle(el).color),
-        "rgb(143, 161, 171)");
-      const showAll = remoteDetail.getByRole("button", {name:/Show all 11/});
+      assert.equal(await remoteDetail.locator("table.ca-assets-inline").count(),0);
+      const showAll = remoteDetail.getByRole("button", {name:/View all 11/});
       await showAll.waitFor();
       await remoteDetail.getByRole("button", {name:/^Meetings /}).tap();
       assert.equal(await remoteDetail.locator(".ca-compact-item").count(),3);

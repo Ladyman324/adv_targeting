@@ -114,7 +114,7 @@ const origin = "https://act-fixture.invalid";
         await activity.getByText("ACT Only", { exact:true }).waitFor();
         await activity.getByRole("button", { name: "Dictate note" }).click();
         assert.ok(await activity.getByRole("textbox", { name: "Note on meeting" })
-          .evaluate(note => note === document.activeElement));
+          .evaluate(note => note !== document.activeElement));
         await activity.getByRole("button", { name: "Cancel", exact:true }).click();
         await activity.waitFor({ state:"hidden" });
       } else {

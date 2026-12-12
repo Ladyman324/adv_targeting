@@ -254,7 +254,11 @@
     const date = new Date(day + "T12:00:00Z");
     const when = Number.isFinite(date.getTime())
       ? (date.getUTCFullYear() === new Date().getFullYear() ? dateOnlyText : olderDateText).format(date) : "";
-    const kind = { meeting:"Meeting", call:"Call", email:"Email" }[row.kind] || "Activity";
+    const inbound = row.direction === "inbound" || /^(?:e-?mail|call) received/i.test(row.label);
+    const outbound = row.direction === "outbound" || /^(?:e-?mail sent|call made)/i.test(row.label)
+      || (row.kind === "call" && row.source === "Map" && !inbound);
+    const kind = (inbound ? "Inbound " : outbound ? "Outbound " : "")
+      + (row.kind === "meeting" ? "Meeting" : inbound || outbound ? row.kind : row.kind === "call" ? "Call" : "Email");
     const result = row.kind === "call" ? callOutcome(row.label) : "";
     const subject = plainText(row.subject);
     const note = plainText(row.noteBody ?? row.note);
@@ -262,11 +266,12 @@
       ...(row.attendees || []).map(person => personName(person.name))].filter(Boolean).join(" · ");
     return `<li class="ca-compact-item${row.id === freshId ? ' ca-row-fresh' : ''}">
       <details data-ca-compact-entry="${escape(row.id)}"${opened ? " open" : ""}>
-        <summary>${icon(row.kind)}<strong>${kind}</strong>
-          ${result ? `<span class="ca-compact-result">· ${escape(result)}</span>` : ""}
-          <span class="ca-compact-note">${escape(note || subject)}</span>
-          ${syncChip(row, true)}<time>${escape(when)}</time></summary>
+        <summary class="${inbound ? 'ca-inbound' : ''}">${icon(row.kind)}<strong>${kind}</strong>
+          <time>${escape(when)}</time>
+          ${result || syncChip(row,true) ? `<span class="ca-preview-meta">${result ? `<span class="ca-compact-result">${escape(result)}</span>` : ""} ${syncChip(row,true)}</span>` : ""}
+          ${subject || note ? `<span class="ca-compact-note">${escape(subject || note)}</span>` : ""}</summary>
         <div class="ca-compact-detail">
+          ${result ? `<strong>${escape(result)}</strong>` : ""}
           ${syncDetail(row, true)}
           ${subject && subject !== note ? `<strong>${escape(subject)}</strong>` : ""}
           ${note ? `<p>${escape(note)}</p>` : ""}
@@ -298,23 +303,23 @@
   }
 
   function inlineAssets(rows, amount) {
-    const hasTeam = rows.length > 1;
+    const columns = [...rows].reverse();
+    const strategies = products.filter(([, , key]) => columns.some(row => row.book[key] > 0));
+    if (!strategies.length) return "";
+    const line = (label, key, total) => `<tr${total ? ' class="ca-sum"' : ""}>
+      <th scope="row">${label}</th>${columns.map(({book, detail, total:sum}) => {
+        const value = key ? book[key] : sum;
+        if (!(value > 0)) return '<td class="ca-assets-empty">—</td>';
+        return `<td>${total ? `<button type="button" class="ca-assets-total-hint" data-card-icon-label
+          aria-label="${amount(value)} · ${escape(detail)}" title="${escape(detail)}">${amount(value)} <span aria-hidden="true">ⓘ</span></button>` : amount(value)}</td>`;
+      }).join("")}</tr>`;
     return `<table class="ca-assets ca-assets-inline" aria-label="EIC assets">
-      ${hasTeam ? '<colgroup><col class="ca-assets-scope-col"><col span="5"></colgroup>' : ""}
-      <thead><tr>${hasTeam ? '<th scope="col"><span class="ca-sr">Scope</span></th>' : ""}
-        <th scope="col" class="ca-assets-inline-total">${hasTeam ? "Total" : "Indiv."}</th>
-        ${products.map(([code, name]) => {
-          const label = escape(code === "EICIX" ? "EIC Value Fund" : name);
-          return `<th scope="col"><abbr tabindex="0" data-card-icon-label aria-label="${label}" title="${label}">${code}</abbr></th>`;
-        }).join("")}
-      </tr></thead>
-      <tbody>${rows.map(({ label, book, total, detail }) => `<tr>
-        ${hasTeam ? `<th scope="row" class="ca-assets-scope">${label === "TEAM" ? "Team" : "Indiv."}</th>` : ""}
-        <td class="ca-assets-inline-total"><button type="button" class="ca-assets-total-hint" data-card-icon-label
-          aria-label="${amount(total)} &middot; ${escape(detail)}" title="${escape(detail)}">${amount(total)}</button></td>
-        ${products.map(([, , field]) => `<td${book[field] > 0 ? "" : ' class="ca-assets-empty"'}>${amount(book[field])}</td>`).join("")}
-      </tr>`).join("")}</tbody>
-    </table>`;
+      <thead><tr><th scope="col">EIC Assets</th>${columns.map(row =>
+        `<th scope="col">${row.label === "TEAM" ? "Team" : "Individual"}</th>`).join("")}</tr></thead>
+      <tbody>${strategies.map(([code,name,key]) => line(
+        `<abbr tabindex="0" data-card-icon-label aria-label="${escape(name)}" title="${escape(name)}">${code}</abbr>`,
+        key, strategies.length === 1)).join("")}
+        ${strategies.length > 1 ? line("Total", null, true) : ""}</tbody></table>`;
   }
 
   function assets(rows, money, compact = false) {
@@ -378,10 +383,10 @@
     let team = config.team || [];
     const formId = "ca-form-" + ++nextForm;
     const panel = host.closest(".firm-overview-body, #sheetInner, .act-dialog-body") || host;
-    host.innerHTML = `<div class="ca-heading"><h3>Activity</h3><span data-ca-last></span></div>
+    host.innerHTML = `<div class="ca-heading"><h3>Activity</h3><span data-ca-last${inline ? " hidden" : ""}></span></div>
       <div class="ca-actions" role="group" aria-label="Log activity">
-        <button type="button" data-ca-open="call" aria-pressed="false">${icon("call")} Log call</button>
-        <button type="button" data-ca-open="meeting" aria-pressed="false">${icon("meeting")} Log meeting</button>
+        <button type="button" data-ca-open="call" aria-pressed="false">${inline ? "+ Call" : icon("call")+" Log call"}</button>
+        <button type="button" data-ca-open="meeting" aria-pressed="false">${inline ? "+ Meeting" : icon("meeting")+" Log meeting"}</button>
         <span class="ca-action-divider" aria-hidden="true"></span>
       </div>
       <div data-ca-form></div><p class="ca-status" role="status" hidden></p>
@@ -391,7 +396,7 @@
       </div><div class="ca-history-search" hidden>${icon("search")}
         <input type="search" data-ca-history-search aria-label="Search notes" placeholder="Search notes" autocomplete="off">
       </div>` : ""}
-      <div data-ca-recent><p class="ca-empty">Loading activity…</p></div>
+      <div data-ca-recent> ${inline ? '<div class="ca-skeleton" role="status" aria-label="Loading activity"></div>' : '<p class="ca-empty">Loading activity…</p>'}</div>
       ${field ? `<button type="button" class="ca-show-history" data-ca-show-history aria-expanded="false" hidden></button>`
         : `<details class="ca-full"><summary>Full history <span aria-hidden="true">→</span></summary>
         <div class="ca-filters" role="group" aria-label="Filter activity">
@@ -416,6 +421,11 @@
       <button type="button" class="ca-cancel">Cancel</button>
       <button type="submit" class="ca-save" form="${formId}"></button>`;
     const region = host.querySelector("[data-ca-form]");
+    if (inline) {
+      const actions = host.querySelector(".ca-actions");
+      for (const button of actions.querySelectorAll("button")) button.setAttribute("aria-label", "Log " + button.dataset.caOpen);
+      host.querySelector(".ca-heading").append(actions);
+    }
     const picker = host.querySelector(".ca-picker");
     const sheet = field ? document.createElement("dialog") : null;
     if (sheet) {
@@ -460,6 +470,7 @@
     }
 
     function begin(kind, dial, connected = false) {
+      endVoice();
       if (!state || state.kind !== kind || dial || connected) {
         const shared = state?.mode === "form" && !dial ? state : null;
         state = { id: crypto.randomUUID(), kind, mode: !connected && (dial || (field && kind === "call")) ? "prompt" : "form",
@@ -482,10 +493,102 @@
       if (sheet?.open) document.getElementById(formId + "-title")?.focus({ preventScroll:true });
     }
 
-    function closeForm() {
-      const activeRecognition = recognition;
+    let voiceMessage = "";
+    let listening = false;
+    let voiceTimer, voiceObserver;
+    function voiceStatus(message) {
+      voiceMessage = message;
+      const status = region.querySelector(".ca-dictate-hint");
+      if (status) status.textContent = message;
+      const button = region.querySelector("[data-ca-dictate]");
+      if (!button) return;
+      button.title = recognition ? "Stop dictation" : "Dictate note";
+      button.setAttribute("aria-label", button.title);
+      button.setAttribute("aria-pressed", String(listening));
+      button.innerHTML = recognition ? "Stop" : icon("mic");
+    }
+    function endVoice(message = "") {
+      const active = recognition;
       recognition = null;
-      activeRecognition?.abort();
+      listening = false;
+      clearTimeout(voiceTimer);
+      voiceObserver?.disconnect();
+      if (active) {
+        try { active.abort(); } catch { /* Already ended. */ }
+      }
+      voiceStatus(message);
+    }
+    function dictate() {
+      const fallback = " Tap the note and use your keyboard microphone or type.";
+      if (recognition) {
+        const active = recognition;
+        voiceStatus("Finishing dictation…");
+        clearTimeout(voiceTimer);
+        voiceTimer = setTimeout(() => endVoice("Dictation stopped."), 2000);
+        try { active.stop(); } catch { endVoice("Dictation stopped."); }
+        return;
+      }
+      const Speech = root.SpeechRecognition || root.webkitSpeechRecognition;
+      if (!Speech) {
+        voiceStatus("Speech recognition is unavailable in this browser." + fallback);
+        return;
+      }
+      const initial = state.note;
+      const errors = {
+        "not-allowed":"Microphone or speech access denied. Check site permissions.",
+        "service-not-allowed":"Speech recognition is disabled. Check Siri and browser settings.",
+        "audio-capture":"Microphone unavailable or already in use.",
+        "no-speech":"No speech detected. Tap Dictate to try again.",
+        "network":"Speech recognition lost its connection.",
+        "language-not-supported":"Speech recognition is unavailable for this language.",
+        "aborted":"Dictation was interrupted."
+      };
+      try {
+        const active = recognition = new Speech();
+        active.lang = document.documentElement.lang || navigator.language || "en-US";
+        active.continuous = true;
+        active.interimResults = true;
+        active.onstart = () => {
+          if (recognition !== active) return;
+          clearTimeout(voiceTimer);
+          listening = true;
+          voiceStatus("Recording · Listening…");
+        };
+        active.onresult = event => {
+          if (recognition !== active || !state) return;
+          const input = region.querySelector("[data-ca-note]");
+          if (!input || !sheet.open) return endVoice();
+          if (!event.results.length) return;
+          // Each event contains the full session, including revised interim words.
+          const words = Array.from(event.results, r => r[0].transcript.trim()).filter(Boolean).join(" ");
+          const text = words ? initial + (initial && !/\s$/.test(initial) ? " " : "") + words : initial;
+          state.note = input.value = text.slice(0, input.maxLength);
+          sizeNote(input);
+          if (text.length > input.maxLength) endVoice("Note limit reached. Dictation stopped.");
+        };
+        active.onerror = e => {
+          if (recognition === active) endVoice((errors[e.error] || "Speech recognition failed.") + fallback);
+        };
+        active.onend = () => {
+          if (recognition !== active) return;
+          recognition = null;
+          endVoice("Dictation ended. Tap Dictate to continue.");
+        };
+        voiceStatus("Starting microphone…");
+        voiceObserver = new MutationObserver(() => {
+          if (!sheet.isConnected || !sheet.open) endVoice();
+        });
+        voiceObserver.observe(document.body, { childList:true, subtree:true });
+        voiceObserver.observe(sheet, { attributes:true, attributeFilter:["open"] });
+        voiceTimer = setTimeout(() => endVoice("Microphone did not start. Check permissions." + fallback), 20000);
+        active.start();
+      } catch (error) {
+        endVoice((error.name === "NotAllowedError" ? errors["not-allowed"] : "Could not start speech recognition.") + fallback);
+      }
+    }
+
+    function closeForm() {
+      endVoice();
       drafts.delete(crd);
       state = null;
       if (picker.open) picker.close();
@@ -610,6 +713,7 @@
           <p class="ca-dictate-hint" id="${formId}-dictate" role="status">${recognition ? "Listening…" : "Tap the microphone to dictate."}</p></div>` : ""}
       </form>`;
       showSheet();
+      if (sheet && voiceMessage) voiceStatus(voiceMessage);
       if (sheet && state.note) sizeNote(region.querySelector("[data-ca-note]"));
     }
 
@@ -630,9 +734,9 @@
       const height = (view?.height || root.innerHeight) - 16;
       const below = top + height - bounds.bottom - 6;
       const above = bounds.top - top - 6;
-      const belowAnchor = below >= 170 || below >= above;
+      const belowAnchor = below >= 340 || below >= above;
       picker.style.width = Math.min(300, width) + "px";
-      picker.style.maxHeight = Math.min(360, height, Math.max(170, belowAnchor ? below : above)) + "px";
+      picker.style.maxHeight = Math.min(360, height, Math.max(275, belowAnchor ? below : above)) + "px";
       const box = picker.getBoundingClientRect();
       const y = belowAnchor ? bounds.bottom + 6 : bounds.top - box.height - 6;
       picker.style.left = Math.max(left, Math.min(bounds.left, left + width - box.width)) + "px";
@@ -655,9 +759,9 @@
       const activeKey = choices[Number(previous.caChoice)] && matchKey(choices[Number(previous.caChoice)]);
       const activeIndex = Number(previous.caChoice);
       const groups = [
-        ["Add back", addBack],
         ["Teammates", team, person => teammateActivity.get(String(person.id))?.at || ""],
         ["EIC colleagues", staffData?.people || [], person => colleagueActivity.get(searchKey(person.id)) || ""],
+        ["Add back", addBack],
         ["Other contacts", otherContacts],
       ];
       choices = [];
@@ -674,14 +778,18 @@
         if (!matches.length) return "";
         if (activity) matches.sort((a, b) => activity(b).localeCompare(activity(a)) || a.name.localeCompare(b.name));
         const expanded = expandedGroups.has(label);
-        const visible = expanded ? matches : matches.slice(0, 8);
+        const priority = ["allen white","andrew bruner","bo ladyman","ian zabor","tom knapp"];
+        const preferred = field && label === "EIC colleagues" && !terms.length;
+        const visible = expanded ? matches : preferred
+          ? priority.map(name => matches.find(p => staffKey(p.name) === name)).filter(Boolean)
+          : matches.slice(0, 8);
         const rows = visible.map(person => {
           const index = choices.push(person) - 1;
           return `<button type="button" data-ca-choice="${index}">
             <span>${escape(person.name)}</span>${person.subtitle ? `<small>${escape(person.subtitle)}</small>` : ""}</button>`;
         }).join("");
-        const showAll = activity && !expanded && matches.length > 8
-          ? `<button type="button" class="ca-show-all" data-ca-show="${label}">Show all (${matches.length})</button>` : "";
+        const showAll = activity && !expanded && matches.length > visible.length
+          ? `<button type="button" class="ca-show-all" data-ca-show="${label}">${preferred ? "Show more" : "Show all"} (${matches.length - (preferred ? visible.length : 0)})</button>` : "";
         return `<section class="ca-picker-group"><h5>${label}</h5>${rows}${showAll}</section>`;
       }).join("");
       if (activeKey) {
@@ -803,7 +911,7 @@
       showHistory.hidden = rows.length <= 3;
       const opened = new Set([...feed.querySelectorAll("details[open]")].map(entry => entry.dataset.caCompactEntry));
       const showEveryRow = historyExpanded && rows.length <= 10;
-      showHistory.textContent = showEveryRow ? "Show less ▴" : "Show all " + rows.length + " ▾";
+      showHistory.textContent = showEveryRow ? "Show less ▴" : "View all " + rows.length + " activities ›";
       showHistory.setAttribute("aria-expanded", String(showEveryRow));
       if (!rows.length) {
         feed.innerHTML = `<p class="ca-empty">${data?.partial ? "Activity history is incomplete." : "No activity yet"}</p>`;
@@ -834,7 +942,9 @@
       last.textContent = savedPreview ? "Last touch just now" : data.last
         ? "Last touch " + ago(data.lastDay ? data.lastDay + "T00:00:00" : data.last) : "";
       const visible = savedPreview ? [savedPreview, ...rows.filter(row => row.id !== savedPreview.id)] : rows;
-      if (inline) { inlineHistory(visible.filter(row => !row.automated && row.kind !== "other")); return; }
+      if (inline) {
+        config.onTimeline?.(visible);
+        inlineHistory(visible.filter(row => !row.automated && row.kind !== "other")); return; }
       if (field) { fieldHistory(visible.filter(row => !row.automated)); return; }
       const preview = visible.slice(0, 3);
       feed.innerHTML = preview.length ? '<ul class="ca-rows">' + renderRows(preview, false, personName, expandedNotes, savedPreview?.id) + '</ul>'
@@ -885,6 +995,7 @@
       if (chosen.result === "wrong-number" && chosen.phone.replace(/\D/g, "").length < 5) {
         showStatus("There’s no phone number on this activity to flag.", true); return;
       }
+      endVoice();
       saving = true;
       renderForm();
       region.querySelectorAll("button").forEach(button => { button.disabled = true; });
@@ -1068,56 +1179,9 @@
       if (d.caOpen) { begin(d.caOpen); return; }
       if (!state) return;
       if ("caCancel" in d) { closeForm(); showStatus(""); return; }
-      if ("caDictate" in d) {
-        if (recognition) { recognition.stop(); return; }
-        const note = region.querySelector("[data-ca-note]");
-        const fallback = "Tap the microphone on your keyboard to dictate.";
-        const keyboard = () => {
-          note.focus({ preventScroll:true });
-          note.setSelectionRange(note.value.length, note.value.length);
-          hint(fallback);
-        };
-        const hint = message => {
-          const status = region.querySelector(".ca-dictate-hint");
-          if (status) status.textContent = message;
-          const control = region.querySelector("[data-ca-dictate]");
-          if (control) {
-            control.setAttribute("aria-pressed",String(Boolean(recognition)));
-            control.setAttribute("aria-label",recognition ? "Stop dictation" : "Dictate note");
-          }
-        };
-        const apple = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-          (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-        const Speech = apple ? root.webkitSpeechRecognition || root.SpeechRecognition
-          : root.SpeechRecognition || root.webkitSpeechRecognition;
-        if (!Speech || (!apple && !("processLocally" in Speech.prototype))) { keyboard(); return; }
-        const dictation = new Speech();
-        if ("processLocally" in Speech.prototype) dictation.processLocally = true;
-        dictation.lang = document.documentElement.lang || "en-US";
-        dictation.continuous = !apple;
-        recognition = dictation;
-        const finish = message => {
-          if (recognition !== dictation) return;
-          recognition = null;
-          hint(message);
-        };
-        dictation.onstart = () => { if (recognition === dictation) hint("Listening\u2026"); };
-        dictation.onend = () => finish("Dictation finished.");
-        dictation.onerror = () => finish(fallback);
-        dictation.onresult = event => {
-          if (recognition !== dictation || !state) return;
-          const input = region.querySelector("[data-ca-note]");
-          const words = Array.from(event.results).slice(event.resultIndex)
-            .filter(result => result.isFinal).map(result => result[0].transcript.trim()).filter(Boolean).join(" ");
-          if (!input || !words) return;
-          input.value = [input.value.trimEnd(), words].filter(Boolean).join(" ").slice(0,input.maxLength);
-          input.dispatchEvent(new Event("input",{bubbles:true}));
-        };
-        try { hint("Starting microphone\u2026"); dictation.start(); }
-        catch { finish(fallback); }
-        return;
-      }
+      if ("caDictate" in d) { dictate(); return; }
       if ("caChange" in d) {
+        endVoice();
         state.mode = "prompt";
         renderForm();
         focusSheetTitle();
@@ -1238,6 +1302,7 @@
       if (!state) return;
       const target = event.target;
       if (target.matches("[data-ca-note]")) {
+        if (recognition) endVoice("Dictation stopped for editing.");
         state.note = target.value;
         sizeNote(target);
       }
