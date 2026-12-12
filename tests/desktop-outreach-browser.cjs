@@ -59,6 +59,13 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
    paintListEdit();
  });
  await page.locator(".member-filters summary").click();
+ await page.locator("[data-list-member-select]").first().check();
+ await page.locator('[data-member-option="ranked"]').evaluate(n=>n.click());
+ assert.equal(await page.evaluate(()=>listDetail.selected.size),0);
+ assert.equal(await page.locator(".member-filters summary").textContent(),"Filters (1)");
+ await page.locator("[data-clear-member]").click();
+ assert.equal(await page.locator(".list-member-row").count(),2);
+ assert.equal(await page.locator("#membersDays").isVisible(),false);
  await page.locator("#membersKind").selectOption("both");
  await waitFor(()=>page.evaluate(()=>listDetail.shown?.length===1));
  assert.equal(await page.locator(".list-member-row").count(),1);

@@ -27,6 +27,17 @@ const childId = "22222222-2222-4222-8222-222222222222";
         if (url.pathname !== "/api/email") throw new Error("Unexpected path " + url.pathname);
         const op = url.searchParams.get("op"), body = route.request().postDataJSON();
         requests.push({ op, body });
+        if (op==="batches") {
+          const saved={createdUtc:new Date().toISOString(),mode:"send",commonSubject:"Quarterly market commentary",recipientCount:2};
+          return route.fulfill({json:{batches:[
+            {...saved,id:batchId,status:"canceled",sentCount:1,sourceListName:"Atlanta prospects"},
+            {...saved,id:"scheduled",status:"scheduled",sourceListName:"Edward Jones",scheduledForUtc:new Date().toISOString()},
+            {...saved,id:"paused",status:"paused",sourceListName:"Paused campaign"},
+            {...saved,id:"finished",status:"completed",sentCount:2,sourceListName:"Merrill Lynch",hardBounceCount:1},
+            {...saved,id:"outlook",status:"drafts_ready",mode:"draft",sourceListName:"Advisory team"},
+            {...saved,id:"discarded",mode:"",status:"canceled",sourceListName:"Discarded draft"}
+          ]}});
+        }
         if (op === "catalog") return route.fulfill({ json: { templates: [], documents: [], config: {},
           policy: { directSendAvailable: true }, limits: {}, connection: { connected: true, profile: {} } } });
         if (op === "batch" && url.searchParams.get("id") === childId) return route.fulfill({ json: child });
@@ -62,6 +73,29 @@ const childId = "22222222-2222-4222-8222-222222222222";
         return route.fulfill({ json: data });
       });
       await page.goto("https://email-test.invalid/");
+      if (viewport.width>760) {
+        await page.evaluate(()=>window.EmailComposer.openHistory());
+        assert.equal(await page.locator(".eh-open").count(),5);
+        assert.deepEqual(await page.locator(".eh-chip").allTextContents(),["Partially sent","Scheduled","Paused","Fully sent","Outlook drafts"]);
+        await page.locator('.eh-tabs [data-kind="attention"]').click();
+        assert.equal(await page.locator(".eh-open").count(),3);
+        await page.locator('.eh-tools input').fill("atlanta");
+        await page.locator(".eh-open").click();
+        await page.locator(".eh-people summary").first().waitFor();
+        await page.locator('.eh-inspect input').fill("example1@");
+        assert.equal(await page.locator(".eh-people summary").count(),1);
+        await page.locator(".eh-people summary").click();
+        await page.locator(".eh-text").waitFor();
+        const download=page.waitForEvent("download");
+        await page.locator("[data-export]").click();
+        const csv=fs.readFileSync(await (await download).path(),"utf8");
+        assert(csv.includes("example1@")&&!csv.includes("example2@"));
+        assert(requests.every(r=>["batches","batch"].includes(r.op)));
+        await page.locator("[data-check]").click();
+        await page.locator(".email-review-table").waitFor();
+        assert.equal(await page.locator(".email-review-table input:checked").count(),0);
+        await page.locator('[data-email="close"]').click();
+      }
       await page.evaluate(id => window.EmailComposer.openBatch(id), batchId);
       await page.getByRole("button", { name: "Check status & retry", exact: true }).click();
       await page.getByRole("button", { name: "Retry selected", exact: true }).click();

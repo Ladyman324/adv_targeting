@@ -3035,7 +3035,7 @@ function advisorSignals(id){
 }
 function runPreview(entry) {
   const runs = !listWorkspace && entry.type==="list" && listRuns[entry.id];
-  if (!runs) return "";
+  if (!runs || !runs.call && !runs.email) return "";
   return '<small class="run-preview">'+["call","email"].map(kind=>{
     const r=runs[kind];
     if (!r) return "";
@@ -3050,7 +3050,7 @@ function historyControls(prefix,opts={}) {
       `<option value="${key}"${kind===key?" selected":""}>${key==="all"?"All contacts":label}</option>`).join("")}</select>
     <select aria-label="Whose outreach" id="${prefix}Scope"${Outreach.personal(kind)?" disabled":""}><option value="me">Me</option><option value="team"${opts.scope==="team"?" selected":""}>Team</option></select>
     <select aria-label="Outreach period" id="${prefix}Days">${Outreach.ranges(opts.days || 30)}</select>
-    <small>Recorded activity only · Coverage varies by mailbox. Interactions include replies, connected calls and meetings.</small>
+    ${prefix==="members"?"":"<small>Recorded activity only · Coverage varies by mailbox. Interactions include replies, connected calls and meetings.</small>"}
     <small role="status" id="${prefix}Status"></small></div>`;
 }
 function matchesOutreach(filter,id) {
@@ -3294,6 +3294,7 @@ async function openListManager(){
     if (listsBack!==panel) return;
     listRuns=data.lists||{};
     if (!listDetail) paintListDirectoryRows();
+    else if (!listDetail.smart && panel.querySelector("[data-runs]")) panel.querySelector("[data-runs]").innerHTML=runPreview({type:"list",id:listDetail.id});
   }).catch(()=>{});
   Promise.allSettled([loadActivitySource("call","me"),getRelationships(),loadContacts()]).then(()=>{
     if (listsBack===panel && listDetail) { captureListScroll(); paintListMemberRows(); }
@@ -3391,7 +3392,16 @@ function paintListMemberRows(){
     rows.sort((a,b)=>scores.get(b)-scores.get(a));
   }
   listDetail.shown=rows;
-  const subset=!!key || Object.values(filters).some(Boolean) || listDetail.outreach?.kind && listDetail.outreach.kind!=="all";
+  const filterCount=Object.values(filters).filter(Boolean).length+(listDetail.outreach?.kind && listDetail.outreach.kind!=="all"?1:0);
+  const summary=listsBack.querySelector(".member-filters summary");
+  summary.textContent=filterCount?"Filters ("+filterCount+")":"Filters";
+  summary.classList.toggle("has-filter",!!filterCount);
+  const filtersPanel=listsBack.querySelector("#memberFilters");
+  summary.title=[...filtersPanel.querySelectorAll("input:checked")].map(i=>i.parentElement.textContent.trim())
+    .concat(listDetail.outreach?.kind && listDetail.outreach.kind!=="all" ?
+      [...filtersPanel.querySelectorAll("select")].map(s=>s.selectedOptions[0]?.textContent):[]).join(" · ") || "Filter members";
+  listsBack.querySelector("[data-clear-member]").hidden=!filterCount;
+  const subset=!!key || filterCount>0;
   const bar=listsBack.querySelector(".list-member-actions");
   bar.setAttribute("aria-label",subset?"Shown contacts":"Whole list");
   bar.querySelector(".list-action-scope").textContent=subset ? rows.length+" shown" : "Whole list";
@@ -3407,8 +3417,9 @@ function paintListMemberRows(){
       ${smart ? "" : `<input type="checkbox" data-list-member-select="${esc(it.crd)}"
         aria-label="Select ${esc(it.name || it.crd)}"${selected.has(String(it.crd)) ? " checked" : ""}>`}
       <button type="button" class="list-open" data-lists="preview" aria-expanded="${listDetail.expandedMember===String(it.crd)}" data-id="${esc(it.crd)}">
-        <b>${esc(it.name || "Unnamed")}</b><span class="advisor-signals">${advisorSignals(it.crd)}</span>
-        <small>${esc([it.firm, [it.city,it.state].filter(Boolean).join(", ")].filter(Boolean).join(" · "))}</small>
+        <span class="member-name"><b>${esc(it.name || "Unnamed")}</b><span class="advisor-signals">${advisorSignals(it.crd)}</span></span>
+        <small title="${esc(it.firm||"")}">${esc(it.firm||"")}</small>
+        <span class="member-place">${esc([it.city,it.state].filter(Boolean).join(", "))}</span>
       </button>${listExpanded ? listDatesMarkup(it.crd) : ""}${listWorkspace?.owner?"":`<div class="member-tools">${memberQuickActions(it,null)}${quickButton(it.crd)}</div>`}
       </li>`).join("")}</ul>`
     : `<p class="lists-none">${items.length ? "No members match your search." : "This list has no members yet."}</p>`;
@@ -3421,7 +3432,7 @@ function paintListSelection(){
   const status = listsBack?.querySelector("[data-list-selection]");
   if (!status || !listDetail) return;
   const count = listDetail.selected.size;
-  status.textContent = `${count.toLocaleString()} selected`;
+  status.textContent = count ? `${count.toLocaleString()} selected` : "";
   const boxes = [...listsBack.querySelectorAll("[data-list-member-select]")];
   const shownSelected = boxes.filter(box => box.checked).length;
   const selectShown = listsBack.querySelector("#listSelectShown");
@@ -3467,6 +3478,7 @@ function paintListEdit(){
         <h3 id="listsWorkspaceTitle" tabindex="-1">${esc(d.name)}</h3>
         <p class="list-meta">${owner ? `${esc(owner.email)} · ` : ""}${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}${d.smart ? " · Smart view" : ""}</p>
         ${listUsageBadges(d.smart ? "smart" : "list", d.smart || d.id)}
+        <span data-runs>${d.smart?"":runPreview({type:"list",id:d.id})}</span>
       </div>
       ${d.smart ? "" : `<details class="list-options"><summary class="ask-btn" aria-label="List actions">⋯</summary>
         <div>
@@ -3484,19 +3496,23 @@ function paintListEdit(){
       ${listAction("Map", "filter-map", `data-id="${id}"`, disabled)}
       ${listAction("CSV", "export", `data-id="${id}"`, disabled)}
     </div>
-    <div class="list-toolbar">
+    <div class="list-toolbar member-find">
       <input type="search" id="listMemberSearch" class="ask-name" value="${esc(d.query)}" placeholder="Search members" aria-label="Search members">
       <select id="listMemberSort" class="ask-name" aria-label="Sort members">
         <option value="saved">List order</option>${directorySortOptions(d.order)}
         ${[["call","Last call"],["email","Last email"],["reply","Last reply"]].map(([v,text])=>`<option value="${v}"${d.order===v?" selected":""}>${text}</option>`).join("")}
       </select>
+      <details class="member-filters" ${d.filtersOpen?"open":""}><summary aria-controls="memberFilters">Filters</summary></details>
     </div>
-    <details class="member-filters" ${d.outreach?.kind && d.outreach.kind!=="all"?"open":""}><summary>Filters</summary>
+    <div class="member-filter-panel" id="memberFilters" ${d.filtersOpen?"":"hidden"}>
       <div class="desk-roster-filters">
         ${Object.entries({act:"In ACT!",direct:"Direct",assets:"EIC assets",ranked:"Ranked"}).map(([key,name])=>
           `<label><input type="checkbox" data-member-option="${key}" ${d.attributes?.[key]?"checked":""}>${name}</label>`).join("")}
       </div>
-      ${historyControls("members",d.outreach)}</details>
+      ${historyControls("members",d.outreach)}
+      <div class="member-filter-help"><details><summary>About activity coverage</summary>
+        <small>Recorded activity only. Coverage varies by mailbox. Interactions include replies, connected calls and meetings.</small></details>
+        <button type="button" data-clear-member hidden>Clear filters</button></div></div>
     ${d.smart ? "" : `<div class="list-toolbar list-selection">
       <label class="list-select-shown"><input type="checkbox" id="listSelectShown"><span data-select-shown-label></span></label>
       <span data-list-selection role="status"></span></div>
@@ -3507,8 +3523,18 @@ function paintListEdit(){
       <button type="button" class="ask-btn grave" data-lists="remove-members">Remove</button>
     </div>`}
     <div class="list-scroll"></div>
-    ${owner?"":quickBar()}
+    ${owner?"":quickBar("＋ Add to")}
   </div>`;
+  const toggle=listsBack.querySelector(".member-filters");
+  toggle.ontoggle=()=>{
+    if (listDetail!==d || !toggle.isConnected) return;
+    d.filtersOpen=toggle.open;
+    listsBack.querySelector("#memberFilters").hidden=!toggle.open;
+  };
+  listsBack.querySelector("[data-clear-member]").onclick=()=>{
+    d.selected.clear();d.attributes={};d.outreach={kind:"all"};d.scroll=0;
+    paintListEdit();
+  };
   paintListMemberRows();
 }
 
@@ -4001,6 +4027,7 @@ document.addEventListener("change", e => {
     listDirectory.scroll = 0;
     paintListDirectoryRows();
   } else if (e.target.dataset.memberOption && listDetail) {
+    listDetail.selected.clear();
     listDetail.attributes ||= {};
     listDetail.attributes[e.target.dataset.memberOption]=e.target.checked;
     listDetail.scroll=0;
@@ -6583,9 +6610,9 @@ function quickButton(id){
   return `<button type="button" class="quick-add" data-quick-id="${esc(id)}" title="${esc(label)}" aria-label="${esc(label)}"
     ${inList || quickBusy?"disabled":""}>${inList?"✓":"+"}</button>`;
 }
-function quickBar(){
+function quickBar(label="Active list"){
   const list=quickList();
-  return `<div class="quick-bar"><label>Active list<select data-quick-list aria-label="Active list for quick adds" title="Choose where + adds contacts without changing the call queue">
+  return `<div class="quick-bar" data-label="${esc(label)}"><label>${esc(label)}<select data-quick-list aria-label="Active list for quick adds" title="Choose where + adds contacts without changing the call queue">
     ${!list?'<option value="">Choose list…</option>':""}
     ${quickLists().map(l=>`<option value="${esc(l.id)}" ${l===list?"selected":""}>${esc(l.name)} · ${Number(l.count)||0}</option>`).join("")}
     </select></label></div>`;
@@ -6602,7 +6629,7 @@ function syncQuickButtons(){
     button.textContent=included?"✓":"+";
   }
   for (const bar of document.querySelectorAll(".quick-bar")){
-    if (!bar.contains(document.activeElement)) bar.outerHTML=quickBar();
+    if (!bar.contains(document.activeElement)) bar.outerHTML=quickBar(bar.dataset.label);
   }
 }
 document.addEventListener("change",async event=>{

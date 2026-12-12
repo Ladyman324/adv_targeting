@@ -2529,6 +2529,7 @@ ${t.bodyText}`);
       ${failed ? `<p class="email-next">Open the details below to see which recipients
         failed and why. Retrying only affects those.</p>` : ""}
       <div class="email-done-actions">
+        ${document.body.classList.contains("field-app")?"":'<button type="button" class="ask-btn" data-email="history">← History</button>'}
         <button type="button" class="ask-btn" data-email="details">Review messages</button>
         ${b.status === "completed" && b.mode === "send" && !b.parentBatchId && !b.followUpSentUtc && sent
           ? `<button type="button" class="ask-btn primary" data-email="follow-up-open" data-id="${esc(b.id)}">Follow up with non-responders</button>` : ""}
@@ -3501,7 +3502,233 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       </div></div>`;
   }
 
+  // The history directory reads saved snapshots. Only the existing batch flow can retry or send.
+  function historyStatus(b) {
+    const sent=Number(b.sentCount)||0, total=Number(b.recipientCount)||0;
+    const stopped=sent>0 && sent<total && ["completed","partial_failure","canceled"].includes(b.status);
+    if (stopped) return ["Partially sent","attention"];
+    if (b.status==="completed" && total>0 && sent===total) return ["Fully sent","sent"];
+    if (b.status==="canceled" && !sent && !b.approvedUtc && !b.mode) return ["Discarded","discarded"];
+    return ({
+      editing:["Draft","draft"],invalid:["Needs review","attention"],drafts_ready:["Outlook drafts","draft"],
+      canceled:["Canceled","stopped"],scheduled:["Scheduled","scheduled"],sending:["Sending","active"],
+      drafting:["Creating drafts","active"],paused:["Paused","attention"],partial_failure:["Failed","attention"],
+      completed:["None sent","attention"],failed:["Failed","attention"]
+    })[b.status] || ["Needs review","attention"];
+  }
+
+  const historyFilter={query:"",kind:"all",days:0,oldest:false};
+  function historyDate(value){
+    const d=new Date(value);
+    return value && Number.isFinite(+d) ? d.toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"America/New_York"}) : "";
+  }
+  function historyTitle(b){
+    return b.sourceListName || b.sourceRecipientName ? batchAudience(b) : b.name || b.templateName || batchAudience(b);
+  }
+  function reminderDate(b){
+    if (b.status!=="completed" || b.mode!=="send" || !b.followUpDays || b.parentBatchId || b.followUpBatchId || b.followUpSentUtc) return 0;
+    // For list sends the worker records the last submission, even across multiple days.
+    return Date.parse(b.listLastSentUtc)+Number(b.followUpDays)*86400000 || 0;
+  }
+  function historySubject(b){
+    return b.commonSubject || b.templateName || (b.parentBatchId?"Reply in original thread":"Subject varies by recipient");
+  }
+  function deskHistory(target){
+    const dueDates=new Map();
+    const dueFor=b=>reminderDate(b)||dueDates.get(b.id)||0;
+    let checking=false, checked=false, failed=false;
+    const byId=new Map(historyBatches.map(b=>[b.id,b]));
+    const children=new Map();
+    for (const b of historyBatches) if (b.parentBatchId && byId.has(b.parentBatchId)){
+      if (!children.has(b.parentBatchId)) children.set(b.parentBatchId,[]);
+      children.get(b.parentBatchId).push(b);
+    }
+    const missingDates=historyBatches.some(b=>b.followUpDays && b.mode==="send" && b.status==="completed" &&
+      !b.parentBatchId && !b.followUpSentUtc && !b.followUpBatchId && !reminderDate(b));
+    const tabs={all:"All",attention:"Needs attention",active:"Sending",scheduled:"Scheduled",sent:"Sent",draft:"Drafts",follow:"Follow-ups",due:"Follow-up due",discarded:"Discarded"};
+    target.innerHTML=`<section class="eh">
+      <div class="eh-tools"><input type="search" aria-label="Search recent batches" placeholder="Search lists, names, subjects or templates" value="${esc(historyFilter.query)}">
+        <select aria-label="Batch creation date">${[0,7,30,60,90,180,365].map(n=>`<option value="${n}" ${historyFilter.days===n?"selected":""}>${n?"Last "+n+" days":"All recent dates"}</option>`).join("")}</select>
+        <button type="button" data-order></button><button type="button" data-email="history">Refresh</button></div>
+      <div class="eh-tabs"></div><div class="eh-count" role="status"></div><div class="eh-body"></div></section>`;
+    const root=target.querySelector(".eh"), body=root.querySelector(".eh-body");
+    function row(b){
+      const [label,tone]=historyStatus(b), sent=Number(b.sentCount)||0,total=Number(b.recipientCount)||0;
+      const parent=byId.get(b.parentBatchId);
+      const due=dueFor(b);
+      const follow=due ? (due<=Date.now()?"Follow-up due · ":"Follow up ")+historyDate(due) : b.followUpBatchId ? historyFollowUp(b,byId) : b.followUpSentUtc ? "Follow-up sent "+historyDate(b.followUpSentUtc)
+        : b.followUpDays && tone==="sent" ? "Reminder after "+b.followUpDays+" days" : "";
+      const schedule=["scheduled","active"].includes(tone)?batchScheduleText(b):"";
+      return `<article class="eh-row"><button type="button" class="eh-open" aria-expanded="false" data-batch="${esc(b.id)}">
+        <span><strong>${b.parentBatchId?"↳ Follow-up · ":""}${esc(historyTitle(parent||b))}</strong>
+        <span>${esc(historySubject(b))}</span>
+        <small>${esc([b.templateName!==historySubject(b)&&b.templateName,schedule,follow].filter(Boolean).join(" · "))}</small></span>
+        <span class="eh-progress"><b class="eh-chip ${tone}">${label}</b>
+          <small>${!sent && ["draft","scheduled","discarded"].includes(tone)?total+" recipients":sent+" of "+total+(["completed","partial_failure"].includes(b.status)?" sent":" submitted")}${b.hardBounceCount?" · "+Number(b.hardBounceCount)+" hard bounce"+(b.hardBounceCount===1?"":"s"):""}</small>
+          ${sent && sent<total?`<progress value="${sent}" max="${total}"></progress>`:""}</span>
+        <time title="Created">${esc(historyDate(b.createdUtc))}</time><span class="eh-arrow">›</span></button>
+        <div class="eh-inspect" hidden></div></article>`;
+    }
+    function draw(){
+      const f=historyFilter, query=f.query.toLowerCase().trim();
+      const pool=historyBatches.filter(b=>{
+        const p=byId.get(b.parentBatchId);
+        return (!f.days || Date.parse(b.createdUtc)>=Date.now()-f.days*86400000) &&
+          [b.name,b.templateName,b.sourceListName,b.sourceRecipientName,b.commonSubject,p?.sourceListName,p?.commonSubject]
+            .some(v=>String(v||"").toLowerCase().includes(query));
+      }).sort((a,b)=>(Date.parse(a.createdUtc)-Date.parse(b.createdUtc))*(f.oldest?1:-1));
+      function matches(b,k){
+        const tone=historyStatus(b)[1];
+        if(k==="all") return tone!=="discarded";
+        if(k==="due") return !!dueFor(b) && dueFor(b)<=Date.now();
+        if(k==="follow") return tone!=="discarded" && !!(b.parentBatchId||b.followUpBatchId||b.followUpDays||b.followUpSentUtc);
+        if(k==="attention") return tone==="attention" || Number(b.hardBounceCount)>0;
+        return tone===k || (k==="draft" && b.status==="invalid");
+      }
+      const rows=pool.filter(b=>matches(b,f.kind));
+      const ids=new Set(rows.map(b=>b.id));
+      root.querySelector("[data-order]").textContent=f.oldest?"Oldest first ↑":"Newest first ↓";
+      root.querySelector(".eh-tabs").innerHTML=Object.entries(tabs).map(([k,name])=>
+        `<button type="button" data-kind="${k}" aria-pressed="${k===f.kind}">${name} <small>${k==="due" && !checked && missingDates ? "" : pool.filter(b=>matches(b,k)).length}</small></button>`).join("");
+      root.querySelector(".eh-count").textContent=rows.length+" shown · Searching "+historyBatches.length+" recent batches · Dates show when created · Sent counts don’t confirm delivery";
+      body.innerHTML=rows.filter(b=>!ids.has(b.parentBatchId)).map(b=>{
+        const group=(children.get(b.id)||[]).filter(c=>ids.has(c.id));
+        return row(b)+(group.length?`<details class="eh-children" ${f.kind==="follow"||query?"open":""}><summary>Follow-up history (${group.length})</summary>${group.map(row).join("")}</details>`:"");
+      }).join("") || '<p class="eh-empty">No batches match these filters.</p>';
+      if (f.kind==="due" && (checking || failed)) root.querySelector(".eh-count").textContent=checking
+        ? "Checking reminders…" : "Some reminders are unavailable. Select Follow-up due to check again.";
+      body.scrollTop=0;
+    }
+    async function checkReminders(){
+      if(!missingDates||checked||checking||historyFilter.kind!=="due") return;
+      checking=true;draw();
+      try{
+        const work=await api("queue_work",null,"GET");
+        for(const item of work.entries||[]) if(item.reason==="batch_followup_due") dueDates.set(item.batchId,Date.parse(item.dueAt));
+        checked=true;failed=false;
+      } catch { failed=true; }
+      finally { checking=false; if(root.isConnected && historyFilter.kind==="due") draw(); }
+    }
+    root.querySelector("input").oninput=e=>{historyFilter.query=e.target.value;draw();};
+    root.querySelector("select").onchange=e=>{historyFilter.days=Number(e.target.value);draw();};
+    root.querySelector("[data-order]").onclick=()=>{historyFilter.oldest=!historyFilter.oldest;draw();};
+    root.querySelector(".eh-tabs").onclick=e=>{
+      const btn=e.target.closest("[data-kind]");
+      if(btn){historyFilter.kind=btn.dataset.kind;draw();checkReminders();root.querySelector('[aria-pressed=true]').focus();}
+    };
+    body.onclick=async e=>{
+      const btn=e.target.closest("[data-batch]");
+      if(!btn) return;
+      const panel=btn.nextElementSibling, opening=panel.hidden;
+      for(const other of body.querySelectorAll(".eh-open[aria-expanded=true]")){
+        other.setAttribute("aria-expanded","false");
+        other.nextElementSibling.hidden=true;
+      }
+      if(!opening) return;
+      btn.setAttribute("aria-expanded","true");
+      panel.hidden=false;
+      panel.textContent="Loading saved messages…";
+      btn.scrollIntoView({block:"start"});
+      const ticket=panel.ticket=(panel.ticket||0)+1;
+      try{
+        const saved=await api("batch&id="+encodeURIComponent(btn.dataset.batch),null,"GET");
+        if(panel.isConnected && panel.ticket===ticket && !panel.hidden){
+          inspectHistory(panel,saved);
+          btn.scrollIntoView({block:"start"});
+        }
+      }catch(err){if(panel.ticket===ticket) panel.textContent="Could not load saved messages. Close this row and try again.";}
+    };
+    draw();
+    checkReminders();
+  }
+  function inspectHistory(panel,{batch:b,messages=[]}){
+    const groups={all:"All",sent:"Sent",remaining:"Canceled",draft:"Outlook drafts",bounce:"Bounced",failed:"Failed",review:"Check status",manual:"Handled",pending:"Pending"};
+    function group(m){
+      if(m.bounceKind) return "bounce";
+      if(m.handledManuallyUtc||m.retryBatchId) return "manual";
+      if(m.state==="sent") return "sent";
+      if(m.state==="failed") return "failed";
+      if(m.state==="canceled") return "remaining";
+      if(m.state==="draft_ready") return "draft";
+      if(["submitted","send_ambiguous","draft_ambiguous","auth_required","needs_review","held","action_required","schedule_held","invalid"].includes(m.state)) return "review";
+      return "pending";
+    }
+    const status=m=>m.bounceKind ? m.bounceKind+" bounce" : m.handledManuallyUtc ? "Handled manually" :
+      m.retryBatchId ? "Moved to retry review" : stateLabel(m.state);
+    const docs=m=>(m.attachments||[]).map(a=>a.name).filter(Boolean).join(", ");
+    const count=k=>messages.filter(m=>k==="all"||group(m)===k).length;
+    const canFollow=b.status==="completed" && b.mode==="send" && !b.parentBatchId && !b.followUpSentUtc && Number(b.sentCount)>0;
+    const discard=["editing","invalid"].includes(b.status) && !b.mode && !b.approvedUtc;
+    const guidance=b.scheduleHoldMessage || b.warningMessage ||
+      (b.status==="drafts_ready" ? "Check Outlook Drafts and Sent Items before sending separately." :
+      b.status==="canceled" ? "Sending stopped. Check Outlook for separate sends before preparing any remaining messages." :
+      count("review") || count("failed") ? "Check Outlook status before retrying uncertain messages." :
+      count("bounce") ? "Review bounced addresses before contacting these recipients again." : "");
+    panel.innerHTML=`<div class="eh-actions">
+      <button type="button" class="eh-primary" data-email="open-batch" data-id="${esc(b.id)}">${discard?"Continue draft":DONE.includes(b.status)?"Open batch":"Manage batch"}</button>
+      ${DONE.includes(b.status) && (count("review")+count("remaining")+count("failed")+count("draft"))?'<button type="button" data-check>Check status &amp; retry</button>':""}
+      ${canFollow||b.followUpBatchId||b.parentBatchId?`<button type="button" data-email="follow-up-open" data-id="${esc(b.parentBatchId||b.id)}">${b.followUpBatchId||b.parentBatchId?"Follow-up options":"Follow up with non-responders"}</button>`:""}
+      ${discard?`<button type="button" data-email="history-discard" data-id="${esc(b.id)}">Discard draft</button>`:""}
+      </div><p class="eh-guidance">${esc(guidance)}</p>
+      <div class="eh-breakdown">${Object.keys(groups).filter(k=>k!=="all" && count(k)).map(k=>
+        `<button type="button" class="eh-state ${k}" data-group="${k}">${count(k)} ${groups[k]}</button>`).join("")}</div>
+      <div class="eh-tools"><input type="search" aria-label="Search saved recipients" placeholder="Find a name or email address">
+      <button type="button" data-everyone>All recipients</button>
+      <button type="button" data-export>CSV</button></div>
+      <small data-tally role="status"></small><div class="eh-people"></div>`;
+    const people=panel.querySelector(".eh-people"), search=panel.querySelector("input"), filter={value:"all"};
+    let shown=[];
+    function draw(){
+      const q=search.value.trim().toLowerCase();
+      shown=messages.filter(m=>(filter.value==="all"||filter.value===group(m)) &&
+        [m.recipientName,m.recipientEmail].some(v=>String(v||"").toLowerCase().includes(q)));
+      panel.querySelector("[data-tally]").textContent=shown.length+" of "+messages.length+" recipients · Expand a recipient for the saved message and attachments.";
+      for(const button of panel.querySelectorAll("[data-group]")) button.setAttribute("aria-pressed",String(button.dataset.group===filter.value));
+      panel.querySelector("[data-everyone]").hidden=!q && filter.value==="all";
+      const csv=panel.querySelector("[data-export]");
+      csv.disabled=!shown.length;
+      csv.title="Download "+shown.length+" shown recipients and their statuses";
+      people.innerHTML=shown.map((m,i)=>`<details><summary><span>${esc(m.recipientName||m.recipientEmail)}<small>${esc(m.recipientEmail)}</small></span>
+        <span class="eh-state ${group(m)}">${esc(status(m))}</span></summary><div data-msg="${i}"></div></details>`).join("") || '<p>No matching recipients.</p>';
+      people.scrollTop=0;
+    }
+    people.addEventListener("toggle",event=>{
+      const node=event.target.lastElementChild;
+      if(!event.target.open||!node||node.childNodes.length) return;
+      const m=shown[Number(node.dataset.msg)];
+      if(!m) return;
+      node.innerHTML=`<p>${esc(m.subject||"No saved subject")}</p>
+        <small>${m.sentUtc?"Sent "+esc(shortEasternDateTime(new Date(m.sentUtc)))+" · ":""}Attachments · ${esc(docs(m)||"None recorded")}</small>
+        <p class="eh-guidance">${esc([m.failureMessage,m.retryEligibility?.reason].filter(Boolean).join(" "))}</p>
+        <div class="eh-text">${esc(m.bodyText||"Saved text unavailable.")}</div>`;
+    },true);
+    panel.querySelector(".eh-breakdown").onclick=e=>{
+      const group=e.target.closest("[data-group]");
+      if(group){filter.value=filter.value===group.dataset.group?"all":group.dataset.group;draw();}
+    };
+    search.oninput=draw;
+    panel.querySelector("[data-everyone]").onclick=()=>{filter.value="all";search.value="";draw();};
+    panel.querySelector("[data-export]").onclick=()=>{
+      const rows=[["Recipient","Email","Status","Sent UTC","Subject","Attachments","Failure"],
+        ...shown.map(m=>[m.recipientName,m.recipientEmail,status(m),m.sentUtc,m.subject,docs(m),m.failureMessage])];
+      const cell=v=>'"'+String(v||"").replace(/^(?=\s*[=+@-])/,"'").replace(/"/g,'""')+'"';
+      const a=document.createElement("a");
+      a.href=URL.createObjectURL(new Blob(["\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}));
+      a.download="email-recipients-"+b.id+".csv";
+      a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    };
+    const check=panel.querySelector("[data-check]");
+    if(check) check.onclick=async()=>{
+      await openBatchById(b.id,true);
+      if(detail?.batch?.id===b.id && document.querySelector("#emailBody .email-done")){
+        reviewSelected.clear(); reviewView();
+      }
+    };
+    draw();
+  }
+
   function historyView(target = document.getElementById("emailBody")) {
+    if(target.id==="emailBody" && !document.body.classList.contains("field-app")) return deskHistory(target);
     const field = target.hasAttribute("data-field-email-history");
     const byId = new Map(historyBatches.map((b) => [b.id, b]));
     const discardedOnly = target.dataset.fieldEmailHistory === "discarded";
@@ -3543,8 +3770,10 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
 
   async function openHistory() {
     batchPreviewCache.clear();
+    clearTimeout(pollTimer); clearInterval(tickTimer);
     const back = shell(); back.hidden = false;
-    document.getElementById("emailTitle").textContent = "Email activity";
+    document.getElementById("emailTitle").textContent = "Email history";
+    document.getElementById("emailBody").innerHTML = '<p role="status" class="email-loading">Loading email history…</p>';
     try {
       const data = await api("batches", null, "GET");
       historyBatches = data.batches || [];
