@@ -168,6 +168,16 @@
     return value.endsWith("@eicatlanta.com") ? value.slice(0, -15) : value;
   }
 
+  function callOutcome(label) {
+    const value = plainText(label).replace(/^call\b[\s·:-]*/i, "");
+    switch (value.toLowerCase().replace(/-/g, " ")) {
+      case "connected": case "completed": return "Connected";
+      case "vm": case "left message": case "voicemail": return "Voicemail";
+      case "attempted": case "no answer": case "no ans.": return "No answer";
+      default: return value;
+    }
+  }
+
   function syncChip(row, compact = false) {
     if (!["needs-review", "pending"].includes(row.status)) return "";
     const label = row.status === "needs-review" ? "Needs attention" : compact ? "Pending" : "ACT! sync pending";
@@ -203,9 +213,8 @@
       if (row.kind === "meeting") type = "Meeting";
       if (row.kind === "email") type = "Email";
       if (row.kind === "call") {
-        const result = String(label || "").replace(/^call[\s·:-]*/i, "");
-        type = result ? "Call · " + (result.toLowerCase() === "completed" ? "Connected" :
-          result.charAt(0).toUpperCase() + result.slice(1)) : "Call";
+        const result = callOutcome(label);
+        type = result ? "Call · " + result : "Call";
       }
       const tags = [...(row.products || []), row.legacyTag, row.phoneReview && "Number reported: " + row.phoneReview].filter(Boolean);
       const rawNote = row.source === "ACT!" ? plainText(row.note) : String(row.note || "");
@@ -246,11 +255,7 @@
     const when = Number.isFinite(date.getTime())
       ? (date.getUTCFullYear() === new Date().getFullYear() ? dateOnlyText : olderDateText).format(date) : "";
     const kind = { meeting:"Meeting", call:"Call", email:"Email" }[row.kind] || "Activity";
-    const result = row.kind === "call" ? plainText(row.label).replace(/^call[\s·:-]*/i, "") : "";
-    const resultKey = result.toLowerCase().replace(/-/g," ");
-    const shortResult = /voicemail|^vm$/.test(resultKey) ? "VM" :
-      /no answer|attempted/.test(resultKey) ? "No ans." :
-        /^(connected|completed)?$/.test(resultKey) ? "" : result;
+    const result = row.kind === "call" ? callOutcome(row.label) : "";
     const subject = plainText(row.subject);
     const note = plainText(row.noteBody ?? row.note);
     const meta = [personName(row.by), ...(row.products || []),
@@ -258,7 +263,7 @@
     return `<li class="ca-compact-item${row.id === freshId ? ' ca-row-fresh' : ''}">
       <details data-ca-compact-entry="${escape(row.id)}"${opened ? " open" : ""}>
         <summary>${icon(row.kind)}<strong>${kind}</strong>
-          ${shortResult ? `<span class="ca-compact-result" title="${escape(result)}">· ${escape(shortResult)}</span>` : ""}
+          ${result ? `<span class="ca-compact-result">· ${escape(result)}</span>` : ""}
           <span class="ca-compact-note">${escape(note || subject)}</span>
           ${syncChip(row, true)}<time>${escape(when)}</time></summary>
         <div class="ca-compact-detail">
@@ -1370,7 +1375,7 @@
   root.addEventListener("scroll", hideIconTip, true);
   root.addEventListener("resize", () => { hideIconTip(); positionOpenPicker?.(); });
 
-  root.ContactActivityView = { ownerEmail,
+  root.ContactActivityView = { ownerEmail, callOutcome,
     slot: staticSlot, mount, assets, hint,
     dial: (parent, phone) => lookup(parent)?.dial(phone),
     openConnected: parent => lookup(parent)?.openConnected(),

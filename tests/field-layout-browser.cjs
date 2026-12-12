@@ -598,7 +598,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await activeList.waitFor({state:"visible"});
       assert.equal(activities.length, 3);
       assert.equal(activities[2].result, "voicemail");
-      await detail.locator(".ca-row-fresh .ca-compact-result").getByText("· VM").waitFor();
+      await detail.locator(".ca-row-fresh .ca-compact-result").getByText("· Voicemail").waitFor();
       await email.tap();
       await page.waitForFunction(crd => window.testEmailCrd === crd, advisor[0]);
       assert.equal(await sheet.isVisible(), false);

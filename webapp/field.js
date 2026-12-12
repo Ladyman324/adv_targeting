@@ -1056,6 +1056,8 @@ function drawFieldHistory() {
   for (const row of fieldHistoryEvents) {
     const date = new Date(row.at);
     const type = historyTypeNames[row.kind];
+    const outcome = row.kind === "call" ? ContactActivityView.callOutcome(row.label) : "";
+    const activityLabel = outcome ? type + " · " + outcome : type;
     const sent = Number(row.sent) || 0;
     const recipients = Number(row.recipients) || 0;
     const delivery = sent > 0 && sent < recipients ? "partial"
@@ -1092,7 +1094,7 @@ function drawFieldHistory() {
     const sync = row.status === "needs-review" ? "Needs attention" : row.status === "pending" ? "ACT! sync pending" : "";
     groups.get(heading).push(`<li class="lists-row"><details class="field-history-entry">
       <summary><span class="field-history-icon${row.kind === "email" ? " is-mail" : ""}">${icon}</span>
-        <div class="field-history-copy"><div><b>${esc(row.name || type)}</b> <span>· ${type}</span></div>
+        <div class="field-history-copy"><div><b>${esc(row.name || type)}</b> <span>· ${esc(activityLabel)}</span></div>
           ${row.note ? `<small>${esc(row.note)}</small>` : ""}
           ${sync ? `<span class="ca-sync-chip" data-status="${esc(row.status)}">${sync}</span>` : ""}</div>
         <time datetime="${esc(row.at)}">${esc(stamp)}</time></summary>
