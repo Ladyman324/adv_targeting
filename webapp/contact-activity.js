@@ -361,7 +361,7 @@
     }
     const selfName = () => personName(me().name || me().id) || "You";
     const card = { kind: "contact", id: crd, name: config.name || crd, email: config.email || "" };
-    let state = drafts.get(crd) || null;
+    let state = config.historyOnly ? null : drafts.get(crd) || null;
     let data;
     let fullData;
     let filter = "all";
@@ -424,7 +424,8 @@
     if (inline) {
       const actions = host.querySelector(".ca-actions");
       for (const button of actions.querySelectorAll("button")) button.setAttribute("aria-label", "Log " + button.dataset.caOpen);
-      host.querySelector(".ca-heading").append(actions);
+      if (config.historyOnly) actions.remove();
+      else host.querySelector(".ca-heading").append(actions);
     }
     const picker = host.querySelector(".ca-picker");
     const sheet = field ? document.createElement("dialog") : null;

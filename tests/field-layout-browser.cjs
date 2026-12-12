@@ -88,6 +88,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
               defaultId:"custom",lists:queues.map(({id,name,items}) => ({id,name,count:items.length})) });
           }
           case "/api/email":
+            if (url.searchParams.get("op") === "activity_filter_summary") return json({entries:[[remote[0],new Date(Date.now()-35*86400000).toISOString()]],replyEntries:[]});
             if (url.searchParams.get("op") === "batches") return json({ batches:[{id:"fixture-batch",
               name:"Portfolio update",status:"completed",sentCount:1,recipientCount:1}] });
             return url.searchParams.get("op") === "queue_work"
@@ -122,6 +123,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
               candidates:[] });
             return json({ status: "unlinked", draft: {} });
           case "/api/log":
+            if (url.searchParams.has("summary")) return json({entries:[[remote[0],new Date().toISOString()]]});
             if (url.searchParams.has("list_outreach")) {
               const at = new Date().toISOString();
               return json({ lists:{ custom:{ call:{at,count:1,total:3}, email:{at,count:3,total:3} } } });
@@ -206,12 +208,12 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const listActions = name => listsPage.getByRole("group", {name:`Actions for ${name}`});
       const activate = async name => {
         await listActions(name).getByRole("button",{name:"Make active"}).tap();
-        await listsPage.getByRole("button",{name:new RegExp(name)}).getByText(/Active$/).waitFor();
+        await listActions(name).getByRole("button",{name:"Active",exact:true}).waitFor();
       };
       await activate("Office Visits");
       await activate("Atlanta Rotation");
-      await listsPage.getByText("Partial (1/3)",{exact:false}).waitFor();
-      await listsPage.getByText("Full (3/3)",{exact:false}).waitFor();
+      await listsPage.getByText("◐ 1/3",{exact:true}).waitFor();
+      await listsPage.getByText("✓ 3/3",{exact:true}).waitFor();
       await page.evaluate(() => {
         window.originalComposerOpen = EmailComposer.open;
         EmailComposer.open = async recipients => { document.body.dataset.testEmailList = recipients.sourceList?.id + ":" + recipients.sourceList?.size; };
@@ -735,6 +737,15 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await listsPage.getByRole("searchbox",{name:"Search members"}).fill("Avery");
       await listsPage.getByRole("button",{name:/Avery Faraway.*Remote Advisory/}).waitFor();
       assert.equal(await page.evaluate(() => Dial.state.listId),"custom");
+      await listsPage.locator('[data-member-filter="call"]').tap();
+      await listsPage.getByText("No matching members.").waitFor();
+      await listsPage.locator('[data-member-filter="email"]').tap();
+      await listsPage.locator("#fieldMemberRows .who").waitFor();
+      await listsPage.locator("#memberSort").selectOption("assets");
+      await listsPage.locator("#fieldMemberRows .who").tap();
+      await listsPage.getByRole("link",{name:/Directions to 540 Verified Way/}).waitFor();
+      await listsPage.getByRole("button",{name:"Log call",exact:true}).waitFor();
+      assert.equal(await page.evaluate(() => Dial.state.listId),"custom");
       const practiceItems = [advisor, remote].map(person => ({
         crd:person[0], name:person[1], firm:person[3], phone:person[6], email:person[8],
       }));
@@ -748,6 +759,8 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await queuePanel.getByText("0 of 2 worked",{exact:true}).waitFor();
       await queuePanel.getByRole("heading",{name:advisor[1],exact:true}).waitFor();
       const beforeSave = writes.length;
+      await queuePanel.locator(".sess-information .ca-compact-item").first().waitFor();
+      assert.equal(await queuePanel.locator(".contact-badges .queued").count(),0);
       const queueConnected = queuePanel.getByRole("button",{name:"Connected",exact:true});
       const queueNoAnswer = queuePanel.getByRole("button",{name:"No answer",exact:true});
       const skip = queuePanel.getByRole("button",{name:"Skip",exact:true});

@@ -272,8 +272,8 @@ body.field-app:has(#fieldListDock:not([hidden])){
 .contact-bottom{display:flex; align-items:flex-start; justify-content:space-between; gap:6px;
   min-height:44px; margin-top:2px}
 .contact-badges{display:flex; flex:1; flex-wrap:wrap; align-items:center; align-self:center; gap:6px; min-width:0}
-.advisor-rows .contact-badges .badge{font-size:10.5px; letter-spacing:0; padding:1px 4px; border-radius:5px}
-.advisor-rows .contact-badges .owned{color:var(--ink); border-color:transparent; background:var(--panel-2)}
+:is(.advisor-rows,#session) .contact-badges .badge{font-size:10.5px; letter-spacing:0; padding:1px 4px; border-radius:5px}
+:is(.advisor-rows,#session) .contact-badges .owned{color:var(--ink); border-color:transparent; background:var(--panel-2)}
 .advisor-rows .contact-badges .queued{min-width:0; max-width:140px; display:inline-flex; align-items:center; gap:4px;
   border:1px solid #2f6f66; border-radius:6px; padding:4px 7px; color:#8be6d5; font-size:12px; font-weight:600;
   line-height:1.1; background:transparent}
@@ -281,7 +281,7 @@ body.field-app:has(#fieldListDock:not([hidden])){
 .queued svg{width:12px; height:12px; flex:none; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round}
 @media (prefers-color-scheme: light){.advisor-rows .contact-badges .queued{color:var(--accent)}}
 .badge{font-size:10.5px; letter-spacing:0; padding:1px 4px; border-radius:5px}
-.advisor-rows .contact-badges .owned{color:var(--ink); border-color:transparent; background:var(--panel-2)}
+:is(.advisor-rows,#session) .contact-badges .owned{color:var(--ink); border-color:transparent; background:var(--panel-2)}
 .badge{flex:none; font-size:10.5px; font-weight:800; letter-spacing:.04em;
   padding:2px 7px; border-radius:20px; white-space:nowrap}
 .badge.owned{color:var(--warn);
@@ -304,7 +304,7 @@ body.field-app:has(#fieldListDock:not([hidden])){
   background:color-mix(in srgb,currentColor 16%,transparent)}
 .advisor-rows .acts > span{display:grid;place-items:center;width:44px;height:44px;color:var(--muted)}
 .advisor-rows .contact-badges{row-gap:2px}
-.advisor-rows .contact-badges .badge:not(.queued){font-size:11px;border:0;font-weight:600}
+:is(.advisor-rows,#session) .contact-badges .badge:not(.queued){font-size:11px;border:0;font-weight:600}
 [data-touch]:empty{display:none}
 .field-touch{display:flex;height:18px;align-items:center;gap:4px;color:var(--muted);font-size:12px}
 .field-touch svg,.field-inline-contact svg,.field-inline-building svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
@@ -1368,3 +1368,64 @@ body:has(#fieldListDock:not([hidden])) .field-roster{bottom:calc(var(--field-nav
 .field-history-entry button[data-act-history-retry] { margin:0 0 8px 28px; }
 
 .sess-out[aria-label="Call result"] { grid-template-columns:repeat(4,minmax(0,1fr)); }
+
+/* Shared Field contact and list surfaces. */
+.field-office{border-top:1px solid var(--hair);padding-top:8px}
+.field-office a{display:flex;align-items:center;gap:12px;min-height:44px;color:var(--ink);
+  text-decoration:none;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.field-office a span:last-child{margin-left:auto;color:var(--accent);font-size:18px}
+.field-office svg{flex:none;width:18px;height:18px;stroke:var(--muted);stroke-width:1.6;fill:none}
+.field-office small{display:block;margin:5px 0;padding:7px 9px;border-radius:7px;font-size:12px;
+  background:color-mix(in srgb,var(--warn) 11%,transparent);color:var(--ink)}
+.field-office + .field-inline-building{border-top:none;padding-top:0}
+body:not([data-field-section="advisors"]):is([data-field-section="lists"],[data-field-section="history"]) .field-roster{bottom:var(--field-nav-top);box-shadow:none}
+.field-tab-screen .field-directory-row b{font-size:17px;font-weight:650}
+.field-tab-screen .field-directory-row small,.member-head small,.member-sort small,#memberStatus{font-size:12px;color:var(--muted)}
+.field-tab-screen .field-directory-row{padding-block:14px 8px}
+.field-directory-actions{margin:6px 0 14px}
+.field-directory-actions button{font-size:13px;font-weight:550;border-radius:10px}
+.field-directory-actions button svg,.field-directory-actions button[data-lists="email"] svg{stroke:var(--accent);width:16px;height:16px}
+.field-directory-actions button[aria-pressed="true"]{opacity:1;border-color:#327e71;background:color-mix(in srgb,var(--accent) 12%,var(--panel))}
+.field-list-outreach{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:3px 0 6px}
+.field-list-outreach small{display:flex;align-items:center;gap:5px;font-size:12px;flex-wrap:wrap}
+.field-list-outreach svg{width:15px;height:15px;flex:none}
+.field-list-outreach .full b{color:var(--accent)}
+.field-list-outreach .partial b{color:var(--warn)}
+.member-head{position:sticky;top:-12px;background:var(--bg);z-index:4;display:flex;align-items:center;
+  gap:10px;min-height:52px;padding-block:5px;border-bottom:1px solid var(--hair)}
+.member-head > div{flex:1;min-width:0}
+.member-head #listsTitle{font-size:17px;overflow-wrap:anywhere;margin:0}
+.member-head > button,.member-head .field-list-options summary,.field-history-entry [data-history-advisor]{
+  background:none;border:0;color:var(--accent);font:600 13px system-ui;min-height:44px;padding:0 3px}
+.member-head .field-list-options summary{min-width:40px;display:grid;place-items:center;font-size:20px}
+.member-head .field-list-options > div{min-width:155px;right:0;background:var(--panel);border:1px solid var(--hair);padding:8px;border-radius:10px}
+.member-head .field-list-options button{width:100%}
+.field-list-member-tools button{width:44px;min-height:44px;font-size:21px}
+.field-list-member-tools #fieldMemberSearch{min-height:44px;font-size:16px;background:var(--panel-2)}
+.member-tabs{display:flex;border:1px solid var(--hair);border-radius:10px;margin-top:8px;overflow:hidden}
+.member-tabs button{flex:1;border:0;border-right:1px solid var(--hair);min-height:44px;color:var(--ink);background:var(--panel);font:550 13px system-ui;padding:0 2px}
+.member-tabs button:last-child{border:0}
+.member-tabs [aria-pressed="true"]{color:var(--accent);background:color-mix(in srgb,var(--accent) 18%,var(--panel))}
+.member-sort{display:flex;justify-content:space-between;align-items:center;gap:4px}
+.member-sort select{min-width:0;max-width:45%;font:500 13px system-ui;color:var(--ink);background:var(--bg);border:0;min-height:44px}
+#fieldMemberRows .advisor-rows{padding:0;border-top:1px solid var(--hair)}
+#memberStatus:not(:empty){display:block;margin:0 0 8px}
+#session:not([hidden]):not(.collapsed){position:fixed;inset:env(safe-area-inset-top) 0 var(--field-nav-top);z-index:8;
+  display:flex;flex-direction:column;padding:8px 16px 0;overflow:hidden;background:var(--bg)}
+#session .sess-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding-block:6px}
+#session progress{width:100%;height:5px;accent-color:var(--accent);margin:5px 0;flex:none}
+#session .sess-results{flex:none;max-height:49%;overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--hair);padding:8px 0}
+#session .sess-acts a{flex:1;justify-content:center}
+#session .contact-badges{margin:6px 0 10px;align-self:start}
+#session .sess-contact{font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+.sess-information > :not(:empty){margin-bottom:12px}
+#session .sess-out[aria-label]{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+#session .sess-out button{height:44px}
+#session .sess-note-hint{font-size:12px}
+#session .sess-auto-row{margin-top:0}
+#session .sess-more{margin:0}
+#session .sess-results:not(:has(#autoDial:checked)) .sess-more:not([open]){float:left; margin-right:12px}
+#session .sess-results:not(:has(#autoDial:checked)) .sess-auto-row{min-height:44px;justify-content:flex-end}
+#session .sess-more summary{font-size:13px}
+#session .sess-results:has(.sess-count) .sess-note-hint{display:none}
+#session .sess-count{position:sticky;bottom:0;background:var(--panel-2);z-index:1}

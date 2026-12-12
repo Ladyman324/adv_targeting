@@ -350,7 +350,8 @@
         if (!button) return;
         const contact = contacts[Number(button.dataset.actHit)];
         if (!contact) return;
-        onSelect();
+        directory.set(contact.contactKey,contact);
+        if (onSelect(contact,button) === true) return;
         if (action) action(contact, button);
         else contactDetails(contact);
       };

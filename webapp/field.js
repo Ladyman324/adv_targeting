@@ -365,23 +365,68 @@ function loadTouches() {
   }).catch(() => { requestedTouches = false; });
 }
 
+function actAddress(primary) {
+  if (!primary) return "";
+  return [primary.line1,primary.line2,primary.line3,primary.city,
+    [primary.state,primary.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+}
+
+function memberSnapshotRow(item, contact) {
+  const row = [];
+  const snapshot = contact ? ActAddresses.snapshot(contact) : item;
+  for (const field of ["crd","name","firm","city","state"]) row[COL[field]] = snapshot[field] || "";
+  if (contact) {
+    row.actContact = contact;
+    row[COL.title] = contact.title;
+    row[COL.owner] = contact.owner;
+    row[COL.phone] = snapshot.phone;
+    row[COL.phone_kind] = snapshot.phoneKind;
+    row[COL.email] = snapshot.email;
+    row[COL.sal] = contact.greeting;
+    row[COL.source] = snapshot.contactSource;
+    row[COL.tier] = snapshot.contactTier;
+    row[COL.working_address] = actAddress(contact.primary);
+  } else row.pendingMember = true;
+  return row;
+}
+
+async function resolveFieldRow(item) {
+  await loadIndex();
+  const id = String(item.crd);
+  if (ActAddresses.isContactKey(id)) {
+    const [contact] = await ActAddresses.loadListContacts([item]);
+    return contact && memberSnapshotRow(item,contact);
+  }
+  return item.row || rowByCrd(id) || locateFlagged(id,item.name);
+}
+
+function showOffice(detail,row) {
+  const box = detail.querySelector("[data-location]");
+  function display(address, alternates = []) {
+    const location = encodeURIComponent(address);
+    const url = /iPhone|iPad|iPod/.test(navigator.userAgent) ?
+      "https://maps.apple.com/?daddr=" + location : "https://www.google.com/maps/dir/?api=1&destination=" + location;
+    box.innerHTML = (address ? `<a href="${url}" target="_blank" rel="noopener noreferrer" aria-label="Directions to ${esc(address)}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2"/></svg>
+      <span>${esc(address)}</span><span aria-hidden="true">↗</span></a>` : "") +
+      alternates.map(candidate => `<small>${esc(candidate.source)} lists ${esc(actAddress(candidate.address))}</small>`).join("");
+    box.hidden = !box.textContent.trim();
+  }
+  const fallback = row[COL.working_address] || (String(row[COL.office] || "").split("|")[0].trim() ? fieldWorkingAddress(row) : "");
+  display(fallback);
+  const id = String(row[COL.crd]);
+  if (!/^\d+$/.test(id)) return;
+  fetch("/api/contact-address?crd=" + encodeURIComponent(id),{cache:"no-store"})
+    .then(response => response.ok ? response.json() : null).then(data => {
+      if (box.isConnected && data?.status === "linked")
+        display(data.primary?.line1 ? actAddress(data.primary) : fallback, data.candidates);
+    }).catch(() => {}); // The published working office remains usable offline.
+}
+
 function contactRowHtml(r, i, depth = 0){
   const distance = HERE && !r.remoteCell ? milesBetween(HERE.lat,HERE.lon,r) : NaN;
   const dist = Number.isFinite(distance) ? `${distance.toFixed(1)} mi` : "";
-  const assetBook = bookFor(r[COL.crd]);
-  const assetTotal = assetBook
-    ? (assetBook.acv || 0) + (assetBook.lcv || 0) + (assetBook.mf || 0)
-      + (assetBook.midcap || 0) : 0;
-  const badges = [
-    r[COL.owner] ? `<span class="badge owned" title="EIC relationship owner">${esc(r[COL.owner])}</span>` : "",
-    assetBook ? `<span class="badge money" title="${assetBook.t === "high"
-      ? "Inferred ACT economic link; contact identity is evaluated separately"
-      : "EIC account book on file"}">${
-      assetTotal > 0 ? esc(money(assetTotal)) : "EIC book"}</span>` : "",
-    isRanked(r) ? `<span class="badge rank" title="Barron's or Forbes ranked${rankedYear(r) ? `; latest recognition ${esc(rankedYear(r))}` : ''}">&#9733;${rankedYear(r) ? ` ${esc(rankedYear(r))}` : ''}</span>` : "",
-    `<span data-touch>${touchBadge(r[COL.crd])}</span>`,
-    activeListBadge(r[COL.crd]),
-  ].join("");
+  const badges = advisorBadges(r,depth === "member" && isActiveMemberList());
   const sub = esc(r[COL.firm] || "");
   const location = [r[COL.city], r[COL.state]].filter(Boolean).join(", ");
   const where = [location, dist].filter(Boolean).map(esc).join(" &middot; ");
@@ -393,9 +438,9 @@ function contactRowHtml(r, i, depth = 0){
       ? `<span class="blocked" title="Do not call" aria-label="${name} &mdash; do not call">&#9940;</span>`
       : `<a class="call${isDirect(r) ? "" : " office"}" href="${esc(telUrl)}"
          data-call="${esc(r[COL.crd])}" aria-label="Call ${name}">${FIELD_PHONE_ICON}</a>`;
-  const controlledEmail = r[COL.email]
+  const controlledEmail = r.actContact ? r.actContact.emailApproved : r[COL.email]
     && Dial.tierCanEmail(r[COL.tier], r[COL.source] || "");
-  const mail = !r[COL.email] ? "" : controlledEmail
+  const mail = !r[COL.email] || (r.actContact && !controlledEmail) ? "" : controlledEmail
     ? `<a class="mail" href="#" data-mail="${esc(r[COL.crd])}"
          aria-label="Email ${name}">${FIELD_MAIL_ICON}</a>`
     : `<a class="mail" href="mailto:${esc(r[COL.email])}"
@@ -428,6 +473,23 @@ function contactRowHtml(r, i, depth = 0){
   `;
 }
 
+function isActiveMemberList() {
+  return fieldList?.smart ? standingKindOf(Dial.state.listId) === fieldList.smart : fieldList?.id === Dial.state.listId;
+}
+
+function advisorBadges(r, suppressMembership = false) {
+  const assetBook = bookFor(r[COL.crd]);
+  const total = assetBook && ["acv","lcv","mf","midcap"].reduce((sum,key) => sum + (assetBook[key] || 0),0);
+  return [
+    r[COL.owner] ? `<span class="badge owned" title="EIC relationship owner">${esc(r[COL.owner])}</span>` : "",
+    assetBook ? `<span class="badge money" title="${assetBook.t === "high" ? "Inferred ACT economic link; contact identity is evaluated separately" : "EIC account book on file"}">${total > 0 ? esc(money(total)) : "EIC book"}</span>` : "",
+    isRanked(r) ? `<span class="badge rank" title="Barron's or Forbes ranked">★ ${esc(rankedYear(r) || "")}</span>` : "",
+    r.actContact ? '<span class="badge owned">ACT! · No CRD</span>' : "",
+    `<span data-touch>${touchBadge(r[COL.crd])}</span>`,
+    suppressMembership ? "" : activeListBadge(r[COL.crd]),
+  ].join("");
+}
+
 function activeListBadge(crd) {
   if (!Dial.inQueue(crd)) return "";
   const name = esc(Dial.state.listName || "Call list");
@@ -444,7 +506,7 @@ function refreshRowBadges(list) {
     const badges = list.children[i]?.querySelector(".contact-badges");
     if (!badges) continue;
     const badge = badges.querySelector(".queued");
-    const next = activeListBadge(row[COL.crd]);
+    const next = list.closest("#fieldMemberRows") && isActiveMemberList() ? "" : activeListBadge(row[COL.crd]);
     if (badge?.getAttribute("aria-label") === (next ? "In " + (Dial.state.listName || "Call list") : undefined)) continue;
     badge?.remove();
     if (next) badges.insertAdjacentHTML("beforeend", next);
@@ -482,9 +544,9 @@ function closeRoster(back = false) {
   pane._opener?.focus({preventScroll:true});
 }
 
-async function openRoster(trigger, row, neighbors = null) {
-  const team = !neighbors;
-  const key = team ? "team:" + (row[COL.team_key] || row[COL.team]) : "office:" + row[COL.office] + ":" + row[COL.crd];
+async function openRoster(trigger, row, neighbors = null, single = false) {
+  const team = !neighbors && !single;
+  const key = single ? "advisor:" + row[COL.crd] : team ? "team:" + (row[COL.team_key] || row[COL.team]) : "office:" + row[COL.office] + ":" + row[COL.crd];
   const previous = rosterStack.at(-1);
   if (rosterStack.some(view => view._key === key)) {
     while (rosterStack.at(-1)._key !== key) closeRoster(true);
@@ -494,7 +556,7 @@ async function openRoster(trigger, row, neighbors = null) {
     previous._offset = previous.scrollTop;
     previous.hidden = true;
   } else {
-    for (const el of $("fieldAdvisors").children) {
+    for (const el of [...$("fieldAdvisors").children, $("lists"), $("fieldHistory")]) {
       if (el.id === "fieldListDock" || el.inert) continue;
       el.dataset.rosterInert = "";
       el.inert = true;
@@ -505,7 +567,7 @@ async function openRoster(trigger, row, neighbors = null) {
   pane._key = key;
   pane.className = "field-roster";
   pane.setAttribute("role","dialog");
-  const title = team ? row[COL.team] : "Other advisors in this building";
+  const title = single ? "Advisor" : team ? row[COL.team] : "Other advisors in this building";
   pane.setAttribute("aria-label",title);
   pane.innerHTML = `<header>
     ${previous ? '<button type="button" data-back>‹ Back</button>' : ""}
@@ -517,7 +579,7 @@ async function openRoster(trigger, row, neighbors = null) {
       <div class="roster-chips" role="group" aria-label="Roster filters"></div>
       <p role="status">Loading advisors…</p>
     </div><ul class="roster-rows advisor-rows"></ul><div class="roster-missing"></div>`;
-  $("fieldAdvisors").append(pane);
+  document.body.append(pane);
   rosterStack.push(pane);
   pane.querySelector("[data-close]").onclick = () => closeRoster();
   pane.querySelector("[data-close]").focus({preventScroll:true});
@@ -531,6 +593,13 @@ async function openRoster(trigger, row, neighbors = null) {
   const search = pane.querySelector("input");
   const list = pane.querySelector("ul");
   const status = pane.querySelector('[role="status"]');
+  if (single) {
+    pane.querySelector(".roster-tools").remove();
+    list._shown = [row];
+    list.innerHTML = `<li>${contactRowHtml(row,0,rosterStack.length)}</li>`;
+    setAdvisorExpanded(list.firstElementChild,row,true);
+    return;
+  }
   const filters = {};
   const chips = pane.querySelector(".roster-chips");
   for (const original of $("chips").children) {
@@ -608,6 +677,10 @@ async function openRoster(trigger, row, neighbors = null) {
 }
 
 function mountInlineAdvisor(detail, row) {
+  if (row.pendingMember) {
+    detail.textContent = row.unavailable ? "Current contact details unavailable." : "Loading advisor details…";
+    return;
+  }
   if (row.remoteCell) {
     detail.innerHTML = '<p class="field-detail-status" role="status">Loading advisor details…</p>';
     return;
@@ -618,7 +691,7 @@ function mountInlineAdvisor(detail, row) {
   const phone = row[COL.phone] || row[COL.mobile];
   const number = esc(fieldPhoneDisplay(row[COL.phone_pretty] || phone));
   const href = row[COL.tier] === "review" ? "" : Dial.telHref(row[COL.crd], phone);
-  const email = esc(row[COL.email] || "");
+  const email = row.actContact && !row.actContact.emailApproved ? "" : esc(row[COL.email] || "");
   const label = row[COL.phone] ? (isDirect(row) ? "Direct" : "Office") : "Mobile";
   const phoneRow = FIELD_PHONE_ICON + '<span>' + number + '</span><small>' + label + '</small>';
   const contactLine = (number ? href ? `<a aria-label="${number}" href="${esc(href)}" data-call="${esc(row[COL.crd])}">${phoneRow}</a>`
@@ -628,11 +701,14 @@ function mountInlineAdvisor(detail, row) {
     ${showTeam ? `<button type="button" class="field-inline-team" data-inline-team>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2q0-5 7-5t7 5v2M16 4q6 3 0 7m2 4q4 1 4 6"/></svg>
       <span>${esc(teamName)} ›</span></button>` : ""}</div>
+    ${row.actContact && row[COL.email] && !email ? '<small>Email needs review</small>' : ""}
     <div data-inline-assets></div>${ContactActivityView.slot}
+    <div class="field-office" data-location hidden></div>
     ${neighbors.length ? `<button type="button" class="field-inline-building" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 22h22M5 22V2h12v20m0-14h5v14M8 6h1m4 0h1M8 10h1m4 0h1M8 14h1m4 0h1M10 22v-4h2v4"/></svg>
       ${neighbors.length} other advisor${neighbors.length === 1 ? "" : "s"} in this building <span aria-hidden="true">›</span>
     </button>` : ""}`;
+  showOffice(detail,row);
   const building = detail.querySelector(".field-inline-building");
   building?.addEventListener("click", () => openRoster(building,row,neighbors));
   const team = detail.querySelector("[data-inline-team]");
@@ -694,7 +770,7 @@ function setAdvisorExpanded(item, row, expand) {
   // Closing a row above this one can move the tapped row before it expands.
   const shift = item.getBoundingClientRect().top - top;
   if (Math.abs(shift) >= 1) {
-    (list.closest(".field-roster") || window).scrollBy({ top:shift, behavior:"instant" });
+    (list.closest(".field-roster,.field-tab-screen") || window).scrollBy({ top:shift, behavior:"instant" });
     finderScrollReference = Math.max(0, window.scrollY);
   }
 }
@@ -1117,6 +1193,10 @@ window.AdvisorEmailData = {
    * name already says it", which is true for all but ~2,550 advisors.
    */
   recipientFor: async (crd) => {
+    if (ActAddresses.isContactKey(crd)) {
+      const contact = ActAddresses.current(crd);
+      return contact?.emailApproved ? ActAddresses.snapshot(contact) : null;
+    }
     const row = rowByCrd(String(crd));
     const greeting = (row && COL.sal != null && row[COL.sal]) || "";
     const base = row ? snapshotOf(row)
@@ -1166,6 +1246,7 @@ window.AdvisorEmailData = {
 // request at the moment someone commits to calling this person, which is
 // exactly when it is worth paying.
 async function snapshotForQueue(r){
+  if (r.actContact) return ActAddresses.snapshot(r.actContact);
   if (r.remoteCell && !r[COL.phone]) {
     const full = await hydrate(r[COL.crd], r.remoteCell).catch(() => null);
     if (full) return snapshotOf(full);
@@ -1198,7 +1279,7 @@ let fieldListOutreach = {};
 let fieldListOutreachRequest = 0;
 let fieldMemberQuery = "";
 let fieldListScroll = 0;
-let fieldListReturn = "";
+
 
 let fieldListRequest = 0;
 let fieldListsError = "";
@@ -1217,7 +1298,7 @@ let fieldHistoryActivityUnavailable = false;
 let fieldHistoryStatus = "";
 
 function selectFieldSection(section) {
-  if (section !== "advisors") closeRoster();
+  closeRoster();
   fieldSection = section;
   listsOpen = section === "lists";
   $("lists").hidden = !listsOpen;
@@ -1239,6 +1320,42 @@ const fieldSearchIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx=
 const fieldActiveIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>';
 const fieldBookmarkIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg>';
 const fieldFilterIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></svg>';
+
+// Older history responses omit contact IDs. Never open a record on name alone.
+async function openHistoryAdvisor(button) {
+  const event = fieldHistoryEvents[Number(button.dataset.historyAdvisor)];
+  if (!event) return;
+  button.disabled = true;
+  button.textContent = "Checking contact…";
+  try {
+    const key = event.contactKey || event.crd;
+    let row = key && await resolveFieldRow({crd:key,name:event.name});
+    if (!row && event.id && event.name) {
+      const candidates = new Map();
+      const name = event.name.trim().toLowerCase();
+      const people = await searchFieldAttendees(name).catch(() => []);
+      for (const person of people) candidates.set(person.id,{crd:person.id,name:person.name});
+      const response = await fetch("/api/contact-address?mode=person&search=" + encodeURIComponent(name));
+      if (response.ok) for (const person of (await response.json()).contacts || []) {
+        if (person.contactKey && person.name.toLowerCase() === name)
+          candidates.set(person.contactKey,{crd:person.contactKey,name:person.name});
+      }
+      for (const item of candidates.values()) {
+        if (!button.isConnected || item.name.toLowerCase() !== name) continue;
+        const timeline = await fetch("/api/log?timeline=1&full=1&crd=" + encodeURIComponent(item.crd));
+        if (timeline.ok && (await timeline.json()).rows?.some(entry => entry.id === event.id)) {
+          row = await resolveFieldRow(item);
+          if (row) break;
+        }
+      }
+    }
+    if (!row) throw Error();
+    if (button.isConnected && fieldSection === "history") openRoster(button,row,null,true);
+    button.textContent = "View advisor ›";
+  } catch {
+    button.textContent = "Couldn’t verify contact · Retry";
+  } finally { button.disabled = false; }
+}
 
 function drawFieldHistory() {
   const host = $("fieldHistoryEvents");
@@ -1297,6 +1414,7 @@ function drawFieldHistory() {
           ${sync ? `<span class="ca-sync-chip" data-status="${esc(row.status)}">${sync}</span>` : ""}</div>
         <time datetime="${esc(row.at)}">${esc(stamp)}</time></summary>
       <p>${esc(row.note || "No note recorded.")}</p>
+      ${row.crd || row.contactKey || row.id ? `<button type="button" data-history-advisor="${fieldHistoryEvents.indexOf(row)}">View advisor ›</button>` : ""}
       ${row.status === "written" ? '<p>Synced to ACT!</p>' : ""}
       ${row.status === "needs-review" ? `<p>${esc(row.syncReason)}</p>
         <button type="button" class="ca-text" data-act-history-retry="${esc(row.id.replace(/^activity:/, ""))}">Retry ACT! sync</button>` : ""}
@@ -1384,73 +1502,179 @@ function reportFieldListError(error){
   const notice = $("fieldListNotice");
   if (notice) { notice.hidden = false; notice.textContent = fieldListsError; }
 }
+let memberSort = "list", memberFilter = "all";
+let memberObserver;
+let memberVisits = {};
+const memberCache = new WeakMap();
+function memberActions(list) {
+  const active = list.smart ? standingKindOf(Dial.state.listId) === list.smart : Dial.state.listId === list.id;
+  const target = `data-id="${esc(list.id || "")}" data-kind="${esc(list.smart || "")}"`;
+  return `<div class="field-directory-actions" aria-label="Entire list" role="group">
+    <button type="button" data-lists="${list.smart ? "flag-call" : "call"}" ${target}${list.items.length ? "" : " disabled"}>${FIELD_PHONE_ICON} Call</button>
+    <button type="button" data-lists="email"${list.items.length ? "" : " disabled"}>${FIELD_MAIL_ICON} Email</button>
+    <button type="button" data-lists="activate"${active ? ' disabled aria-pressed="true"' : ""}>${active ? fieldActiveIcon + " Active" : fieldBookmarkIcon + " Activate"}</button></div>`;
+}
 function renderListEdit(){
   const list = fieldList;
   const n = list.items.length;
   const disabled = n ? "" : " disabled";
-  $("listsInner").innerHTML = fieldListHeader(list.name) + `
-    <div class="field-list-toolbar">
-      <button type="button" data-ledit="back">← Lists</button>
-      <span class="lm-note">${n.toLocaleString()} contacts${list.smart ? " · Smart view" : ""}</span>
-    </div>
-    <div class="field-list-toolbar">
-      <button type="button" data-lists="${list.smart ? "flag-call" : "call"}" data-id="${esc(list.id || "")}" data-kind="${esc(list.smart || "")}"${disabled}>Start calling</button>
-      <button type="button" data-lists="email"${disabled}>Prepare email</button>
-      <button type="button" data-lists="activate">Make active</button>
-      ${list.smart ? "" : `<details class="field-list-options"><summary aria-label="List actions">⋯</summary>
-        <div class="field-list-toolbar">
-          <button type="button" data-lists="rename">Rename</button>
-          <button type="button" data-lists="empty"${disabled}>Clear contacts</button>
-          <button type="button" class="grave" data-lists="drop">Delete list</button>
-        </div></details>`}
-    </div>
+  $("listsInner").innerHTML = `<header class="member-head">
+    <button type="button" data-ledit="back">‹ Lists</button>
+    <div>${fieldListHeader(list.name)}<small>${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}${list.smart ? " · Smart view" : ""}</small></div>
+    ${list.smart ? "" : `<details class="field-list-options"><summary aria-label="List actions">⋯</summary>
+      <div class="field-list-toolbar">
+        <button type="button" data-lists="rename">Rename</button>
+        <button type="button" data-lists="empty"${disabled}>Clear contacts</button>
+        <button type="button" class="grave" data-lists="drop">Delete list</button>
+      </div></details>`}
+    </header>
+    ${memberActions(list)}
     <div class="field-list-member-tools">
       <input type="search" id="fieldMemberSearch" value="${esc(fieldMemberQuery)}" placeholder="Search members" aria-label="Search members">
-      ${list.smart ? "" : '<button type="button" data-ledit="add">Add people</button>'}
+      ${list.smart ? "" : '<button type="button" data-ledit="add" aria-label="Add people">+</button>'}
     </div>
-    ${fieldListNotice()}
+    <div class="member-tabs" role="group" aria-label="My outreach in the last 30 days">
+      ${[["all","All"],["call","Not called"],["email","Not emailed"]].map(([value,label]) =>
+        `<button type="button" data-member-filter="${value}" aria-pressed="${memberFilter === value}">${label}</button>`).join("")}
+    </div>
+    <div class="member-sort"><small>My outreach · Last 30 days</small>
+      <select id="memberSort" aria-label="Sort members">${[["list","List order"],["name","Name"],["distance","Distance"],["assets","EIC assets"],["touch","Last interaction"]].map(([value,label]) =>
+        `<option value="${value}"${memberSort === value ? " selected" : ""}>${label}</option>`).join("")}</select></div>
+    <small id="memberStatus" role="status"></small>${fieldListNotice()}
     <div id="fieldMemberRows"></div>`;
+  loadIndex().then(() => {
+    if (fieldList !== list || !listsOpen) return;
+    loadTouches();
+    renderFieldMemberRows();
+  }).catch(reportFieldListError);
+}
+
+async function filterMembers(kind) {
+  const list = fieldList;
+  memberFilter = kind;
+  for (const tab of document.querySelectorAll("[data-member-filter]"))
+    tab.setAttribute("aria-pressed",String(tab.dataset.memberFilter === kind));
+  fieldListScroll = 0;
+  if (kind === "all") return renderFieldMemberRows();
+  const url = kind === "call" ? "/api/log?summary=1" : "/api/email?op=activity_filter_summary";
+  memberVisits[kind] = null;
+  renderFieldMemberRows();
+  try {
+    const response = await fetch(url,{cache:"no-store"});
+    const data = await response.json();
+    if (!response.ok || !Array.isArray(data.entries)) throw Error();
+    if (fieldList !== list || memberFilter !== kind) return;
+    const cutoff = Date.now() - 30 * 86400000;
+    memberVisits[kind] = new Set(data.entries.filter(([,at]) => Date.parse(at) >= cutoff).map(([id]) => String(id)));
+  } catch {
+    if (fieldList !== list || memberFilter !== kind) return;
+    memberVisits[kind] = false;
+  }
   renderFieldMemberRows();
 }
+
 function renderFieldMemberRows(){
-  const q = fieldMemberQuery.trim().toLowerCase();
-  const rows = fieldList.items.filter(it => [it.name, it.firm, it.city, it.state]
-    .some(value => String(value || "").toLowerCase().includes(q)));
   const host = $("fieldMemberRows");
-  host.innerHTML = rows.length ? `<ul class="lists-ul">${rows.map(it => `
-    <li class="lists-row field-list-member">
-      <button type="button" class="field-list-open" data-ledit="member" data-crd="${esc(it.crd)}">
-        <b>${esc(it.name || "Unnamed")}</b><small>${esc(it.firm || "")}</small></button>
-      ${fieldPersonActionButton(it.crd, it.name || "Unnamed")}
-      ${fieldList.smart ? "" : `<button type="button" class="field-list-remove" data-ledit="drop" data-crd="${esc(it.crd)}" aria-label="Remove ${esc(it.name || "contact")}">Remove</button>`}
-    </li>`).join("")}</ul>` : `<p class="lists-none">${fieldList.items.length ? "No members match your search." : "This list has no members yet."}</p>`;
+  if (!host || !INDEX || !fieldList) return;
+  memberObserver?.disconnect();
+  const q = fieldMemberQuery.trim().toLowerCase();
+  const visited = memberVisits[memberFilter];
+  if (memberFilter !== "all" && !visited) {
+    host.replaceChildren();
+    $("memberStatus").textContent = visited === false ? "Outreach unavailable. Tap the filter to retry." : "Checking outreach…";
+    return;
+  }
+  const itemRow = item => memberCache.get(item) || item.row || memberSnapshotRow(item);
+  const distance = row => {
+    if (!HERE) return Infinity;
+    const value = milesBetween(HERE.lat,HERE.lon,row);
+    return Number.isFinite(value) ? value : Infinity;
+  };
+  const entries = fieldList.items.filter(it => !visited?.has(String(it.crd)) &&
+    [it.name,it.firm,it.city,it.state].some(value => String(value || "").toLowerCase().includes(q)))
+    .map(item => ({item,row:itemRow(item)}));
+  const score = ({item,row}) => {
+    if (memberSort === "distance") return distance(row);
+    if (memberSort === "touch") return -(touches.get(String(item.crd))?.time || 0);
+    if (memberSort === "assets") {
+      const book = bookFor(item.crd);
+      return -["acv","lcv","mf","midcap"].reduce((n,k) => n + (book?.[k] || 0),0);
+    }
+    return 0;
+  };
+  if (memberSort === "name") entries.sort((a,b) => a.item.name.localeCompare(b.item.name));
+  else if (memberSort !== "list") entries.sort((a,b) => score(a) - score(b));
+  const status = $("memberStatus");
+  status.textContent = (memberSort === "distance" && !HERE ? "Choose Near me on Advisors for distance. " : "") +
+    (memberSort === "touch" ? "Latest known interactions first. " : "") +
+    (q || memberFilter !== "all" ? entries.length + " shown · Call and Email above use the entire list." : "");
+  host.innerHTML = entries.length ? '<ul class="advisor-rows"></ul>' :
+    `<p class="lists-none">${fieldList.items.length ? "No matching members." : "This list has no members yet."}</p>`;
+  const list = host.firstElementChild;
+  if (!entries.length) return;
+  list._shown = entries.map(entry => entry.row);
+  list.innerHTML = entries.map(({row},i) => `<li>${contactRowHtml(row,i,"member")}</li>`).join("");
   $("lists").scrollTop = fieldListScroll;
+  // Load the visible rows first. Distance is the only order requiring every tile.
+  const observer = memberObserver = new IntersectionObserver(events => {
+    for (const event of events) if (event.isIntersecting) {
+      observer.unobserve(event.target);
+      loadMember(Number(event.target.querySelector(".who").dataset.open));
+    }
+  }, {root:$("lists"),rootMargin:"250px"});
+  async function loadMember(i) {
+    const {item,row} = entries[i];
+    if (!row.pendingMember || !list.isConnected) return;
+    const full = await resolveFieldRow(item).catch(() => null);
+    if (!list.isConnected) return;
+    const li = list.children[i];
+    const detail = li.querySelector(".field-advisor-detail");
+    if (!full) {
+      row.unavailable = true;
+      detail.textContent = "Current contact details unavailable.";
+      return;
+    }
+    memberCache.set(item,full);
+    list._shown[i] = full;
+    const fresh = document.createElement("li");
+    fresh.innerHTML = contactRowHtml(full,i,"member");
+    const top = li.querySelector(".field-advisor-summary");
+    top.querySelector(".who").innerHTML = fresh.querySelector(".who").innerHTML;
+    top.querySelector(".contact-bottom").replaceWith(fresh.querySelector(".contact-bottom"));
+    if (!detail.hidden) mountInlineAdvisor(detail,full);
+  }
+  if (memberSort === "distance" && HERE && entries.some(e => e.row.pendingMember)) {
+    (async () => {
+      status.textContent = "Checking distances…";
+      for (let i=0; i<entries.length && list.isConnected; i+=6)
+        await Promise.all(entries.slice(i,i+6).map((_,j) => loadMember(i+j)));
+      if (!list.isConnected) return;
+      const nodes = Array.from(list.children);
+      const ordered = list._shown.map((row,i) => ({row,node:nodes[i]})).sort((a,b)=>distance(a.row)-distance(b.row));
+      list._shown = ordered.map(({row})=>row);
+      for (const [i,{node}] of ordered.entries()) {
+        node.querySelector(".who").dataset.open = i;
+        node.querySelector(".field-row-chevron").dataset.expandAdvisor = i;
+        node.querySelector(".field-advisor-detail").dataset.slot = i;
+        list.append(node);
+      }
+      status.textContent = "Nearest first · Unavailable distances last";
+    })();
+  } else entries.forEach(({row},i) => { if (row.pendingMember) observer.observe(list.children[i]); });
 }
+
 async function selectFieldList(id){
   const request = ++fieldListRequest;
   const saved = await Dial.readList(id);
   if (!listsOpen || request !== fieldListRequest) return;
   fieldList = saved;
+  memberFilter = "all"; memberSort = "list";
   fieldMemberQuery = "";
   fieldListScroll = 0;
   fieldListsError = "";
   renderLists();
   $("listsTitle")?.focus();
 }
-async function openFieldListMember(crd){
-  const item = fieldList.items.find(row => String(row.crd) === crd);
-  if (!item) return;
-  fieldListScroll = $("lists").scrollTop;
-  if (ActAddresses.isContactKey(crd)) {
-    await ActAddresses.openByKey(crd);
-    return;
-  }
-  const row = rowByCrd(crd) || await locateFlagged(crd, item.name);
-  if (!row) throw new Error("This advisor's contact card is unavailable.");
-  fieldListReturn = crd;
-  openSheet(row);
-}
-
 function relativeAudienceUpdated(iso){
   if (!iso) return "";
   const at = new Date(iso).getTime();
@@ -1531,7 +1755,7 @@ function renderFieldDirectoryRows(){
     at:list.updatedUtc, active:list.id === Dial.state.listId,
   }));
   for (const [kind, {label}] of Object.entries(FIELD_ROLE_META))
-    entries.push({ id:kind, name:label, type:"smart", action:"smart", subtitle:"Smart view · updates automatically",
+    entries.push({ id:kind, name:label, type:"smart", action:"smart", subtitle:'<span title="Updates automatically">Smart view</span>',
       count:flaggedField(kind).length, active:standingKindOf(Dial.state.listId) === kind });
   for (const a of savedAudiences)
     entries.push({ id:a.id, name:a.name, type:"filter", subtitle:"Saved filter", count:a.count, at:a.updatedUtc });
@@ -1552,9 +1776,9 @@ function renderFieldDirectoryRows(){
       ? `<svg viewBox="0 0 24 24" aria-hidden="true">${FIELD_ROLE_META[row.id].icon}</svg>`
       : fieldFilterIcon;
     const content = `<span class="field-list-icon ${row.type === "list" ? "is-bookmark" : ""}">${icon}</span>
-      <span class="field-list-copy"><span><b>${esc(row.name)}</b> ${row.active ? '<span class="queued field-list-active">✓ Active</span>' : ""}</span>
-      <small>${row.subtitle}</small></span>
-      <span class="field-list-size">${row.count ?? ""}</span><span class="field-list-arrow" aria-hidden="true">›</span>`;
+      <span class="field-list-copy"><span><b>${esc(row.name)}</b></span>
+      <small>${row.subtitle} · ${row.count ?? "—"} ${row.count === 1 ? "contact" : "contacts"}</small></span>
+      <span class="field-list-arrow" aria-hidden="true">›</span>`;
     if (row.type === "filter") return `<li class="lists-row">
       <a class="field-list-open field-directory-row" href="index.html?audience=${encodeURIComponent(row.id)}#audience">${content}</a></li>`;
     const kind = row.type === "smart" ? esc(row.id) : "";
@@ -1567,8 +1791,8 @@ function renderFieldDirectoryRows(){
       <div class="field-directory-actions" role="group" aria-label="Actions for ${esc(row.name)}">
         <button type="button" data-lists="${kind ? "flag-call" : "call"}" ${target}${noContacts}>${FIELD_PHONE_ICON} Call</button>
         <button type="button" data-lists="email" ${target}${noContacts}>${FIELD_MAIL_ICON} Email</button>
-        <button type="button" data-lists="activate" ${target}${row.active ? " disabled" : ""}>
-          ${row.active ? fieldActiveIcon : fieldBookmarkIcon} ${row.active ? "Active" : "Make active"}</button>
+        <button type="button" data-lists="activate" ${target}${row.active ? ' disabled aria-pressed="true"' : ' aria-label="Make active"'}>
+          ${row.active ? fieldActiveIcon : fieldBookmarkIcon} ${row.active ? "Active" : "Activate"}</button>
       </div></li>`;
   }).join("")}</ul>` : `<p class="field-screen-status">${q ? "No lists match your search." : "No lists in this view."}</p>`)
     + (fieldListType === "all" && audiencesError
@@ -1581,7 +1805,7 @@ async function activateFieldList(id, smart) {
     if (smart) await openFlagListField(id);
     else if (id !== Dial.state.listId) await Dial.openList(id);
     renderDial();
-    renderFieldDirectoryRows();
+    if (fieldList) renderListEdit(); else renderFieldDirectoryRows();
   } catch (error) { reportFieldListError(error); }
 }
 
@@ -1597,6 +1821,12 @@ document.addEventListener("input", event => {
   }
 });
 document.addEventListener("change", event => {
+  if (event.target.id === "memberSort") {
+    memberSort = event.target.value;
+    fieldListScroll = 0;
+    renderFieldMemberRows();
+    return;
+  }
   if (event.target.id !== "fieldListSort") return;
   fieldListSort = event.target.value;
   renderFieldDirectoryRows();
@@ -1805,16 +2035,18 @@ function openPersonActionsField(trigger){
   back.className = "person-action-back";
   back._trigger = trigger;
   back._row = row;
+  const member = !!trigger.closest("#fieldMemberRows");
   const actions = `<div class="person-action-lists field-overflow">
-    <button type="button" data-person-member${!Dial.state.ready || standingKindOf(Dial.state.listId) ? " disabled" : ""}>
-      <span>${Dial.inQueue(crd) ? "Remove from " : "Add to "}${esc(Dial.state.listName || "Call list")}</span></button>
+    ${member && fieldList?.id === Dial.state.listId ? "" : `<button type="button" data-person-member${row?.pendingMember || !Dial.state.ready || standingKindOf(Dial.state.listId) ? " disabled" : ""}>
+      <span>${Dial.inQueue(crd) ? "Remove from " : "Add to "}${esc(Dial.state.listName || "Call list")}</span></button>`}
     <button type="button" data-person-choose aria-expanded="false">Choose list…</button>
     <div class="person-action-lists" data-person-list-choices hidden>${choices}</div>
     <button type="button" data-person-act>Open in ACT!</button>
     <button type="button" data-flag="dd" data-advisor="${esc(crd)}" aria-pressed="${Dial.flaggedByMe(crd,"dd")}">Research</button>
-    <a href="https://adviserinfo.sec.gov/individual/summary/${encodeURIComponent(crd)}" target="_blank" rel="noopener noreferrer">Credentials</a>
+    ${ActAddresses.isContactKey(crd) ? "" : `<a href="https://adviserinfo.sec.gov/individual/summary/${encodeURIComponent(crd)}" target="_blank" rel="noopener noreferrer">Credentials</a>`}
     <button type="button" data-flag="scheduler" data-advisor="${esc(crd)}" aria-pressed="${Dial.flaggedByMe(crd,"scheduler")}">Schedule</button>
     <button type="button" data-person-copy="phone"${row?.[COL.phone] || row?.[COL.mobile] ? "" : " disabled"}>Copy phone</button>
+    ${member && !fieldList.smart ? `<button type="button" class="grave" data-ledit="drop" data-crd="${esc(crd)}">Remove from this list</button>` : ""}
     <button type="button" data-person-copy="email"${row?.[COL.email] ? "" : " disabled"}>Copy email</button>
   </div>`;
   back.innerHTML = `<div class="person-action-dialog" role="dialog" aria-modal="true" aria-labelledby="personActionTitle">
@@ -1877,6 +2109,7 @@ document.addEventListener("click", async (event) => {
     }
     if (command.hasAttribute("data-person-act")) {
       closePersonActionsField();
+      if (ActAddresses.isContactKey(opener.dataset.personActions)) return ActAddresses.openByKey(opener.dataset.personActions);
       const dialog = fieldContactDialog("ACT! contact · " + opener.dataset.personName, opener);
       const id = opener.dataset.personActions;
       const address = row ? fieldWorkingAddress(row) : "";
@@ -1918,10 +2151,9 @@ document.addEventListener("click", async (event) => {
   if (status) status.textContent = "Adding...";
   try {
     const crd = listButton.dataset.personCrd;
-    const row = rowByCrd(crd) || await locateFlagged(crd,
-      back.querySelector("h3")?.textContent || "").catch(() => null);
+    const row = await resolveFieldRow({crd,name:back.querySelector("h3")?.textContent}).catch(() => null);
     if (!row) throw new Error("Load this person's details before adding them to a list.");
-    const result = await Dial.addToList(listButton.dataset.personList, snapshotOf(row));
+    const result = await Dial.addToList(listButton.dataset.personList, await snapshotForQueue(row));
     if (status) status.textContent = result && result.added === false
       ? "Already on that list." : "Added.";
     await Dial.loadLists();
@@ -2082,13 +2314,15 @@ function defaultListName(){
 
 function fieldOutreachPreview(id) {
   const summary = fieldListOutreach[id];
-  if (!summary) return "";
   const date = at => new Date(at).toLocaleDateString(undefined, { month:"short", day:"numeric",
     ...(new Date(at).getFullYear() !== new Date().getFullYear() ? {year:"numeric"} : {}) });
-  return `<div class="field-list-outreach">${[["Call",summary.call],["Email",summary.email]]
-    .filter(([,run]) => run).map(([label,run]) =>
-      `<small><b>${label}</b> ? ${esc(date(run.at))} ? ${run.count === run.total ? "Full" : "Partial"} (${run.count}/${run.total})</small>`)
-    .join("")}</div>`;
+  return `<div class="field-list-outreach">${[["Call",summary?.call],["Email",summary?.email]].map(([label,run]) => {
+    const icon = label === "Call" ? FIELD_PHONE_ICON : FIELD_MAIL_ICON;
+    if (!run) return `<small aria-label="${label} history unavailable">${icon} —</small>`;
+    const full = run.total > 0 && run.count === run.total;
+    return `<small class="${full ? "full" : "partial"}" aria-label="${label} ${esc(date(run.at))} · ${full ? "Full" : "Partial"} (${run.count}/${run.total})">
+      ${icon} ${esc(date(run.at))} <b>${full ? "✓" : "◐"} ${run.count}/${run.total}</b></small>`;
+  }).join("")}</div>`;
 }
 
 async function loadFieldListOutreach() {
@@ -2135,6 +2369,7 @@ async function handleFieldListAction(button){
       return;
     }
     if (action === "smart") {
+      memberFilter = "all"; memberSort = "list";
       fieldList = { name:FIELD_ROLE_META[id].label, smart:id, items:flaggedField(id) };
       fieldMemberQuery = "";
       fieldListScroll = 0;
@@ -2275,7 +2510,7 @@ function workRowHtml(entry){
   const label = entry.advisorName || entry.advisorEmail || entry.advisorCrd;
   return `<li class="work-row">
       <button type="button" class="work-main" data-work-action="open"
-          data-crd="${esc(entry.advisorCrd)}" aria-label="Open ${esc(label)}">
+          data-name="${esc(label)}" data-crd="${esc(entry.advisorCrd)}" aria-label="Open ${esc(label)}">
         <b>${esc(label)}</b>
         <small class="work-why work-${esc(entry.reason)}">${esc(entry.reasonLabel)}${
           when ? ` &middot; ${esc(mailWhen(when))}` : ""}</small>
@@ -2847,7 +3082,6 @@ function renderDial(){
   }
   refreshFinderMembership();
   const dock = $("fieldListDock");
-  if (S.running) closeRoster();
   dock.hidden = !S.ready || S.running;
   if (dock.hidden) { activeListActionsOpen = false; listMenuOpen = false; }
   const activeName = S.listName || "Call list";
@@ -2897,8 +3131,11 @@ function renderDial(){
 
   const sess = $("session");
   const cur = Dial.current();
+  const oldInfo = sess.querySelector(".sess-information");
+  const reuse = oldInfo?.dataset.key === String(cur?.crd) && oldInfo;
+  const scroll = reuse?.parentElement?.scrollTop || 0;
   sess.hidden = !cur;
-  if (!cur) return;
+  if (!cur) { sess.replaceChildren(); return; }
   ensureCurrentQueueRoute(cur);
 
   const kindLabel = cur.phoneKind === "direct" ? "Direct"
@@ -2937,14 +3174,18 @@ function renderDial(){
     <div class="sess-top">
       <div class="sess-list"><b>${esc(S.listName)}</b><span class="sess-pos">${pos}</span></div>
       <div class="sess-controls">
+        <button id="qMinimize" class="ghost-btn" aria-label="Minimize caller">⌄</button>
         ${Dial.canBack() ? `<button id="qBack" class="ghost-btn"${sessSaving ? " disabled" : ""}>&lsaquo; Back</button>` : ""}
         <button id="qPause" class="ghost-btn"${sessSaving ? " disabled" : ""}>Pause</button>
       </div>
     </div>
+    <progress value="${p.done}" max="${S.items.length}" aria-label="Contacts worked"></progress>
+    <div class="sess-scroll">
     ${priorLine}
     <h2 class="sess-name" tabindex="-1">${esc(cur.name)}</h2>
     <div class="sess-sub">${esc([cur.firm, [cur.city, cur.state].filter(Boolean).join(", ")]
         .filter(Boolean).join(" &middot; ")).replace(/&amp;middot;/g, "&middot;")}</div>
+    <div class="contact-badges" data-session-badges></div>
     <div class="sess-acts">
       ${!cur.phone ? ""
         : Dial.isDnc(cur.crd)
@@ -2953,17 +3194,14 @@ function renderDial(){
           ? `<span class="sess-call blocked">&#9940; Contact details need current verification</span>`
           : `<a class="sess-call" href="${esc(Dial.telHref(cur.crd, cur.phone, cur))}"
           data-sess-call="${esc(cur.crd)}">${FIELD_PHONE_ICON} Call${kindLabel ? " (" + kindLabel + ")" : ""}</a>`}
-      <!-- The draft is built from the purpose chip below, so choosing
-           "Materials" and tapping Email opens a compose window already
-           written. No chip chosen means a blank compose window, which is the
-           honest default: pre-filling a guess is how boilerplate reaches a
-           prospect over the rep's own signature. -->
       ${cur.email ? `<a class="ghost" href="#"
           data-sess-mail="${esc(cur.crd)}">${FIELD_MAIL_ICON} Email</a>` : ""}
-      <button class="ghost" data-sess-open="${esc(cur.crd)}">Details</button>
+
     </div>
     ${cur.phone ? "" : `<p class="sess-nonum">&#9888; No number on file for this
        person &mdash; the card shows only what we hold. Log <b>Skip</b> to move on.</p>`}
+    <div class="sess-information" data-key="${esc(cur.crd)}"></div></div>
+    <div class="sess-results">
     <p class="sess-hint" role="status">${sessSaving ? "Saving outcome..." : "How did the call go?"}</p>
     <div class="outcome sess-out" role="group" aria-label="Call result">
       <button type="button" data-sess-outcome="connected"${sessSaving ? " disabled" : ""}>Connected</button>
@@ -2995,7 +3233,30 @@ function renderDial(){
     </div>
     ${S.pending ? `<p class="sess-count">Calling <b>${esc(S.pending.name)}</b>
         in ${S.pending.left}s <button class="ghost-btn" id="autoCancel">Cancel</button></p>` : ""}
-    ${dialErr ? `<p class="warn-box">${esc(dialErr)}</p>` : ""}`;
+    ${dialErr ? `<p class="warn-box">${esc(dialErr)}</p>` : ""}</div>`;
+  const info = sess.querySelector(".sess-information");
+  const oldBadges = sess.querySelector("[data-session-badges]");
+  if (reuse && reuse._row) {
+    info.replaceWith(reuse);
+    reuse.parentElement.scrollTop = scroll;
+    oldBadges.innerHTML = advisorBadges(reuse._row,true);
+    return;
+  }
+  resolveFieldRow(cur).catch(() => null).then(row => {
+    if (!info.isConnected) return;
+    info._row = row || memberSnapshotRow(cur);
+    oldBadges.innerHTML = advisorBadges(info._row,true);
+    const phone = cur.phone && Dial.telHref(cur.crd,cur.phone,cur) ? fieldPhoneDisplay(cur.phone) : "";
+    info.innerHTML = `<div class="sess-contact">${esc(phone)}${phone && cur.email ? "<br>" : ""}${esc(cur.email || "")}</div>
+      <div data-inline-assets></div>${ContactActivityView.slot}<div class="field-office" data-location hidden></div>`;
+    updateInlineAssets(info,info._row);
+    if (row?.[COL.team_key]) practicesFor(row[COL.state]).then(all => {
+      if (info.isConnected) updateInlineAssets(info,row,all[row[COL.team_key]]);
+    });
+    if (row) showOffice(info,row);
+    const host = info.querySelector("[data-contact-activity]");
+    ContactActivityView.mount(host,{crd:cur.crd,name:cur.name,inline:true,historyOnly:true});
+  });
 }
 
 // The tel: anchor lives in this view, so this view places the call. A blocked
@@ -3369,7 +3630,11 @@ function setDeskLink(term){
 
 async function search(term){
   const q = term.trim().toLowerCase();
-  ActAddresses.searchInto($("fieldActSearchResults"), q);
+  ActAddresses.searchInto($("fieldActSearchResults"), q, undefined, (contact,button) => {
+    if (!contact?.contactKey) return;
+    openRoster(button,memberSnapshotRow({},contact),null,true);
+    return true;
+  });
   const seq = ++searchSeq;
   setDeskLink("");
   // The session gets out of the way while searching and comes back when the
@@ -3537,14 +3802,6 @@ document.addEventListener("click", (e) => {
 
   if (e.target.closest("#sheetClose")) {
     $("sheet").hidden = true;
-    if (fieldListReturn) {
-      const id = fieldListReturn;
-      fieldListReturn = "";
-      listsOpen = true;
-      renderLists();
-      [...$("lists").querySelectorAll('[data-ledit="member"]')].find(button => button.dataset.crd === id)
-        ?.focus({ preventScroll:true });
-    }
     return;
   }
 
@@ -3581,7 +3838,7 @@ document.addEventListener("click", (e) => {
 
   const mail = e.target.closest("[data-mail]");
   if (mail) {
-    logTouch(mail.dataset.mail, "email", rowByCrd(mail.dataset.mail));
+    if (!ActAddresses.isContactKey(mail.dataset.mail)) logTouch(mail.dataset.mail, "email", rowByCrd(mail.dataset.mail));
     return;
   }
 
@@ -3598,6 +3855,12 @@ document.addEventListener("click", (e) => {
         openSheet(r);
       });
     }
+    return;
+  }
+  if (e.target.closest("#qMinimize")) {
+    Dial.cancelAuto();
+    sessCollapsed = true;
+    renderDial();
     return;
   }
   if (e.target.closest("#sessExpand")) {
@@ -3639,6 +3902,8 @@ document.addEventListener("click", (e) => {
     openLists();
     return;
   }
+  const historyAdvisor = e.target.closest("[data-history-advisor]");
+  if (historyAdvisor) { openHistoryAdvisor(historyAdvisor); return; }
   const fieldTab = e.target.closest("[data-field-tab]");
   if (fieldTab) {
     e.preventDefault();
@@ -3709,15 +3974,18 @@ document.addEventListener("click", (e) => {
     loadAudienceSummaries(true).catch(() => {});
     return;
   }
+  const memberTab = e.target.closest("[data-member-filter]");
+  if (memberTab) { filterMembers(memberTab.dataset.memberFilter); return; }
   const ledit = e.target.closest("[data-ledit]");
   if (ledit && fieldList) {
     const action = ledit.dataset.ledit, crd = ledit.dataset.crd;
+    if (action === "drop") closePersonActionsField();
     if (action === "back") {
       fieldList = null;
       fieldListsError = "";
       renderLists();
       $("fieldListsSearch")?.focus();
-    } else if (action === "member") openFieldListMember(crd).catch(reportFieldListError);
+    }
     else if (action === "add") openFieldAddPeople(fieldList, ledit);
     else if (action === "drop" && confirm("Remove this contact from the list?")) {
       const list = fieldList;
@@ -3804,16 +4072,14 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (action === "open") {
-      // Straight to the card, so the queue is one tap from a call. The tile for
-      // their area may not be loaded -- the field app holds a few areas, not
-      // the country -- so this is best-effort and says so rather than doing
-      // nothing, which would read as a broken queue.
-      const r = rowByCrd(crd);
-      if (r) { workOpen = false; renderWork(); workReturnFocus = null; openSheet(r); }
-      else if (ActAddresses.isContactKey(crd)) {
+      const opener = workReturnFocus || $("workBtn");
+      workAct.disabled = true;
+      resolveFieldRow({crd,name:workAct.dataset.name}).then(row => {
+        if (!workOpen || !workAct.isConnected) return;
+        if (!row) throw Error("Contact unavailable");
         closeWork();
-        ActAddresses.openByKey(crd).catch(error => window.alert(error.message));
-      } else alert("Full details are in the tile for their area, which is not loaded here.");
+        openRoster(opener,row,null,true);
+      }).catch(() => alert("Current contact details are unavailable.")).finally(() => {workAct.disabled = false;});
       return;
     }
     const payload = action === "retry_act_activity" ? { op:action, reviewId:workAct.dataset.review }
@@ -3924,16 +4190,6 @@ document.addEventListener("click", (e) => {
     return;
   }
 
-  // Opening the full card from a session needs the tile, which on a queue built
-  // elsewhere may not be loaded -- so this is best-effort and silent.
-  const sOpen = e.target.closest("[data-sess-open]");
-  if (sOpen) {
-    const r = rowByCrd(sOpen.dataset.sessOpen);
-    if (r) openSheet(r);
-    else alert("Full details are in the tile for their area, which is not loaded here.");
-    return;
-  }
-
   const sOut = e.target.closest("[data-sess-outcome]");
   if (sOut) {
     if (sOut.dataset.sessOutcome === "connected") openQueueConnected();
@@ -3958,14 +4214,14 @@ let sw = null;
 
 function rowOf(t){ return t.closest ? t.closest(".advisor-rows > li") : null; }
 
-$("fieldAdvisors").addEventListener("touchstart", (e) => {
+document.addEventListener("touchstart", (e) => {
   if (e.touches.length !== 1 || e.target.closest(".field-advisor-detail")) return;
   const li = rowOf(e.target);
-  if (!li) return;
+  if (!li || li.closest("#fieldMemberRows")) return;
   sw = { li, x0: e.touches[0].clientX, y0: e.touches[0].clientY, dx: 0, locked: null };
 }, { passive: true });
 
-$("fieldAdvisors").addEventListener("touchmove", (e) => {
+document.addEventListener("touchmove", (e) => {
   if (!sw) return;
   const dx = e.touches[0].clientX - sw.x0;
   const dy = e.touches[0].clientY - sw.y0;
@@ -3984,7 +4240,7 @@ $("fieldAdvisors").addEventListener("touchmove", (e) => {
   sw.li.dataset.swipeArmed = sw.dx >= SWIPE_OPEN ? "1" : "";
 }, { passive: true });
 
-$("fieldAdvisors").addEventListener("touchend", async () => {
+document.addEventListener("touchend", async () => {
   if (!sw) return;
   const { li, dx } = sw;
   const armed = dx >= SWIPE_OPEN;
