@@ -19,7 +19,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  if(name.startsWith('api/')||name.startsWith('.auth')){
  const obj=name==='.auth/me'?{clientPrincipal:{userDetails:'rep@example.test'}}:
  u.searchParams.has("relationships")?{connected:[[key,now]],meetings:[]}:
- u.searchParams.has("timeline")?{rows:[{kind:"call",at:now,id:"abc",label:"Call · Voicemail",source:"Map",note:"Example message"}],last:now}:
+ u.searchParams.has("timeline")?{rows:[{kind:"call",at:now,id:"abc",label:"Call · Voicemail",by:"Matt Keeter",source:"Map",note:"Example message"}],last:now}:
  {entries:[[key,now]],replyEntries:[],events:[],items:[],settings:{},lists:[],audiences:[]};
  return route.fulfill({json:obj});
  }
@@ -80,9 +80,50 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
    const f=ALL.find(f=>String(f.properties.id)==="2066775");
    openAdvisorDetails(f);
  });
+ const drawer=page.locator("#firmOverview");
+ for (const width of [360,480]){
+   await drawer.evaluate((node,width)=>node.style.width=width+"px",width);
+   assert(await drawer.evaluate(node=>[node,...node.querySelectorAll(".firm-overview-head,.firm-overview-body,.contact-actions,.desk-contact-lines,.desk-marks")].every(el=>el.scrollWidth<=el.clientWidth+1)));
+ }
+ await drawer.evaluate(node=>node.style.removeProperty("width"));
+ assert.equal(await drawer.locator(".desk-jump").count(),0);
+ await drawer.locator(".desk-warning").click();
+ assert(await drawer.locator(".desk-disclosures").evaluate(el=>el.open));
+ await drawer.locator(".desk-registration summary").first().click();
+ assert(await drawer.locator(".desk-registration").first().evaluate(el=>el.open));
+ assert.equal(await drawer.locator(".ca-desk-result").first().innerText(),"· Voicemail");
+ assert.match(await drawer.locator(".ca-compact-item time").first().innerText(),/Matt Keeter/);
+ assert.equal(await drawer.locator("[data-ca-last]").first().isVisible(),false);
+ await drawer.locator('[data-ca-filter="meeting"]').click();
+ await page.evaluate(()=>{
+   let added=false;
+   Dial.inQueue=()=>added;
+   Dial.add=async()=>{added=true;return {blocked:false}};
+   Dial.remove=async()=>{added=false};
+   Dial.setFlag=async()=>{};
+   Object.defineProperty(navigator,"clipboard",{value:{writeText:async value=>window.copied=value}});
+ });
+ await drawer.locator('.desk-copy[aria-label="Copy email address"]').click();
+ assert(await page.evaluate(()=>window.copied===document.querySelector(".desk-contact-lines .contact-mailto").textContent));
+ await drawer.locator("[data-desk-list]").click();
+ assert.equal(await page.locator("#mapListScope").inputValue(),"selected");
+ await page.locator('[data-map-list-action="close"]').click();
+ await drawer.locator("[data-person-actions]").first().click();
+ const queue=page.locator(".person-action-back [data-queue-toggle]");
+ await queue.click();
+ await waitFor(async()=>await queue.getAttribute("aria-pressed")==="true");
+ await queue.click();
+ await waitFor(async()=>await queue.getAttribute("aria-pressed")==="false");
+ await page.locator("[data-person-close]").click();
+ await drawer.locator('[data-flag="key"]').click();
+ assert.equal(await drawer.locator('[data-ca-filter="meeting"]').getAttribute("aria-pressed"),"true");
+ console.log("Advisor details, copy, queue, flags and activity selection verified");
  await page.locator("[data-open-team]").first().click();
  assert.equal(await page.locator(".rrow").count(),12);
  await page.evaluate(()=>goBackDetails());
+ await waitFor(()=>drawer.locator('[data-ca-filter="meeting"][aria-pressed="true"]').count());
+ assert(await drawer.locator(".desk-registration").first().evaluate(el=>el.open));
+ assert(await drawer.locator(".desk-disclosures").evaluate(el=>el.open));
  await page.locator(".desk-building").click();
  await waitFor(()=>page.evaluate(()=>!detailsCurrent.roster.loading));
  assert.equal(await page.locator(".rrow").count(),657);

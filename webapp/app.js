@@ -1290,8 +1290,8 @@ function practiceFor(c){
 function teammateList(rec, selfId, heading){
   const label=`<span class="contact-team-heading">${heading}</span>`;
   if (!rec?.m?.length) return label;
-  return `<button type="button" class="contact-team-line" data-open-team="${esc(selfId)}">Team <strong>${label} ›</strong></button>
-    ${rec.u ? `<a class="team-website" href="${esc(rec.u)}" target="_blank" rel="noopener">Team website ↗</a>` : ""}`;
+  return `<button type="button" class="contact-team-line" data-open-team="${esc(selfId)}"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2q0-5 7-5t7 5v2M16 4q6 3 0 7m2 4q4 1 4 6"/></svg><strong>${label} ›</strong></button>
+    ${rec.u ? `<a class="team-website" title="Open team website" aria-label="Open team website" href="${esc(rec.u)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4 10 14M10 5H4v15h15v-6"/></svg></a>` : ""}`;
 }
 function openTeamRoster(id){
   const c=contactFor(id), rec=teamFor(c)||practiceFor(c);
@@ -1483,6 +1483,8 @@ function openPersonActions(trigger){
   // Standing role lists are projections of the toggles above, not ordinary
   // destinations. Manually adding here would be silently undone on rebuild.
   const lists = currentWorkspaceLists().filter(list => !standingKindOf(list.id));
+  const queue=trigger.closest(".contact-list-actions") && c.t!=="review" && !Dial.isDnc(crd);
+  const on=queue && Dial.inQueue(crd);
   const back = document.createElement("div");
   back.className = "ask-back person-action-back";
   back._trigger = trigger;
@@ -1490,6 +1492,7 @@ function openPersonActions(trigger){
   back.innerHTML = `<div class="ask person-action-dialog" role="dialog" aria-modal="true"
       aria-labelledby="personActionTitle">
     <h3 id="personActionTitle">${esc(name)}</h3>
+    ${queue ? `<button type="button" class="ask-btn" data-queue-toggle="${esc(crd)}" aria-pressed="${on}">${on ? "Remove from call list" : "Add to call list"}</button>` : ""}
     <button type="button" class="ask-btn" data-map-pick="${esc(crd)}" aria-pressed="${mapSelectedIds.has(crd)}">
       ${mapSelectedIds.has(crd) ? "Remove from map selection" : "Select for map action"}</button>
     <p class="person-action-label">Sales roles</p>
@@ -1579,6 +1582,13 @@ document.addEventListener("click", async (event) => {
   } finally { listButton.disabled = false; }
 }, true);
 
+function deskIcon(name){
+  return `<svg aria-hidden="true"><use href="#icon-action-${name}"/></svg>`;
+}
+function deskCopy(label){
+  return `<button type="button" class="desk-copy" aria-label="Copy ${label}" title="Copy ${label}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1"/></svg></button><span role="status" class="ca-sr"></span>`;
+}
 function contactBlock(p){
   const c = contactFor(p.id);
   // "" means we HAVE the file and this person is not in it. Before the file
@@ -1587,7 +1597,7 @@ function contactBlock(p){
   // advisor has no phone and no email. The panel redraws itself when
   // loadContacts() resolves.
   if (!c) {
-    if (CONTACTS_READY) return "";
+    if (CONTACTS_READY) return '<p class="contact-pending">No phone or email on file.</p>';
     // Failed is not the same as pending, and saying "Loading" about something
     // that already failed is how a rep waits for a file that is never coming.
     return CONTACTS_ERROR
@@ -1649,7 +1659,7 @@ function contactBlock(p){
     ? `<span class="contact-btn blocked" title="${esc(c.e)} — research-only address; confirm the identity before emailing.">&#9993; Email unavailable</span>`
     : `<a class="contact-btn"
       href="#"
-      data-contact="email" data-advisor="${esc(p.id)}" title="${esc(c.e)}">&#9993; Email</a>`);
+      data-contact="email" data-advisor="${esc(p.id)}" title="Compose in Advisor Map · ${esc(c.e)}">${deskIcon("email")}Email</a>`);
   if (c.w){
     const k = PHONE_KIND[c.wk] || PHONE_KIND._;
     // The commas are dial pauses the handset honours, so the extension is
@@ -1661,7 +1671,7 @@ function contactBlock(p){
     rows.push(href
       ? `<a class="contact-btn${k.cls}" href="${esc(href)}"
       data-contact="work" data-advisor="${esc(p.id)}"
-      title="${esc(shown)} — ${esc(k.tip)}">&#9742; ${k.label}</a>`
+      title="${esc(shown)} — ${esc(k.tip)}">${deskIcon("call")}${k.label}</a>`
       : `<span class="contact-btn blocked" title="${esc(shown)} — ${
           unconfirmed ? "unconfirmed match, so this number may reach somebody else" : "do not call"}">`
         + `&#9742; ${k.label}</span>`);
@@ -1670,17 +1680,17 @@ function contactBlock(p){
     const href = unconfirmed ? "" : Dial.telHref(p.id, c.c);
     rows.push(href
       ? `<a class="contact-btn" href="${esc(href)}"
-      data-contact="cell" data-advisor="${esc(p.id)}" title="${esc(c.cd)}">&#9742; Mobile</a>`
+      data-contact="cell" data-advisor="${esc(p.id)}" title="${esc(c.cd)}">${deskIcon("call")}Mobile</a>`
       : `<span class="contact-btn blocked" title="${esc(c.cd)} — do not call">&#9742; Mobile</span>`);
   }
   // The firm's own page for this person, and their LinkedIn. Both open in a
   // new tab -- a rep researching before a call should not lose the map.
   if (c.pu) rows.push(`<a class="contact-btn contact-btn-link" href="${esc(c.pu)}" target="_blank"
       rel="noopener noreferrer" data-contact="profile" data-advisor="${esc(p.id)}"
-      title="${esc(c.pu)}">&#128279; Profile</a>`);
+      title="${esc(c.pu)}">Profile ↗</a>`);
   if (c.li) rows.push(`<a class="contact-btn contact-btn-link" href="${esc(c.li)}" target="_blank"
       rel="noopener noreferrer" data-contact="linkedin" data-advisor="${esc(p.id)}"
-      title="${esc(c.li)}">&#128100; LinkedIn</a>`);
+      title="${esc(c.li)}">LinkedIn ↗</a>`);
   // Bail only when there is genuinely nothing to say. Testing the buttons,
   // title and owner alone hid the panel for anyone whose only fact was a team
   // and its assets -- which is exactly the record a rep wants before a call.
@@ -1705,11 +1715,6 @@ function contactBlock(p){
            title="Territory assignment derived from the advisor's state, not a recorded relationship">
            &#9673; ${esc(p._state)} &mdash; assigned to ${esc(terr.n)}</p>`
       : "";
-
-  // Title is seniority. A Managing Director and a Financial Advisor at the
-  // same firm are different conversations, so it reads at full size next to
-  // the name rather than hiding in a tooltip.
-  const title = c.ti ? `<p class="contact-title">${esc(c.ti)}</p>` : "";
 
   /* KEY CONTACT and DUE DILIGENCE.
    *
@@ -1802,38 +1807,28 @@ function contactBlock(p){
   const sourceInfo = ContactActivityView.hint("ⓘ",
     (unsure ? "Unconfirmed match. " : "") + source, "ca-source", "Data source");
 
-  // Queueing sits with the other actions rather than in a menu: deciding to
-  // call someone happens at the same moment as reading their number, and a rep
-  // building a list of thirty should not leave the card to do it.
+  // Keep calling restrictions visible, even though the queue shortcut lives in More.
   const listActions = [];
   if (Dial.isDnc(p.id)) {
     const d = Dial.state.dnc.get(String(p.id)) || {};
     listActions.push(`<span class="contact-btn contact-btn-dnc"
       title="Firm-wide do-not-call${d.by ? " — added by " + esc(d.by) : ""}">&#9940; Do not call</span>`);
+  } else if (unconfirmed) {
+    listActions.push('<span class="contact-btn blocked">Identity needs review</span>');
   } else {
-    const on = Dial.inQueue(p.id);
-    // A queued contact loses its provenance: the dialer shows a name and a
-    // number, not how confidently they were matched. Keeping unconfirmed
-    // records off the list is what stops the warning being left behind on the
-    // card it was written for.
-    listActions.push(unconfirmed
-      ? `<span class="contact-btn blocked" title="Unconfirmed match — confirm who this is before adding them to a call list.">&#43; Call list</span>`
-      : `<button type="button" class="contact-btn contact-btn-queue${on ? " on" : ""}"
-      data-queue-toggle="${esc(p.id)}"
-      title="${on ? "Remove from the call list" : "Add to the call list"}"
-      >${on ? "&#10003; On call list" : "&#43; Call list"}</button>`);
+    listActions.push(`<button type="button" class="contact-btn contact-btn-queue" data-desk-list aria-haspopup="dialog">${deskIcon("add")}Add to List</button>`);
   }
   listActions.push(personActionButton(p.id, p.n, false));
   rows.push(`<span class="contact-list-actions">${listActions.join("")}</span>`);
 
   return `<div class="contact-panel${unsure ? " contact-panel-review" : ""}">
-      <div class="ca-source-row">${owner}${sourceInfo}</div>${title}
+      <div class="ca-source-row">${owner}${sourceInfo}</div>
       <div class="contact-actions">${rows.join("")}</div>
       <div class="desk-contact-lines">
-        ${c.wd ? `<div><svg aria-hidden="true"><use href="#icon-action-call"/></svg>${!unconfirmed && Dial.telHref(p.id,c.w) ? `<a data-contact="work" data-advisor="${esc(p.id)}" href="${esc(Dial.telHref(p.id,c.w+(c.wx?","+c.wx:"")))}">${esc(c.wd)}${c.wx?esc(" ext. "+c.wx):""}</a>` : esc(c.wd)}
-          <small title="${esc((PHONE_KIND[c.wk]||PHONE_KIND._).tip)}">${esc((PHONE_KIND[c.wk]||PHONE_KIND._).label)}</small></div>` : ""}
-        ${c.cd ? `<div><svg aria-hidden="true"><use href="#icon-action-call"/></svg>${esc(c.cd)}<small>Mobile</small></div>` : ""}
-        ${c.e ? `<div><svg aria-hidden="true"><use href="#icon-action-email"/></svg>${mailtoLink(c.e,emailConfirmed,p.id)}</div>` : ""}
+        ${c.wd ? `<div><svg aria-hidden="true"><use href="#icon-action-call"/></svg><span data-copy-value>${!unconfirmed && Dial.telHref(p.id,c.w) ? `<a data-contact="work" data-advisor="${esc(p.id)}" href="${esc(Dial.telHref(p.id,c.w+(c.wx?","+c.wx:"")))}">${esc(c.wd)}${c.wx?esc(" ext. "+c.wx):""}</a>` : esc(c.wd)}</span>
+          <small title="${esc((PHONE_KIND[c.wk]||PHONE_KIND._).tip)}">${esc((PHONE_KIND[c.wk]||PHONE_KIND._).label)}</small>${deskCopy("work number")}</div>` : ""}
+        ${c.cd ? `<div><svg aria-hidden="true"><use href="#icon-action-call"/></svg><span data-copy-value>${esc(c.cd)}</span><small>Mobile</small>${deskCopy("mobile number")}</div>` : ""}
+        ${c.e ? `<div><svg aria-hidden="true"><use href="#icon-action-email"/></svg><span data-copy-value>${mailtoLink(c.e,emailConfirmed,p.id)}</span>${deskCopy("email address")}</div>` : ""}
       </div>
       ${assets ? `<div class="contact-assets">${assets}</div>` : ""}${stateClash}${mover}
       ${ContactActivityView.slot}
@@ -5291,11 +5286,16 @@ document.addEventListener("click", async e => {
     try {
       await Dial.setFlag(id, kind, on, advisorDisplayName(id), c.fc || "");
       const dropped = await dropFromStandingList(id, kind, Dial.flaggedByMe(id, kind));
-      // Redraw the card in place so both marks reflect the new state, and the
-      // map so a star appears on the pin without a reload.
-      const modalMarks = flag.closest(".person-action-roles .contact-flags");
-      if (modalMarks) modalMarks.outerHTML = flagMarks(id);
-      else if (detailsCurrent) renderDetailEntry(detailsCurrent, false);
+      // Keep the timeline, draft and current scroll position alive.
+      const marks=flag.closest(".contact-flags");
+      const fromHeader=!!flag.closest(".desk-marks");
+      if (marks?.isConnected) marks.outerHTML=flagMarks(id);
+      if (detailsCurrent?.type==="advisor" && String(detailsCurrent.feature.properties.id)===id){
+        const header=detailsDrawer.querySelector(".desk-marks .contact-flags");
+        if (header && !fromHeader) header.outerHTML=flagMarks(id);
+        if (e.detail===0 && !flag.closest(".person-action-roles"))
+          detailsDrawer.querySelector(`.desk-marks [data-flag="${kind}"]`)?.focus({preventScroll:true});
+      }
       redraw();
       if (dropped) renderDialer();
     } catch (err) {
@@ -5436,18 +5436,19 @@ document.addEventListener("click", async e => {
   const q = e.target.closest("[data-queue-toggle]");
   if (q) {
     const id = q.dataset.queueToggle;
-    if (Dial.inQueue(id)) await Dial.remove(id);
-    else {
-      const r = await Dial.add(dialSnapshot(id));
-      if (r.blocked) showNotice("That advisor is on the firm-wide do-not-call list.");
-    }
-    // Redraw the open card so the button reflects the new state. Only when
-    // THIS advisor is the one on screen -- re-opening details for someone the
-    // rep is not looking at would yank the panel out from under them.
-    const f = ALL.find(x => String(x.properties.id) === String(id));
-    if (f && detailsCurrent && detailsCurrent.type === "advisor"
-        && String(detailsCurrent.feature?.properties?.id) === String(id))
-      openAdvisorDetails(f, false);
+    q.disabled=true;
+    try {
+      if (Dial.inQueue(id)) await Dial.remove(id);
+      else {
+        const r = await Dial.add(dialSnapshot(id));
+        if (r.blocked) showNotice("That advisor is on the firm-wide do-not-call list.");
+      }
+      const selected=Dial.inQueue(id);
+      q.classList.toggle("on",selected);
+      q.setAttribute("aria-pressed",String(selected));
+      q.title=selected ? "Remove from the call list" : "Add to the call list";
+      q.textContent=selected ? "Remove from call list" : "Add to call list";
+    } finally { q.disabled=false; }
     renderDialer();
     return;
   }
@@ -6163,6 +6164,9 @@ function beginDetails(entry, push=true){
   if (detailsCurrent?.type==="advisor"){
     detailsCurrent.scroll=body.scrollTop;
     detailsCurrent.registration=body.querySelector(".desk-registration")?.open;
+    detailsCurrent.disclosures=body.querySelector(".desk-disclosures")?.open;
+    detailsCurrent.firmOpen=body.querySelector(".desk-firm-details")?.open;
+    detailsCurrent.historyKind=body.querySelector('.ca-history-tabs [aria-pressed="true"]')?.dataset.caFilter;
   }
   detailsCurrent = entry;
   detailsDrawer.dataset.detailsType = entry.type;
@@ -6220,6 +6224,12 @@ async function goBackDetails(){
     const panel=document.getElementById("firmOverviewBody");
     const reg=panel.querySelector(".desk-registration");
     if (reg) reg.open=!!prior.entry.registration;
+    const disclosures=panel.querySelector(".desk-disclosures");
+    if (disclosures) disclosures.open=!!prior.entry.disclosures;
+    const firm=panel.querySelector(".desk-firm-details");
+    if (firm) firm.open=!!prior.entry.firmOpen;
+    const kind=prior.entry.historyKind;
+    if (kind && kind!=="all") panel.querySelector(`.ca-history-tabs [data-ca-filter="${CSS.escape(kind)}"]`)?.click();
     panel.scrollTop=prior.entry.scroll||0;
   }
 }
@@ -10296,6 +10306,24 @@ function openRoster(a, detailPush=true, onlyFirm=null, saved=null){
 }
 
 const locationBody = document.getElementById("firmOverviewBody");
+locationBody.addEventListener("click",async event=>{
+  if (event.target.closest("[data-desk-list]") && detailsCurrent?.type==="advisor"){
+    const p=detailsCurrent.feature.properties;
+    return openMapListAction({name:p.n,items:[{crd:String(p.id),name:p.n}]});
+  }
+  const copy=event.target.closest(".desk-copy");
+  if (!copy) return;
+  const value=copy.parentElement.querySelector("[data-copy-value]").textContent.trim();
+  try {
+    await navigator.clipboard.writeText(value);
+    copy.setAttribute("data-copied","");
+    copy.title="Copied";
+    const label=copy.getAttribute("aria-label");
+    const status=copy.nextElementSibling;
+    status.textContent="Copied";
+    setTimeout(()=>{copy.removeAttribute("data-copied");copy.title=label;status.textContent="";},1600);
+  } catch { showNotice("Copy unavailable. Select the text to copy it manually."); }
+});
 locationBody.addEventListener("input", event => {
   if (!event.target.matches("[data-roster-search]") || !detailsCurrent?.roster) return;
   detailsCurrent.roster.query = event.target.value;
@@ -10430,17 +10458,13 @@ function openAdvisorDetails(f, detailPush=true){
   const p = f.properties;
   const at = ADDR.get(addrKey(p));
   document.getElementById("detailsKind").textContent = "Advisor";
-  // Beside the NAME, not down in the contact block: these are a property of the
-  // person, and a rep scanning the panel should see them in the same glance as
-  // who they are looking at. textContent first so the name is escaped, then the
-  // marks are appended as markup.
-  const nameEl = document.getElementById("firmOverviewName");
-  nameEl.textContent = p.n;
-  nameEl.insertAdjacentHTML("beforeend", flagMarks(p.id) + ActAddresses.badgeSlot(p.id));
-  // the individual's own CRD is what a rep quotes on a call and pastes into the
-  // CRM, so it belongs beside the name rather than only inside the IAPD link
-  document.getElementById("firmOverviewMeta").textContent =
-    [p.f, [p.c, p._state, p.z].filter(Boolean).join(" "), `CRD ${p.id}`].filter(Boolean).join(" · ");
+  const nameEl=document.getElementById("firmOverviewName");
+  const warning=p.dr?.length ? `<button class="desk-warning" type="button" aria-label="Show ${p.dr.length} disclosure categories" title="${esc(p.dr.join(", "))}">⚠ ${p.dr.length}</button>` : "";
+  nameEl.innerHTML=`<span class="desk-name">${esc(p.n)} ${warning}</span><span class="desk-marks">${flagMarks(p.id)}${ActAddresses.badgeSlot(p.id)}</span>`;
+  const title=contactFor(p.id)?.ti;
+  const place=[[p.c,p._state].filter(Boolean).join(", "),p.z].filter(Boolean).join(" ");
+  document.getElementById("firmOverviewMeta").innerHTML=
+    `<span class="desk-firm">${esc([p.f,title].filter(Boolean).join(" · "))}</span>${esc([place,"CRD "+p.id].filter(Boolean).join(" · "))}`;
   const bl = bldgForAddr(at, p.a);
   // Schedule A role at THIS firm, plus any held at another firm -- an advisor
   // who also owns a second RIA is worth surfacing, not hiding.
@@ -10517,20 +10541,21 @@ function openAdvisorDetails(f, detailPush=true){
     ${barronsLine}
     ${forbesLine}
     ${roleLine}
-    ${at ? `<section class="profile-section"><h3>Location</h3>
-      <a class="desk-directions" target="_blank" rel="noopener noreferrer"><span data-field-working-address>${esc([p.a,p.c,p._state,p.z].filter(Boolean).join(", "))}</span> ↗</a><div class="detail-list">
-      ${bl && p.lt!==1 ? `<button type="button" class="detail-row desk-building" data-a="${bl.i}" data-bldg="1"><span class="detail-row-main"><b>Advisors in this building</b>
-        <small>${bl.ids.size.toLocaleString()} mapped · all firms · includes this advisor</small></span><span class="detail-chevron">›</span></button>` : ""}
+    ${at ? `<section class="profile-section desk-office"><h3>Office ${workingLocationNote(p)}</h3>
+      <a class="desk-directions" target="_blank" rel="noopener noreferrer"><span data-field-working-address>${esc([p.a,place].filter(Boolean).join("\n"))}</span><strong>Directions ↗</strong></a><div class="detail-list">
+      ${bl && p.lt!==1 ? `<button type="button" class="detail-row desk-building" data-a="${bl.i}" data-bldg="1"><span class="detail-row-main"><b>${bl.ids.size>1 ? (bl.ids.size-1).toLocaleString()+" other mapped advisor"+(bl.ids.size===2?"":"s")+" in this building" : "View building roster"}</b></span><span class="detail-chevron">›</span></button>` : ""}
       ${otherOfficeRows(p)}
     </div><div id="advisorElsewhere" data-for="${esc(p.id)}"></div>
-      ${workingLocationNote(p)}${ActAddresses.officeSlot(p.id)}${remoteNote(p)}${uncertainNote(p)}</section>`
+      ${ActAddresses.officeSlot(p.id)}${remoteNote(p)}${uncertainNote(p)}</section>`
       : ActAddresses.officeSlot(p.id)}
-    <details class="desk-registration"><summary>Registration &amp; credentials ${p.dr?.length ? `<span class="profile-warn">⚠ ${p.dr.length} disclosure categories</span>` : ""}</summary>
+    <details class="desk-registration"><summary>Registration &amp; credentials</summary>
     <section class="profile-section"><h3>History${infoBox(
       "Current registration facts and registration history as filed with the SEC. Dates can differ by days from the advisor's actual start and finish.")}</h3>
       <div id="advisorHistory" data-for="${esc(p.id)}"><p class="profile-empty">Loading history…</p></div></section>
     ${p.g ? `<section class="profile-section"><h3>Designations</h3><p>${esc(p.g.split("|").join(", "))}</p></section>` : ""}
-    <section class="profile-section"><h3>Disclosures${infoBox(
+    </details>
+    <details class="desk-registration desk-disclosures"><summary>Disclosures ${p.dr?.length ? `<span class="profile-warn">⚠ ${p.dr.length}</span>` : ""}</summary>
+    <section class="profile-section"><h3>Reported categories${infoBox(
       "Categories as reported on Form ADV / BrokerCheck. A disclosure is not by itself a finding — open IAPD for the underlying event detail.")}</h3>
       ${p.dr && p.dr.length
         ? `<p class="profile-warn">⚠ ${esc(p.dr.join(", "))}</p>`
@@ -10540,7 +10565,7 @@ function openAdvisorDetails(f, detailPush=true){
       ${ADMIN ? `<button type="button" data-act-json="${esc(p.id)}">CRM record (JSON)</button>` : ""}
     </div>` : ""}
     </details>
-    <section class="profile-section"><h3>Firm</h3><div class="detail-list">
+    <details class="desk-registration desk-firm-details"><summary>Firm details</summary><div class="detail-list">
       <button type="button" class="detail-row" data-firm-drill="${esc(p.fc)}"><span class="detail-row-main">
         <b>${esc(p.f)}</b><small>CRD ${esc(p.fc)}${p.ra != null ? ` · ${fmtMoney(p.ra * 1e6)} total RAUM` : ""} · show this firm here</small></span><span class="detail-chevron">›</span></button>
     ${roleRows}</div>
@@ -10548,12 +10573,19 @@ function openAdvisorDetails(f, detailPush=true){
         <a href="${firmIapdUrl(p.fc)}" target="_blank" rel="noopener">Firm IAPD ↗</a>
         <button type="button" data-profile-advisors-scope="${esc(scope)}" data-profile-crd="${esc(p.fc)}">Show this firm's advisors</button>
       </div>
-    </section>`;
+    </details>`;
+  const disclosureButton=nameEl.querySelector(".desk-warning");
+  if (disclosureButton) disclosureButton.onclick=()=>{
+    const panel=locationBody.querySelector(".desk-disclosures");
+    panel.open=true;
+    panel.querySelector("summary").focus({preventScroll:true});
+    panel.scrollIntoView({block:"nearest"});
+  };
   selectBuilding(buildingForRecord(at));
   const directions=document.querySelector("#firmOverviewBody .desk-directions");
   if (directions) {
     const label=directions.querySelector("span");
-    const update=()=>{directions.href="https://www.google.com/maps/dir/?api=1&destination="+encodeURIComponent(label.textContent);};
+    const update=()=>{directions.href="https://www.google.com/maps/dir/?api=1&destination="+encodeURIComponent(label.textContent.replace(/\n/g,", "));};
     new MutationObserver(update).observe(label,{childList:true});
     update();
   }
@@ -10582,7 +10614,7 @@ function openAdvisorDetails(f, detailPush=true){
     const row = advisorRow(p.id);
     const meta = document.getElementById("firmOverviewMeta");
     if (row && row[6] && !meta.textContent.includes("filed as"))
-      meta.textContent += ` · filed as ${row[6]}`;
+      meta.append(` · filed as ${row[6]}`);
   }).catch(() => {});
   syncDetailHash(null);
 }
@@ -10667,9 +10699,8 @@ function remoteNote(p){
 }
 
 function workingLocationNote(p){
-  if (p.ls === 1) return `<p class="remote-note"><b>Working office from firm roster.</b> This person’s firm published this location with their contact details. The SEC-filed branch remains separate.</p>`;
-  if (p.ls === 2) return `<p class="remote-note"><b>Working office from ACT!.</b> This location comes from the approved contact record. The SEC-filed branch remains separate.</p>`;
-  return "";
+  const source=p.ls===2 ? "ACT!" : p.ls===1 ? "Firm roster" : "";
+  return source ? `<span title="Working office from ${source}. The SEC-filed branch remains separate.">${source}</span>` : "";
 }
 
 function uncertainNote(p){

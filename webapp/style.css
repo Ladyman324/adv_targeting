@@ -1988,14 +1988,10 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 
 /* Desktop advisor hierarchy and shared team / building directory. */
 .firm-overview[data-details-type="advisor"] .firm-overview-body{padding:12px 16px 18px}
-.firm-overview[data-details-type="advisor"] .contact-title{font-size:14px;margin:5px 0 10px}
-.firm-overview[data-details-type="advisor"] .contact-actions .contact-btn{font-size:12px;min-height:29px}
-.firm-overview .desk-contact-lines{margin:12px 0}
-.firm-overview .desk-contact-lines>div{min-height:21px;gap:10px;margin:5px 0}
-.firm-overview button.contact-team-line{display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px;
+.firm-overview button.contact-team-line{display:flex;align-items:center;gap:9px;
   background:none;border:none;cursor:pointer;color:var(--muted);font:inherit;font-size:13px;padding:5px 0}
 .firm-overview button.contact-team-line strong,.firm-overview .team-website,.firm-overview .desk-building b{color:var(--accent)}
-.firm-overview .team-website{display:block;text-align:right;font-size:12px;margin:0 0 8px}
+.firm-overview .team-website{font-size:12px}
 .firm-overview .desk-registration{border-top:1px solid var(--hair);margin:12px 0;font-size:13px}
 .desk-registration>summary{padding:12px 0 3px;cursor:pointer;font-weight:600}
 .desk-registration summary .profile-warn{font-size:12px;margin-left:6px}
@@ -2014,3 +2010,96 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .firm-overview .desk-preview{margin:0 0 6px;padding:10px;border-radius:0 0 8px 8px}
 .firm-overview .desk-preview p{font-size:12px;margin:6px 0}
 .firm-overview .roster-name[aria-expanded=true]{color:var(--accent)}
+
+/* Desktop advisor drawer. Keep identity and navigation fixed as the timeline grows. */
+.firm-overview[data-details-type="advisor"] .firm-overview-head{padding:12px 14px 6px 16px;gap:6px;border:0;flex:none}
+.firm-overview[data-details-type="advisor"] #detailsKind{display:none}
+.firm-overview[data-details-type="advisor"] h2{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:650;font-size:19px}
+.desk-name{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
+.desk-marks,.desk-marks .contact-flags{display:inline-flex;gap:4px;align-items:center;margin:0}
+.desk-marks .flag-mark,.desk-marks .act-badge{display:inline-grid;place-items:center;box-sizing:border-box;opacity:1;
+  width:28px;height:28px;border:1px solid var(--hair);border-radius:7px;padding:4px}
+.desk-marks .flag-mark svg{width:16px;height:16px}
+.desk-marks .flag-mark:is(.on,:hover){background:var(--panel-2);border-color:currentColor}
+.desk-firm{display:block;color:var(--ink);font-size:13px;margin-bottom:2px}
+.firm-overview[data-details-type="advisor"] #firmOverviewMeta{font-size:12px;line-height:1.4;margin-top:3px;overflow-wrap:anywhere}
+.desk-copy{display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  font:inherit;font-size:12px;font-weight:600;padding:0;background:none;border:0;color:var(--muted);cursor:pointer;min-height:30px}
+.desk-warning{font-family:inherit;font-size:12px;font-weight:600;color:var(--m-fund);border:0;background:none;cursor:pointer;white-space:nowrap;padding:2px 4px;vertical-align:middle}
+.desk-copy:hover{color:var(--accent)}
+.firm-overview .contact-owner{margin:0;font-size:12px;font-weight:600}
+.firm-overview .ca-source-row{margin:0 0 8px}
+.firm-overview .ca-source{margin-left:auto}
+.firm-overview[data-details-type="advisor"] .contact-actions .contact-btn{border-radius:8px;min-height:32px;padding:4px 10px;font-weight:600}
+.firm-overview .contact-actions :is(svg),.firm-overview .contact-team-line svg,.desk-copy svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.firm-overview .contact-team-line svg{color:var(--muted);width:16px;height:16px}
+.firm-overview .contact-list-actions{margin-left:auto}
+.firm-overview .desk-contact-lines{margin:9px 0 3px}
+.firm-overview .desk-contact-lines>div{min-height:26px;margin:1px 0;gap:9px}
+.desk-contact-lines [data-copy-value]{min-width:0;overflow-wrap:anywhere}
+.desk-contact-lines .contact-mailto{border:0}
+.desk-contact-lines .desk-copy{margin-left:auto;width:26px;min-height:26px;flex:none;border-radius:6px}
+.desk-contact-lines small+.desk-copy{margin-left:0}
+.desk-contact-lines .desk-copy:hover{background:var(--panel-2)}
+.desk-contact-lines .desk-copy svg{width:14px;height:14px;stroke:currentColor}
+.firm-overview .contact-team{display:flex;align-items:center;gap:10px;margin:0 0 7px}
+.firm-overview button.contact-team-line{text-align:left}
+.firm-overview .team-website{display:inline-flex;align-items:center;padding:5px;color:var(--muted);margin-left:-6px}
+.firm-overview .team-website svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.firm-overview .team-website:hover,.firm-overview .contact-team-line:hover strong{color:var(--accent);text-decoration:underline}
+.firm-overview .ca-assets-inline{font-variant-numeric:tabular-nums}
+.firm-overview .ca-assets-inline :is(td,th){padding-block:4px;font-size:13px}
+.firm-overview .ca-assets-inline thead th{font-size:12px;padding-block:6px}
+.firm-overview .ca-assets-inline .ca-sum td:not(.ca-assets-empty){font-size:14px}
+.firm-overview .ca-inline-activity .ca-history-tabs button{min-height:30px;border-radius:0;font-size:12px;padding:0 2px}
+.firm-overview .ca-inline-activity .ca-history-tabs button[aria-pressed=true]{background:none;color:var(--accent)}
+.firm-overview .ca-inline-activity .ca-heading .ca-actions button[data-ca-open]{min-height:31px;font-weight:600;font-size:12px}
+.firm-overview .ca-inline-activity .ca-heading .ca-actions button[data-ca-open]:hover{background:var(--panel-2)}
+.firm-overview .ca-inline-activity .ca-compact-item summary strong{font-size:13px}
+.firm-overview .ca-inline-activity .ca-compact-item summary:hover strong{color:var(--accent)}
+.firm-overview .desk-registration{margin:0}
+.firm-overview .desk-registration>summary{padding:12px 0}
+.firm-overview .desk-registration>summary:hover{color:var(--accent)}
+.firm-overview .desk-office{margin:12px 0}
+.desk-copy[data-copied] svg{display:none}
+.desk-copy[data-copied]::after{content:"✓";color:var(--accent);font-size:16px}
+.desk-office h3 span{color:var(--accent);text-transform:none;letter-spacing:normal;font-weight:500;margin-left:5px}
+.firm-overview .desk-copy:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.firm-overview .desk-registration[open]>summary{color:var(--accent)}
+
+.firm-overview[data-details-type="advisor"]{container-type:inline-size}
+.firm-overview[data-details-type="advisor"] .details-back{align-self:flex-start;margin-top:4px}
+@container (max-width:405px){
+  .firm-overview[data-details-type="advisor"] .contact-actions .contact-btn{padding-inline:6px}
+  .firm-overview .contact-actions{gap:4px}
+  .firm-overview .contact-list-actions{margin-left:auto}
+}
+
+.firm-overview[data-details-type="advisor"] .firm-overview-head{border-bottom:1px solid var(--hair);padding-bottom:11px}
+.firm-overview .contact-actions a[data-contact]:not(.contact-btn-link){
+  background:color-mix(in srgb,var(--accent) 14%,var(--panel));color:var(--accent)}
+.firm-overview .contact-actions a[data-contact]:not(.contact-btn-link):hover{background:color-mix(in srgb,var(--accent) 23%,var(--panel))}
+.firm-overview .contact-actions .contact-btn-link{color:var(--ink);box-shadow:inset 0 0 0 1px var(--hair)}
+@media (hover:hover) and (pointer:fine){
+  .desk-contact-lines .desk-copy{opacity:.36}
+  .desk-contact-lines div:is(:hover,:focus-within) .desk-copy,.desk-contact-lines .desk-copy[data-copied]{opacity:1}
+}
+.firm-overview .desk-directions{display:flex;align-items:center;justify-content:space-between;gap:10px;line-height:1.5}
+.firm-overview .desk-directions span{white-space:pre-line;color:var(--ink);overflow-wrap:anywhere}
+.firm-overview .desk-directions strong{font-size:12px;font-weight:600;white-space:nowrap}
+.firm-overview .desk-registration>summary{font-size:13px;font-weight:600}
+.firm-overview .desk-office h3{font-size:15px;font-weight:600;color:var(--ink);text-transform:none;letter-spacing:normal}
+.firm-overview .desk-office h3 span{font-size:12px}
+.firm-overview .ca-heading{flex-wrap:wrap;gap:4px 8px}
+.firm-overview .ca-heading [data-ca-last]{font-size:12px;color:var(--muted)}
+.firm-overview .ca-heading .ca-actions{margin-left:auto}
+.firm-overview .ca-compact-item summary.ca-inbound{background:color-mix(in srgb,var(--accent) 6%,transparent);border-radius:6px;padding-block:3px}
+.ca-compact-item .ca-desk-result{font-weight:500;color:var(--muted)}
+.firm-overview .ca-compact-item summary time,.member-preview .ca-compact-item summary time{max-width:165px;text-align:right;overflow-wrap:anywhere}
+.firm-overview .roster-name,.list-member-row .list-open b,.member-preview .ca-compact-item summary strong{font-size:13px;font-weight:600}
+.firm-overview .roster-badges,.list-member-row .advisor-signals{font-size:11px}
+.list-member-row .list-open small{font-size:12px}
+@container (max-width:435px){
+  .firm-overview .ca-heading [data-ca-last]{order:3;flex-basis:100%}
+  .firm-overview .ca-compact-item summary time{max-width:122px}
+}

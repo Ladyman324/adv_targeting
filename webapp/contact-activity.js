@@ -249,7 +249,7 @@
     }).join("");
   }
 
-  function compactRow(row, personName, freshId, opened) {
+  function compactRow(row, personName, freshId, opened, desktop) {
     const day = row.occurredOn || String(row.at || "").slice(0, 10);
     const date = new Date(day + "T12:00:00Z");
     const when = Number.isFinite(date.getTime())
@@ -266,9 +266,9 @@
       ...(row.attendees || []).map(person => personName(person.name))].filter(Boolean).join(" · ");
     return `<li class="ca-compact-item${row.id === freshId ? ' ca-row-fresh' : ''}">
       <details data-ca-compact-entry="${escape(row.id)}"${opened ? " open" : ""}>
-        <summary class="${inbound ? 'ca-inbound' : ''}">${icon(row.kind)}<strong>${kind}</strong>
-          <time>${escape(when)}</time>
-          ${result || syncChip(row,true) ? `<span class="ca-preview-meta">${result ? `<span class="ca-compact-result">${escape(result)}</span>` : ""} ${syncChip(row,true)}</span>` : ""}
+        <summary class="${inbound ? 'ca-inbound' : ''}">${icon(row.kind)}<strong>${kind}${desktop && result ? ` <span class="ca-desk-result">· ${escape(result)}</span>` : ""}</strong>
+          <time>${escape(desktop ? [when,personName(row.by)].filter(Boolean).join(" · ") : when)}</time>
+          ${(!desktop && result) || syncChip(row,true) ? `<span class="ca-preview-meta">${!desktop && result ? `<span class="ca-compact-result">${escape(result)}</span>` : ""} ${syncChip(row,true)}</span>` : ""}
           ${subject || note ? `<span class="ca-compact-note">${escape(subject || note)}</span>` : ""}</summary>
         <div class="ca-compact-detail">
           ${result ? `<strong>${escape(result)}</strong>` : ""}
@@ -920,7 +920,7 @@
       }
       const visible = rows.slice(0, showEveryRow ? rows.length : 3);
       feed.innerHTML = '<ul class="ca-compact-rows">' + visible.map(row =>
-        compactRow(row,personName,savedPreview?.id,opened.has(String(row.id)))).join("") + '</ul>';
+        compactRow(row,personName,savedPreview?.id,opened.has(String(row.id)),!field)).join("") + '</ul>';
     }
 
     function openInlineHistory(rows) {
@@ -953,6 +953,18 @@
         ? "Last touch " + ago(data.lastDay ? data.lastDay + "T00:00:00" : data.last) : "";
       const visible = savedPreview ? [savedPreview, ...rows.filter(row => row.id !== savedPreview.id)] : rows;
       if (inline) {
+        if (!field && !config.historyOnly) {
+          const interaction=visible.find(row=>!row.automated && (
+            row.kind==="meeting" || row.kind==="call" && callOutcome(row.label)==="Connected" ||
+            row.kind==="email" && (row.direction==="inbound" || /^e-?mail received/i.test(row.label))));
+          const at=interaction && new Date(interaction.occurredOn ? interaction.occurredOn+"T12:00:00" : interaction.at);
+          last.hidden=!at || !Number.isFinite(at.getTime());
+          if (!last.hidden){
+            const days=Math.max(0,Math.round((new Date().setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/86400000));
+            last.textContent="Last interaction · "+(days===0?"today":days===1?"yesterday":days+" days ago");
+            last.title=at.toLocaleDateString()+" · Inbound email, connected call or meeting";
+          }
+        }
         config.onTimeline?.(visible);
         inlineHistory(field ? visible.filter(row => !row.automated && row.kind !== "other") : visible); return; }
       if (field) { fieldHistory(visible.filter(row => !row.automated)); return; }

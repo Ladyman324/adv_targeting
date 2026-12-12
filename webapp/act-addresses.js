@@ -147,7 +147,8 @@
       if (workingAddress && ["linked", "added"].includes(value.status) && value.primary) {
         const primary = value.primary;
         const locality = [place(primary), primary.postalCode].filter(Boolean).join(" ");
-        const current = [primary.line1, primary.line2, primary.line3, locality].filter(Boolean).join(", ");
+        const street = [primary.line1, primary.line2, primary.line3].filter(Boolean).join(", ");
+        const current = [street, locality].filter(Boolean).join(workingAddress.closest(".desk-directions") ? "\n" : ", ");
         if (current) {
           workingAddress.textContent = current;
           workingAddress.closest("section").hidden = false;
