@@ -22,7 +22,7 @@
       field.innerHTML = book ? root.ContactActivityView.assets([{ label:"INDIV.", book, total:book.total,
         detail:book.accounts + " ACT! accounts" }], value => new Intl.NumberFormat(undefined, {
           style:"currency", currency:"USD", notation:"compact", maximumFractionDigits:1,
-        }).format(value)) : "";
+        }).format(value), true) : "";
     }
   }
 
@@ -266,7 +266,7 @@
       <p class="act-result" role="status"></p>`;
     refreshAssetDisplay();
     root.ContactActivityView.mount(body.querySelector("[data-contact-activity]"), {
-      crd:key, name:contact.name, usedName:contact.greeting, phone:contact.phone, email:contact.email, owner:contact.owner,
+      inline:!root.document.body.classList.contains("field-app"), crd:key, name:contact.name, usedName:contact.greeting, phone:contact.phone, email:contact.email, owner:contact.owner,
       ...(contact.emailApproved ? {} : { followUp:null }),
     });
     const status = body.querySelector(".act-result");

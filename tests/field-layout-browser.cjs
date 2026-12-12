@@ -741,6 +741,15 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await listsPage.getByText("No matching members.").waitFor();
       await listsPage.locator('[data-member-filter="email"]').tap();
       await listsPage.locator("#fieldMemberRows .who").waitFor();
+      await listsPage.locator("#memberDays").selectOption("60");
+      await listsPage.getByText("No matching members.").waitFor();
+      await listsPage.locator("#memberScope").selectOption("team");
+      await listsPage.locator('[data-member-filter="both"]').tap();
+      await listsPage.getByText("No matching members.").waitFor();
+      await listsPage.locator("#memberDays").selectOption("30");
+      await listsPage.locator('[data-member-filter="email"]').tap();
+      await listsPage.locator("#fieldMemberRows .who").waitFor();
+      assert.match(await listsPage.locator('[data-lists="email"]').first().textContent(),/Email 1/);
       await listsPage.locator("#memberSort").selectOption("assets");
       await listsPage.locator("#fieldMemberRows .who").tap();
       await listsPage.getByRole("link",{name:/Directions to 540 Verified Way/}).waitFor();

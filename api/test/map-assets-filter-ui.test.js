@@ -135,7 +135,7 @@ test('Mid-Cap and inferred-economic-link transparency reach every asset surface'
   assert.match(national, /do not approve a name, email address, phone number/);
   assert.match(regional, /midcap \+= a\[3\] \|\| 0/);
   assert.match(regional, /b\.t === "high"/);
-  assert.match(fieldRender, /assetBook\.midcap/);
+  assert.match(fieldRender, /"midcap"\]\.reduce\(.*assetBook\[key\]/);
   assert.match(fieldRender, /assetBook\.t === "high"/);
   assert.match(fieldSheet, /ContactActivityView\.assets/);
   assert.match(fieldSheet, /inferred ACT economic link/);

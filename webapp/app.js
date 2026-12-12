@@ -263,7 +263,7 @@ const listActMarkers = L.layerGroup().addTo(map);
 
 function actOnlyMarker(contact){
   return L.circleMarker(contact.coordinates, { radius: 8, color: "#165f68",
-    fillColor: "#37909b", fillOpacity: 1, weight: 2 })
+    fillColor: colorMode==="standard" ? "#37909b" : metricMark([{ids:[contact.contactKey],firms:new Map()}]).color, fillOpacity: 1, weight: 2 })
     .bindTooltip(contact.name ? esc(contact.name) : "ACT! contact")
     .on("click", () => {
       if (contact.name) ActAddresses.contactDetails(contact);
@@ -289,7 +289,7 @@ function listActContactPassesFilters(contact){
     && passesTargeting({ sg:firm?.[4], ra:firm?.[3] })
     && !rankedOnly && !ownerOnly && !roleSel.size && passesHasAssets({ id:contact.contactKey })
     && passesContinental({ _state:state })
-    && !lastCalled && !lastEmailed && !joinedFirm && reg === "all"
+    && matchesOutreach(mapOutreach,contact.contactKey) && !lastCalled && !lastEmailed && !joinedFirm && reg === "all"
     && (!lassoPolygon || (contact.coordinates && pointInLasso(...contact.coordinates)));
 }
 
@@ -358,6 +358,10 @@ function createClusterLayer(){
         breakdown = mixTooltip(mix);
       } else {
         background = `color-mix(in srgb, ${mapAccent()} 90%, transparent)`;
+      }
+      if (colorMode!=="standard") {
+        const metric=metricMark(group.getAllChildMarkers().map(marker=>marker.options.building).filter(Boolean));
+        if (metric) { background=metric.color; breakdown=metric.title; }
       }
       const places = group.getChildCount();
       breakdown = [`${count.toLocaleString()} advisors across ${places.toLocaleString()} building${places === 1 ? "" : "s"}`,
@@ -1307,7 +1311,7 @@ function teammateList(rec, selfId, heading){
     return `<li><div class="teammate-info">
         <button type="button" class="teammate" data-teammate="${esc(id)}"
           data-teammate-state="${esc(st || "")}" title="Show ${esc(name)} on the map">${esc(name)}</button>
-        ${status}${role}</div><div class="teammate-actions">${amount}${personActionButton(id, name, false)}</div></li>`;
+        ${status}${role}${relationshipBadge(id)}</div><div class="teammate-actions">${amount}${personActionButton(id, name, false)}</div></li>`;
   });
   const website = rec.u ? `<li><a class="team-website" href="${esc(rec.u)}" target="_blank" rel="noopener">Team website</a></li>` : "";
   return `<details class="teammates">
@@ -1759,7 +1763,7 @@ function contactBlock(p){
     const total = book ? teamBook([p.id])?.total : undefined;
     assetRows.push(contactProductRow(hasTeam ? "Individual" : "With EIC", book || {}, total, note, hedge));
   }
-  assets += ContactActivityView.assets(assetRows, money);
+  assets += ContactActivityView.assets(assetRows, money, true);
 
   // A contact record that names a DIFFERENT firm than the SEC currently files
   // this person under is almost always a move. That is a prospecting signal,
@@ -1833,9 +1837,12 @@ function contactBlock(p){
   return `<div class="contact-panel${unsure ? " contact-panel-review" : ""}">
       <div class="ca-source-row">${owner}${sourceInfo}</div>${title}
       <div class="contact-actions">${rows.join("")}</div>
-      <p class="contact-meta">${c.e ? mailtoLink(c.e, emailConfirmed, p.id) : ""}${c.wd
-          ? ` &middot; ${esc(c.wd)}${c.wx ? esc(" ext. " + c.wx) : ""} <span class="phone-kind">${esc((PHONE_KIND[c.wk] || PHONE_KIND._).tip)}</span>`
-          : ""}${c.cd ? ` &middot; ${esc(c.cd)} mobile` : ""}</p>
+      <div class="desk-contact-lines">
+        ${c.wd ? `<div><svg aria-hidden="true"><use href="#icon-action-call"/></svg>${!unconfirmed && Dial.telHref(p.id,c.w) ? `<a data-contact="work" data-advisor="${esc(p.id)}" href="${esc(Dial.telHref(p.id,c.w+(c.wx?","+c.wx:"")))}">${esc(c.wd)}${c.wx?esc(" ext. "+c.wx):""}</a>` : esc(c.wd)}
+          <small title="${esc((PHONE_KIND[c.wk]||PHONE_KIND._).tip)}">${esc((PHONE_KIND[c.wk]||PHONE_KIND._).label)}</small></div>` : ""}
+        ${c.cd ? `<div><svg aria-hidden="true"><use href="#icon-action-call"/></svg>${esc(c.cd)}<small>Mobile</small></div>` : ""}
+        ${c.e ? `<div><svg aria-hidden="true"><use href="#icon-action-email"/></svg>${mailtoLink(c.e,emailConfirmed,p.id)}</div>` : ""}
+      </div>
       ${assets ? `<div class="contact-assets">${assets}</div>` : ""}${stateClash}${mover}
       ${ContactActivityView.slot}
     </div>`;
@@ -2381,22 +2388,19 @@ function renderDialer(){
           data-dial="mailed" data-crd="${esc(cur.crd)}">&#9993; Email${
             dialPurpose ? " (" + esc(Dial.purposeLabel(dialPurpose)) + ")" : ""}</a>` : ""}
     </div>
-    ${purposeRow("dial", dialPurpose)}
+    <details class="dial-context"><summary>Relationship and activity ${advisorSignals(cur.crd)}</summary><div data-dial-context></div></details>
     <textarea id="dialNote" class="dial-note" rows="2" maxlength="4000"
       placeholder="Notes — saved with the outcome">${esc(note)}</textarea>
-    <!-- A 3x3 grid, matching the field view. Equal cells mean each outcome sits
-         in the same place every time, which is what a hand learns; the wrapping
-         flex row it replaced put buttons in different positions depending on
-         the panel width, and left "Do not call" wherever there happened to be
-         room. Skip spans two cells so the grid closes. -->
     <div class="dial-outcomes">
-      ${Dial.OUTCOMES.filter(o => !o.grave).map(o => `<button type="button" data-dial="outcome"
-        data-outcome="${o.key}">${esc(o.label)}</button>`).join("")}
-      <button type="button" data-dial="outcome" data-outcome="skipped"
-        class="dial-skip span2">Skip, no call made</button>
-      ${Dial.OUTCOMES.filter(o => o.grave).map(o => `<button type="button" data-dial="outcome"
-        data-outcome="${o.key}" class="grave">${esc(o.label)}</button>`).join("")}
+      <button type="button" data-dial="outcome" data-outcome="connected">Connected · Save</button>
+      <button type="button" data-dial="outcome" data-outcome="voicemail">Voicemail</button>
+      <button type="button" data-dial="outcome" data-outcome="attempted">No answer</button>
+      <button type="button" data-dial="outcome" data-outcome="skipped" class="dial-skip">Skip</button>
     </div>
+    <details class="dial-more"><summary>More options</summary>
+      <div class="dial-outcomes">${Dial.OUTCOMES.filter(o=>o.grave || o.key==="wrong-number").map(o=>
+        `<button type="button" data-dial="outcome" data-outcome="${o.key}" class="grave">${esc(o.key==="wrong-number"?"Wrong number":o.label)}</button>`).join("")}</div>
+    </details>
     <div class="dial-foot">
       <span class="dial-next">${nxt ? "Next: " + esc(nxt.name) : "Last one"}</span>
     </div>
@@ -2424,6 +2428,16 @@ function renderDialer(){
 // "Has anyone here already spoken to them?" -- across every user, which is the
 // question a per-browser log could never answer. Fetched after paint; its
 // absence is not an error.
+document.addEventListener("toggle",event=>{
+  if (!event.target.matches?.(".dial-context[open]")) return;
+  const cur=Dial.current(), slot=event.target.querySelector("[data-dial-context]");
+  if (!cur || slot.childElementCount) return;
+  const book=teamBook([cur.crd]);
+  const assets=book ? ContactActivityView.assets([contactProductRow("Individual",book,book.total,"Individual EIC assets")],money,true) : "";
+  slot.innerHTML=assets+ContactActivityView.slot;
+  ContactActivityView.mount(slot.querySelector("[data-contact-activity]"),{crd:cur.crd,name:cur.name,inline:true,historyOnly:true});
+},true);
+
 function loadDialHistory(crd){
   dialHistory = { crd, text: "" };
   Dial.history(crd, 5).then(events => {
@@ -2475,7 +2489,7 @@ async function recordDialOutcome(disposition){
     if (Dial.REQUEUE.has(disposition)) await Dial.requeue(cur.crd);
     else if (!res.removedCurrent) await Dial.advance();
     dialHistory = { crd: "", text: "" };
-    armAutoDial();
+    if (["connected","voicemail","attempted"].includes(disposition)) armAutoDial();
   } catch (err) {
     dialError = /saved/i.test(err.message) ? err.message
                                            : `${err.message} Nothing was saved.`;
@@ -2836,6 +2850,7 @@ function captureAudienceDefinition(){
   }};
 }
 function dynamicAudienceIssue(){
+  if (mapOutreach) return "Save these results as a static list, or clear the outreach window before saving a dynamic list.";
   if (scope === "US") return "Choose a state or sales territory to create a dynamic list.";
   if (lassoPolygon || mapListFilter) return "Clear the lasso or list filter to save these rules as a dynamic list.";
   return "";
@@ -2869,6 +2884,7 @@ async function applyAudienceDefinition(audience){
   selectsBox.closest(".switch").classList.toggle("on", selectsOnly);
   refill(aumSel, f.aum); refill(roleSel, f.roles); reg = f.reg || "all";
   await loadAudienceActivity(f);
+  resetMapOutreach();
   emailScope = audienceActivityScope(f, 'email');
   callScope = audienceActivityScope(f, 'call');
   lastEmailed = f.lastEmailed || "";
@@ -2995,6 +3011,161 @@ function paintAudiencePreview(){
   focusListDialog('[data-lists="audience-back"]');
 }
 
+
+// Separate personal relationship signals from outbound attempts and sends.
+let relationshipData, relationshipPending;
+let listRuns = {};
+let mapOutreach = null, mapOutreachRequest = 0, colorMode = "standard";
+function getRelationships(){
+  if (relationshipPending) return relationshipPending;
+  relationshipPending = Promise.all([Outreach.relationships(),loadActivitySource("email","me")])
+    .then(([data]) => {
+      if (ACTIVITY.email.me.state !== "ready") throw Error("Email history unavailable");
+      relationshipData = Outreach.combine(data,ACTIVITY.email.me.replies);
+      return relationshipData;
+    }).finally(()=>{relationshipPending=null;});
+  return relationshipPending;
+}
+function touchTime(id) { return relationshipData?.touch.get(String(id)) || 0; }
+function shortDate(at) {
+  if (!at) return "—";
+  const date=new Date(at);
+  return date.toLocaleDateString("en-US",{month:"short",day:"numeric",...(date.getFullYear()===new Date().getFullYear()?{}:{year:"numeric"})});
+}
+function relationshipBadge(key){
+  const id=String(key), time=touchTime(id);
+  if (!time) return "";
+  const kind = relationshipData.meeting.get(id)===time ? "Meeting" : relationshipData.reply.get(id)===time ? "Reply" : "Connected";
+  const days=Math.max(0,Math.floor((Date.now()-time)/86400000));
+  const age=days===0?"today":days<14?days+"d":days<60?Math.floor(days/7)+"w":Math.floor(days/30)+"mo";
+  return `<span class="rel-touch" title="My latest recorded interaction · ${shortDate(time)}">${kind} · ${age}</span>`;
+}
+function individualTotal(id){return ACT_ASSETS?.accounts ? teamBook([id])?.total || 0 : 0;}
+function advisorSignals(id){
+  const value=individualTotal(id), c=contactFor(id);
+  return [c?.o ? `<span class="rel-owner">${esc(c.o)}</span>` : "",
+    value ? `<span class="rel-assets">${esc(money(value))}</span>` : "",
+    relationshipBadge(id)].join("");
+}
+function runPreview(entry) {
+  const runs = !listWorkspace && entry.type==="list" && listRuns[entry.id];
+  if (!runs) return "";
+  return '<small class="run-preview">'+["call","email"].map(kind=>{
+    const r=runs[kind];
+    if (!r) return "";
+    const full=r.total>0 && r.count===r.total;
+    return `<span class="${full?"run-full":""}" title="${full?"Full":"Partial"} · Original list size">${kind==="call"?"Call":"Email"} · ${shortDate(r.at)} · ${r.count}/${r.total}</span>`;
+  }).join("")+"</small>";
+}
+function historyControls(prefix,opts={}) {
+  const kind=opts.kind||"all";
+  return `<div class="outreach-controls" id="${prefix}Controls">
+    <select aria-label="Outreach filter" id="${prefix}Kind">${Object.entries(Outreach.names).map(([key,label])=>
+      `<option value="${key}"${kind===key?" selected":""}>${key==="all"?"All contacts":label}</option>`).join("")}</select>
+    <select aria-label="Whose outreach" id="${prefix}Scope"${Outreach.personal(kind)?" disabled":""}><option value="me">Me</option><option value="team"${opts.scope==="team"?" selected":""}>Team</option></select>
+    <select aria-label="Outreach period" id="${prefix}Days">${Outreach.ranges(opts.days || 30)}</select>
+    <small>Recorded activity only · Coverage varies by mailbox. Interactions include replies, connected calls and meetings.</small>
+    <small role="status" id="${prefix}Status"></small></div>`;
+}
+function matchesOutreach(filter,id) {
+  return !filter || filter.kind==="all" || !!filter.dates && !Outreach.recent(filter.dates,id,filter.days,filter.now);
+}
+document.addEventListener("change",async e=>{
+  const parent=e.target.closest(".outreach-controls");
+  if (!parent) return;
+  const [kind,scopeSelect,period]=parent.querySelectorAll("select");
+  scopeSelect.disabled=Outreach.personal(kind.value);
+  if (scopeSelect.disabled) scopeSelect.value="me";
+  const options={kind:kind.value,days:Number(period.value),scope:scopeSelect.value,now:Date.now()};
+  const isMap=parent.id==="geoControls";
+  const detail=listDetail;
+  const request=isMap ? ++mapOutreachRequest : 0;
+  if (!isMap) {
+    if (!detail) return;
+    detail.outreach=options;
+    detail.scroll=0;
+    detail.selected.clear();
+    paintListMemberRows();
+  }
+  const status=parent.querySelector('[role="status"]');
+  status.textContent=options.kind==="all"?"":"Checking activity…";
+  try {
+    if (options.kind!=="all") options.dates=await Outreach.load(options.kind,options.scope);
+    if (!parent.isConnected) return;
+    if (isMap) {
+      if (request!==mapOutreachRequest) return;
+      mapOutreach=options.kind==="all"?null:options;
+      activityOptionCache.clear();
+      status.textContent="";
+      redraw();
+      refreshActiveFilters();
+    } else if (listDetail===detail && detail.outreach===options) {
+      status.textContent="";
+      paintListMemberRows();
+    }
+  } catch {
+    if (isMap && request===mapOutreachRequest) {
+      resetMapOutreach();
+      redraw();
+      status.textContent="History unavailable. Outreach filter cleared.";
+    } else if (!isMap && detail?.outreach===options) status.textContent="History unavailable. Change filter to retry.";
+  }
+});
+function resetMapOutreach(){
+  ++mapOutreachRequest;
+  mapOutreach=null;
+  const kind=document.getElementById("geoKind");
+  if (kind) {
+    kind.value="all";
+    document.getElementById("geoScope").disabled=false;
+    document.getElementById("geoStatus").textContent="";
+  }
+  activityOptionCache.clear();
+}
+function listDates(id) {
+  const key=String(id);
+  return [ACTIVITY.call.me.rows.get(key),ACTIVITY.email.me.rows.get(key),ACTIVITY.email.me.replies.get(key)];
+}
+function listDatesMarkup(id) {
+  const labels=["Last call","Last email","Last reply"];
+  return listDates(id).map((time,i)=>`<span title="My ${labels[i].toLowerCase()}${time?"":" · Not observed or unavailable"}">${shortDate(time)}</span>`).join("");
+}
+function memberPreview(detail){
+  const id=detail?.expandedMember;
+  if (!id || !listsBack) return;
+  const trigger=[...listsBack.querySelectorAll('[data-lists="preview"]')].find(el=>el.dataset.id===id);
+  if (!trigger) return;
+  const it=detail.items.find(row=>String(row.crd)===id);
+  const host=document.createElement("li");
+  host.className="member-preview";
+  trigger.closest("li").after(host);
+  const c=contactFor(id), act=ActAddresses.current(id);
+  const team=c && (teamFor(c)||practiceFor(c));
+  const assets=[];
+  if (team?.m?.length>1){
+    const total=teamBook([id,...team.m.map(m=>m[0])]);
+    if (total) assets.push(contactProductRow("Team",total,total.total,"Shared accounts counted once"));
+  }
+  const own=teamBook([id]);
+  if (own || assets.length) assets.push(contactProductRow("Individual",own||{},own?.total,
+    own ? own.accounts+" accounts"+(bookFor(id)?.t==="high"?" · Inferred economic link":""):"No recorded accounts"));
+  host.innerHTML=`<button type="button" class="ask-btn" data-lists="member" data-id="${esc(id)}">Open advisor ›</button>
+    ${team?.n ? "<p>"+esc(team.n)+"</p>" : ""}
+    ${ContactActivityView.assets(assets,money,true)}${ContactActivityView.slot}`;
+  ContactActivityView.mount(host.querySelector("[data-contact-activity]"),{crd:id,name:it.name,inline:true,historyOnly:true,
+    email:c?.e||act?.email||""});
+}
+function memberQuickActions(it,owner) {
+  if (owner) return "";
+  const contact=contactFor(it.crd);
+  const current=ActAddresses.isContactKey(it.crd) ? ActAddresses.current(it.crd) : null;
+  if (!contact && !current) return "";
+  const row=current ? ActAddresses.snapshot(current) : {phone:contact.t!=="review" && contact.w, email:Dial.tierCanEmail(contact.t,contact.src) && contact.e};
+  const id=esc(it.crd);
+  return `<span class="member-quick">${row.phone && !Dial.isDnc(id) ? listAction("Call","one-call",`aria-label="Call ${esc(it.name)}" title="Call" data-id="${id}"`,""):""}${row.email ? listAction("Email","one-email",`aria-label="Email ${esc(it.name)}" title="Email" data-id="${id}"`,""):""}</span>`;
+}
+
+installMapControls();
 let listsBack = null;
 let listsReturnFocus = null;
 let listImport = null;
@@ -3129,6 +3300,15 @@ function mountListWorkspace(){
 async function openListManager(){
   if (listsBack) return;
   const panel = mountListWorkspace();
+  listRuns={};
+  fetch("/api/log?list_outreach=1",{cache:"no-store"}).then(r=>r.ok?r.json():{}).then(data=>{
+    if (listsBack!==panel) return;
+    listRuns=data.lists||{};
+    if (!listDetail) paintListDirectoryRows();
+  }).catch(()=>{});
+  Promise.allSettled([loadActivitySource("call","me"),getRelationships(),loadContacts()]).then(()=>{
+    if (listsBack===panel && listDetail) { captureListScroll(); paintListMemberRows(); }
+  });
   listDirectory.loading = true;
   paintListManager();
   focusListDialog(listDetail || audiencePreview ? 'h3' : '#listDirectorySearch');
@@ -3198,21 +3378,39 @@ function paintListMemberRows(){
   if (!listDetail || !listsBack) return;
   const { items, query, order, selected, smart } = listDetail;
   const key = query.toLowerCase().trim();
-  const rows = items.filter(item => !key || [item.name, item.firm, item.city, item.state]
-    .some(value => String(value || "").toLowerCase().includes(key)));
+  const rows = items.filter(item => matchesOutreach(listDetail.outreach,item.crd) && (!key || [item.name, item.firm, item.city, item.state]
+    .some(value => String(value || "").toLowerCase().includes(key))));
+  const scores = new Map();
+  if (["assets","touch","call","email","reply"].includes(order)){
+    for (const it of rows) scores.set(it,order==="assets" ? individualTotal(it.crd) : order==="touch" ? touchTime(it.crd)
+      : listDates(it.crd)[["call","email","reply"].indexOf(order)] || 0);
+    rows.sort((a,b)=>scores.get(b)-scores.get(a));
+  }
+  listDetail.shown=rows;
+  const subset=!!key || listDetail.outreach?.kind && listDetail.outreach.kind!=="all";
+  const bar=listsBack.querySelector(".list-member-actions");
+  bar.setAttribute("aria-label",subset?"Shown contacts":"Whole list");
+  bar.querySelector(".list-action-scope").textContent=subset ? rows.length+" shown" : "Whole list";
+  for (const button of bar.querySelectorAll("[data-lists]")){
+    button.dataset.original ||= button.dataset.lists;
+    button.dataset.lists=subset ? button.dataset.original+"-shown" : button.dataset.original;
+    button.disabled=!rows.length;
+  }
   if (order === "name") rows.sort((a,b) => (a.name || "").localeCompare(b.name || ""));
   if (order === "firm") rows.sort((a,b) => (a.firm || "").localeCompare(b.firm || "")
     || (a.name || "").localeCompare(b.name || ""));
   const body = listsBack.querySelector(".list-scroll");
-  body.innerHTML = rows.length ? `<ul class="lists-ul">${rows.map(it =>
-    `<li class="lists-row list-member-row">
+  body.innerHTML = rows.length ? `<ul class="lists-ul">${listExpanded ? '<li class="review-columns"><b>Advisor</b><span>My last call</span><span>Last email</span><span>Last reply</span><span></span></li>' : ""}${rows.map(it =>
+    `<li class="lists-row list-member-row${listExpanded?" member-wide":""}">
       ${smart ? "" : `<input type="checkbox" data-list-member-select="${esc(it.crd)}"
         aria-label="Select ${esc(it.name || it.crd)}"${selected.has(String(it.crd)) ? " checked" : ""}>`}
-      <button type="button" class="list-open" data-lists="member" data-id="${esc(it.crd)}">
-        <b>${esc(it.name || "Unnamed")}</b>
+      <button type="button" class="list-open" data-lists="preview" aria-expanded="${listDetail.expandedMember===String(it.crd)}" data-id="${esc(it.crd)}">
+        <b>${esc(it.name || "Unnamed")}</b><span class="advisor-signals">${advisorSignals(it.crd)}</span>
         <small>${esc([it.firm, [it.city,it.state].filter(Boolean).join(", ")].filter(Boolean).join(" · "))}</small>
-      </button></li>`).join("")}</ul>`
+      </button>${listExpanded ? listDatesMarkup(it.crd) : ""}${memberQuickActions(it,listWorkspace)}
+      </li>`).join("")}</ul>`
     : `<p class="lists-none">${items.length ? "No members match your search." : "This list has no members yet."}</p>`;
+  memberPreview(listDetail);
   body.scrollTop = listDetail.scroll;
   paintListSelection();
 }
@@ -3289,8 +3487,10 @@ function paintListEdit(){
       <select id="listMemberSort" class="ask-name" aria-label="Sort members">
         <option value="saved">List order</option><option value="name"${d.order === "name" ? " selected" : ""}>Name</option>
         <option value="firm"${d.order === "firm" ? " selected" : ""}>Firm</option>
+        ${[["assets","EIC assets"],["touch","Last interaction"],["call","Last call"],["email","Last email"],["reply","Last reply"]].map(([v,text])=>`<option value="${v}"${d.order===v?" selected":""}>${text}</option>`).join("")}
       </select>
     </div>
+    ${historyControls("members",d.outreach)}
     ${d.smart ? "" : `<div class="list-toolbar list-selection">
       <label class="list-select-shown"><input type="checkbox" id="listSelectShown"><span data-select-shown-label></span></label>
       <span data-list-selection role="status"></span></div>
@@ -3313,6 +3513,12 @@ async function selectSavedList(id){
   const saved = await Dial.readList(id, owner?.id);
   if (!listsBack || request !== listSelectionRequest || owner !== listWorkspace?.owner) return;
   listDetail = { ...saved, query:"", order:"saved", selected:new Set(), scroll:0 };
+  if (saved.items.some(it=>ActAddresses.isContactKey(it.crd))) {
+    const detail=listDetail;
+    ActAddresses.loadListContacts(saved.items).then(()=>{
+      if (listsBack && listDetail===detail) {captureListScroll();paintListMemberRows();}
+    }).catch(()=>{});
+  }
   listDirectory.selected = { type:"list", id:saved.id };
   audiencePreview = null;
   paintListEdit();
@@ -3730,7 +3936,7 @@ function paintListDirectoryRows(){
       return `<li class="lists-row">
         <button type="button" class="list-open" data-lists="${entry.action}" data-id="${esc(entry.id)}"${browsed ? ' aria-current="true"' : ""}>
           <span class="list-entry-title"><b>${esc(entry.name)}</b>${listUsageBadges(entry.type, entry.id)}</span>
-          <small>${labels[entry.type]}${entry.subtitle ? ` · ${esc(entry.subtitle)}` : ""}</small>
+          <small>${labels[entry.type]}${entry.subtitle ? ` · ${esc(entry.subtitle)}` : ""}</small>${runPreview(entry)}
         </button></li>`;
     }).join("")}</ul>` : listDirectory.loading ? "" : `<p class="lists-none">${search
       ? "No lists match your search." : "No lists in this view."}</p>`);
@@ -3774,6 +3980,7 @@ document.addEventListener("input", e => {
     listDirectory.scroll = 0;
     paintListDirectoryRows();
   } else if (e.target.id === "listMemberSearch" && listDetail) {
+    listDetail.selected.clear();
     listDetail.query = e.target.value;
     listDetail.scroll = 0;
     paintListMemberRows();
@@ -3841,6 +4048,48 @@ document.addEventListener("click", async e => {
       listDirectory.selected = { type:"smart", id:kind };
       paintListEdit();
       return focusListDialog("#listsWorkspaceTitle");
+    }
+    if (detail && (act.endsWith("-shown") || act==="one-call" || act==="one-email")) {
+      const one=act.startsWith("one-");
+      const ids=detail.shown.filter(it=>!one || String(it.crd)===id).map(it=>String(it.crd));
+      if (!ids.length) return;
+      const saved=detail.smart?detail:await Dial.readList(detail.id,owner?.id);
+      if (listDetail!==detail || owner!==listWorkspace?.owner) return;
+      const lookup=new Map(saved.items.map(it=>[String(it.crd),it]));
+      const items=ids.map(key=>lookup.get(key));
+      if (items.some(it=>!it)) throw Error("List changed. Reopen and check the contacts.");
+      const subset=detail.smart?{items}:{...saved,count:saved.items.length,items};
+      if (act==="email-shown" || act==="one-email") return await emailSavedList(subset,owner);
+      if (act==="export-shown"){
+        if (!await loadContacts()) throw Error("Contact details unavailable.");
+        await ActAddresses.loadListContacts(items);
+        return exportContactList(detail.name+" · shown",items);
+      }
+      if (act==="filter-map-shown") return await filterMapByList(detail.id,owner?.id,{...detail,items,name:detail.name+" · shown"});
+      if (owner) return;
+      await dialReady;
+      const fresh=await loadActionContacts(ids,items);
+      if (one) {
+        const row=fresh.items[0];
+        const href=row.phone && !row.unconfirmed && !Dial.isDnc(row.crd) && Dial.routeStatus(row).ok && Dial.telHref(row.crd,row.phone,row);
+        if (!href) throw Error("No approved phone route. Check the advisor details.");
+        if (confirm("Call "+row.name+" at "+row.phone+"?")) window.location.href=href;
+        return;
+      }
+      if (!await Dial.confirmCallSwitch()) return;
+      return await startListFromContacts(fresh.items,detail.name.slice(0,55)+" · "+items.length+" shown");
+    }
+    if (act==="preview" && detail) {
+      const top=b.getBoundingClientRect().top;
+      captureListScroll();
+      detail.expandedMember=detail.expandedMember===id?null:id;
+      paintListMemberRows();
+      const next=[...listsBack.querySelectorAll('[data-lists="preview"]')].find(el=>el.dataset.id===id);
+      if (next) {
+        listsBack.querySelector(".list-scroll").scrollTop+=next.getBoundingClientRect().top-top;
+        next.focus({preventScroll:true});
+      }
+      return;
     }
     if (act === "member" && detail) return await openListMember(id, detail);
     if (detail?.selected.size && ["call-selected","email-selected","add-selected"].includes(act)) {
@@ -5700,6 +5949,7 @@ function runBackgroundLoads(){
     .then(() => {
       if (signal.aborted || pendingScope)
         throw new DOMException("Superseded", "AbortError");
+      getRelationships().then(()=>{ if (scope!=="US") refreshLocationRoster(); }).catch(()=>{});
       return PERF.time("data:activityFilters", () => loadActivityFilters(signal));
     })
     .catch(err => { if (!err || err.name !== "AbortError") console.error(err); })
@@ -6446,6 +6696,13 @@ function applyScopeUI(){
     el.classList.toggle("filters-disabled", national);
     el.querySelectorAll("input,button,select").forEach(c => { c.disabled = national; });
   });
+  if (national) {
+    colorMode="standard";
+    document.getElementById("mapColor").value=colorMode;
+    paintColorLegend();
+    resetMapOutreach();
+    document.getElementById("geoScope").disabled=true;
+  } else if(document.getElementById("geoScope")) document.getElementById("geoScope").disabled=Outreach.personal(document.getElementById("geoKind").value);
   const advNote = document.getElementById("advisorFilterNote");
   if (advNote) advNote.hidden = !national;
   document.querySelectorAll("[data-national-only]").forEach(el => { el.hidden = !national; });
@@ -7196,6 +7453,7 @@ function passesTargeting(p){
   return passesRaum(p);                           // unknown RAUM drops out when bounded
 }
 function passesBase(p, skipActivity=null){
+  if (mapOutreach && !matchesOutreach(mapOutreach,p.id)) return false;
   if (mapListFilter && !mapListFilter.ids.has(String(p.id))) return false;
   // Exclusion belongs HERE, not in passesFilters: the firm list, the KPI counts
   // and the markers are all built from passesBase, so an excluded firm put only
@@ -7636,6 +7894,128 @@ function mixTooltip(mix){
     .join(" · ");
 }
 
+
+// Color encodes the combined value of a building or cluster; labels remain headcounts.
+const metricBands = {
+  assets:[1e6,5e6,25e6],
+  opportunity:[1e8,1e9,1e10],
+  touch:[30,90,180]
+};
+const metricColors=["#346e85","#31589c","#553895","#321453"];
+const ageColors=["#076558","#336080","#765117","#943c38"];
+function metricMark(buildings){
+  if (colorMode==="standard") return null;
+  const ids=new Set();
+  for (const b of buildings) for (const id of b.ids) ids.add(String(id));
+  let value, title;
+  if (colorMode==="opportunity"){
+    const firms=new Map();
+    for (const b of buildings) for (const [key,firm] of b.firms){
+      if (!firms.has(key)) firms.set(key,new Set());
+      for (const id of firm.ids) firms.get(key).add(id);
+    }
+    for (const [key,people] of firms) {
+      const amount=relevantAumForFirm(key,people.size);
+      if (amount!=null) value=(value||0)+amount;
+    }
+    title=value==null?"Opportunity unavailable":"Estimated opportunity · "+fmtMoney(value);
+  } else if (colorMode==="assets"){
+    value=teamBook([...ids])?.total;
+    title=value?"EIC assets · "+money(value):"No recorded EIC assets";
+  } else {
+    let latest=0;
+    for (const id of ids) latest=Math.max(latest,touchTime(id));
+    value=latest ? Math.max(0,(Date.now()-latest)/86400000) : null;
+    title=latest ? "My latest interaction · "+shortDate(latest) : "No observed interaction";
+  }
+  const colors=colorMode==="touch"?ageColors:metricColors;
+  const band=metricBands[colorMode].filter(edge=>value>=edge).length;
+  return {title,color:value==null?"#56616b":colors[band]};
+}
+function paintColorLegend(){
+  const legend=document.getElementById("mapLegend");
+  if (!legend) return;
+  const age=colorMode==="touch";
+  const labels=age?["<30d","30–89d","90–179d","180d+"]:colorMode==="assets"?["<$1M","$1M+","$5M+","$25M+"]:["<$100M","$100M+","$1B+","$10B+"];
+  legend.innerHTML=colorMode==="standard"?"":labels.concat("No data").map((label,i)=>
+    `<span><i style="background:${(age?ageColors:metricColors)[i]||"#56616b"}"></i>${esc(label)}</span>`).join("")+
+    `<small>${age?"Most recent personal interaction at each location":"Combined value per location"} · Numbers show advisor placements</small>`;
+}
+async function populationSummary(){
+  const dialog=document.getElementById("populationSummary");
+  if (dialog.open) return;
+  const target=dialog.querySelector("div");
+  dialog.showModal();
+  if (scope==="US"){
+    resolveDeferredInfo(document.getElementById("countHelp"));
+    target.textContent=document.getElementById("countHelp").textContent+" Choose a state or territory for individual coverage.";
+    return;
+  }
+  const features=visibleFeatures().filter(f=>!selectedFirms.length || passesFilters(f.properties));
+  const ids=new Set(features.map(f=>String(f.properties.id)));
+  const extras=visibleListActContacts();
+  target.textContent="Checking coverage…";
+  const results=await Promise.allSettled([loadContacts(),getRelationships(),dialReady]);
+  if (!dialog.open) return;
+  const counts={assets:0,phone:0,email:0,quiet:0,act:0};
+  for (const id of ids){
+    const c=contactFor(id);
+    if (bookFor(id)) counts.assets++;
+    if (c?.aid) counts.act++;
+    if (c) {
+      const route={identityApproved:["confirmed","high"].includes(c.t),contactRouteVersion:DATA_VERSION,
+        phone:c.w || "",email:c.e || "",emailConfirmed:Dial.tierCanEmail(c.t,c.src),contactTier:c.t,contactSource:c.src,
+        emailEligibilityKnown:true,emailTierKey:Dial.emailTierKey(),crd:id};
+      if (!Dial.isDnc(id) && Dial.routeStatus(route).ok) counts.phone++;
+      if (Dial.emailRouteStatus(route).ok) counts.email++;
+    }
+    if (relationshipData && !Outreach.recent(relationshipData.touch,id,90)) counts.quiet++;
+  }
+  const known=CONTACTS_READY && CONTACTS;
+  const lines=[["Mapped advisors",ids.size],["Confirmed ACT! link",known?counts.act:null],["With EIC assets",ACT_ASSETS?counts.assets:null],
+    ["Callable in queue",known && Dial.state.ready?counts.phone:null],["Eligible for email review",known && Dial.state.ready?counts.email:null],
+    ["No observed interaction with me · 90 days",results[1].status==="fulfilled"?counts.quiet:null],
+    ["Additional ACT!-only pins",extras.length]];
+  target.innerHTML=lines.map(([label,n])=>`<p>${label}<b>${n==null?"—":n.toLocaleString()}</b></p>`).join("")+
+    "<small>Snapshot of this view. Recorded activity may be incomplete. Phone and email availability are checked again before outreach.</small>";
+}
+function installMapControls(){
+  function group(label,key,rows) {
+    const box=document.createElement("details");
+    box.className="filter-group";
+    box.open=key!=="sales";
+    box.innerHTML=`<summary>${label}<span data-filter-count="${key}"></span></summary>`;
+    rows[0].before(box);
+    box.append(...rows);
+    return box;
+  }
+  const get=id=>document.getElementById(id);
+  const row=id=>get(id).closest(".filter-row");
+  group("Firm size","firm",[row("clearTargeting"),get("aumBands")]);
+  group("Advisors and rankings","people",[get("rankedOnly").closest(".filter-switch-grid"),row("regToggle"),row("joinedFirm")]);
+  group("EIC relationships","relationship",[row("roleToggle"),row("assetProductToggle"),get("assetFilterStatus")]);
+  const sales=group("Sales activity","sales",[row("lastEmailed"),row("lastCalled")]);
+  sales.querySelector("summary").insertAdjacentHTML("afterend",'<div id="geoOutreach"></div>');
+  sales.insertAdjacentHTML("afterend",'<div class="filter-row"><label class="label" for="mapColor">Map color</label><select id="mapColor" class="filter-select"><option value="standard">Standard</option><option value="assets">EIC assets</option><option value="opportunity">Opportunity</option><option value="touch">My latest interaction</option></select></div><div id="mapLegend"></div>');
+  document.getElementById("geoOutreach").innerHTML=historyControls("geo");
+  const select=document.getElementById("mapColor");
+  select.onchange=async()=>{
+    const mode=select.value;
+    try{
+      if (mode==="touch") await getRelationships();
+      if (mode==="assets" && !ACT_ASSETS) await loadRegionalSupport();
+      if (mode==="assets" && !ACT_ASSETS) throw Error();
+      if (select.value!==mode || scope==="US") return;
+      colorMode=mode;
+      paintColorLegend();
+      redraw();
+    } catch {select.value=colorMode;showNotice("Color data unavailable. Try again.");}
+  };
+  const trigger=document.querySelector(".stat-advisors");
+  trigger.onclick=populationSummary;
+  trigger.onkeydown=e=>{if (["Enter"," "].includes(e.key)){e.preventDefault();populationSummary();}};
+}
+
 function buildingBackground(b, diameter){
   if (!selectedFirms.length) return mapAccent();
   return mixBackground(firmMix([b]), diameter == null ? 999 : diameter);
@@ -7647,13 +8027,14 @@ function buildingMarker(b){
   const multi = b.firms.size > 1 ? ` <i class="office-multi" title="${b.firms.size} firms here"></i>` : "";
   const unsure = b.uncertain / Math.max(1, b.ids.size);
   // a 60px pie cannot be read precisely at any split, so the numbers travel too
-  const breakdown = selectedFirms.length ? mixTooltip(firmMix([b])) : "";
+  const metric = metricMark([b]);
+  const breakdown = metric?.title || (selectedFirms.length ? mixTooltip(firmMix([b])) : "");
   const mk = L.marker([b.lat, b.lon], {
     icon: L.divIcon({
       className: "office-wrap",
       html: `<div class="office${unsure > 0.5 ? " office-unsure" : ""}" ` +
             `title="${esc(breakdown || (unsure > 0.5 ? `${b.uncertain} of ${n} filed here have an employment record elsewhere` : ""))}" ` +
-            `style="width:${d}px;height:${d}px;background:${buildingBackground(b, d)};` +
+            `style="width:${d}px;height:${d}px;background:${metric?.color || buildingBackground(b, d)};` +
             `font-size:${markFont(d, n.toLocaleString())}px">${n.toLocaleString()}${multi}</div>`,
       iconSize: [d, d], iconAnchor: [d / 2, d / 2],
     }),
@@ -8800,6 +9181,7 @@ function refreshActiveFilters(){
   if (scope !== "US"){
     if (roleSel.size) add(`People: ${[...roleSel].map(kind => ROLE_FILTER_LABELS[kind]).join(", ")}`, "roles");
     if (reg !== "all") add(reg === "dual" ? "Dually registered" : "RIA-only", "reg");
+    if (mapOutreach) add(`${Outreach.names[mapOutreach.kind]} · ${mapOutreach.scope==="me"?"Me":"Team"} · ${mapOutreach.days}d`,"outreach");
     if (lastEmailed) add(`Last emailed${emailScope === "team" ? " (team)" : ""}: ${ACTIVITY_FILTER_LABELS[lastEmailed]}`, "lastEmailed");
     if (lastCalled) add(`Last called${callScope === "team" ? " (team)" : ""}: ${ACTIVITY_FILTER_LABELS[lastCalled]}`, "lastCalled");
     if (joinedFirm) add(`Joined firm: ${JOINED_FILTER_LABELS[joinedFirm]}`, "joinedFirm");
@@ -8824,6 +9206,11 @@ function refreshActiveFilters(){
   }
   if (excludedFirms.size)
     add(`${excludedFirms.size} firm${excludedFirms.size === 1 ? "" : "s"} excluded`, "excluded");
+  const tally={firm:aumSel.size,people:[rankedOnly,ownerOnly,contactableOnly,reg!=="all",joinedFirm].filter(Boolean).length,
+    relationship:roleSel.size+Number(assetsOnly),sales:[mapOutreach,lastCalled,lastEmailed].filter(Boolean).length};
+  for (const node of document.querySelectorAll("[data-filter-count]")){
+    const n=tally[node.dataset.filterCount]; node.textContent=n?" ("+n+")":"";
+  }
   const wrap = document.getElementById("activeFilters");
   wrap.innerHTML = items.length
     ? items.map(item => `<button class="filter-chip" data-clear-filter="${item.key}">${esc(item.label)}</button>`).join("")
@@ -8845,6 +9232,7 @@ function syncFilterButtons(){
 }
 
 function resetAllFilters(){
+  resetMapOutreach();
   mapListFilter = null;
   reg = "all"; roleSel.clear(); lastEmailed = ""; lastCalled = ""; joinedFirm = "";
   emailScope = "me"; callScope = "me"; activityOptionCache.clear();
@@ -8880,6 +9268,7 @@ document.getElementById("activeFilters").addEventListener("click", e => {
   if (key === "raum"){ aumSel.clear(); syncTargetingUI(); }
   if (key === "roles") roleSel.clear();
   if (key === "reg") reg = "all";
+  if (key === "outreach") resetMapOutreach();
   if (key === "lastEmailed") lastEmailed = "";
   if (key === "lastCalled") lastCalled = "";
   if (key === "joinedFirm") joinedFirm = "";
@@ -8903,7 +9292,7 @@ function joinLabels(labels){
 
 function captureAdvisorFilters(){
   return {
-    selectedFirms:[...selectedFirms], selectsOnly,
+    selectedFirms:[...selectedFirms], selectsOnly, mapOutreach,
     aum:[...aumSel], roles:[...roleSel], reg, lastEmailed, lastCalled, joinedFirm,
     emailScope, callScope, ownerOnly, rankedOnly, excluded:[...excludedFirms],
     contactableOnly, assetsOnly, assetProducts:[...assetProducts],
@@ -8920,6 +9309,9 @@ function restoreAdvisorFilters(saved){
   refill(aumSel, saved.aum);
   refill(roleSel, saved.roles);
   reg = saved.reg;
+  resetMapOutreach();
+  mapOutreach=saved.mapOutreach || null;
+  document.getElementById("geoOutreach").innerHTML=historyControls("geo",mapOutreach||{});
   lastEmailed = saved.lastEmailed || "";
   lastCalled = saved.lastCalled || "";
   emailScope = saved.emailScope === "team" ? "team" : "me";
@@ -8964,6 +9356,7 @@ function relaxFiltersForAdvisor(features, advisorName, announce=true){
   const passesReg = p => reg === "all" || (reg === "dual" ? p.d === 1 : p.d === 0);
   if (roleSel.size && !props.some(passesRole)){ roleSel.clear(); add("the people-label filter"); }
   if (reg !== "all" && !props.some(passesReg)){ reg = "all"; add("the registration filter"); }
+  if (mapOutreach && !props.some(p=>matchesOutreach(mapOutreach,p.id))) {resetMapOutreach();add("the outreach filter");}
   if (lastEmailed && !props.some(passesLastEmailed)){ lastEmailed = ""; add("the last-emailed filter"); }
   if (lastCalled && !props.some(passesLastCalled)){ lastCalled = ""; add("the last-called filter"); }
   if (joinedFirm && !props.some(passesJoinedFirm)){ joinedFirm = ""; add("the joined-firm filter"); }
@@ -9484,7 +9877,7 @@ function renderNationalSearch(){
       const outside = currentTerritory && territory !== currentTerritory
         ? " · outside current territory" : "";
       const shownName = advisorDisplayName(row[0], row[1]);
-      return `<div class="ares-person"><button type="button" class="ares" data-national-advisor="${i}"><span class="an">${esc(shownName)}</span>` +
+      return `<div class="ares-person"><button type="button" class="ares" data-national-advisor="${i}"><span class="an">${esc(shownName)}</span><span class="advisor-signals">${advisorSignals(row[0])}</span>` +
         `<span class="af">${esc(searchFirm(row[2]))} · CRD ${esc(row[0])}` +
         `${row[6] ? ` · filed as ${esc(row[6])}` : ""}</span>` +
         `<span class="ac">${esc(searchCity(row[4]))}, ${esc(row[3])} · ${esc(territory)}${outside}${row[5].includes("|") ? ` · also ${esc(row[5].split("|").filter(s => s !== row[3]).join(", "))}` : ""}</span></button>`
@@ -9638,7 +10031,7 @@ function locationRosterSections(rows, sort, prioritize){
 function hasLocationFilters(location){
   return !!(selectedFirms.length || excludedFirms.size || lassoPolygon || mapListFilter
     || AUM_BOUNDS.length || selectsOnly || roleSel.size || reg !== "all" || ownerOnly
-    || lastEmailed || lastCalled || joinedFirm || contactableOnly || assetsOnly || rankedOnly
+    || mapOutreach || lastEmailed || lastCalled || joinedFirm || contactableOnly || assetsOnly || rankedOnly
     || (continentalOnly && location.feats.some(f => !passesContinental(f.properties))));
 }
 
@@ -9705,7 +10098,7 @@ function renderLocationAdvisor(row, entry, muted, showFirm){
       <div class="rn"><button type="button" class="roster-name" title="${esc(name)}">${esc(name)}</button>
         <span class="roster-marks">${flag}<span class="roster-act ${act}" title="${actLabel}" aria-label="${actLabel}" role="img">ACT!</span>
           ${contactDots(id, false)}${rosterActivityMarks(id)}${flagGlyphs(id)}</span>
-        <span class="roster-badges">${owner}${address}${barronsTag(id, true)}${forbesTag(id, true)}</span>
+        <span class="roster-badges">${advisorSignals(id)}${owner}${address}${barronsTag(id, true)}${forbesTag(id, true)}</span>
       </div>
       <div class="rm" title="${esc(secondary)}">${esc(secondary)}</div>
     </div>
@@ -10055,7 +10448,8 @@ function openAdvisorDetails(f, detailPush=true){
     ${barronsLine}
     ${forbesLine}
     ${roleLine}
-    ${at ? `<section class="profile-section"><h3>Location</h3><div class="detail-list">
+    ${at ? `<section class="profile-section"><h3>Location</h3>
+      <a class="desk-directions" target="_blank" rel="noopener noreferrer"><span data-field-working-address>${esc([p.a,p.c,p._state,p.z].filter(Boolean).join(", "))}</span> ↗</a><div class="detail-list">
       <button type="button" class="detail-row" data-a="${at.i}"><span class="detail-row-main"><b>${esc(p.a || "Filed office")}</b>
         <small>${esc([p.c, p.z].filter(Boolean).join(" "))} · ${at.ids.size.toLocaleString()} advisor${at.ids.size === 1 ? "" : "s"} at this address</small></span><span class="detail-chevron">›</span></button>
       ${bl ? `<button type="button" class="detail-row" data-a="${bl.i}" data-bldg="1"><span class="detail-row-main"><b>Whole building</b>
@@ -10087,10 +10481,17 @@ function openAdvisorDetails(f, detailPush=true){
       </div>
     </section>`;
   selectBuilding(buildingForRecord(at));
+  const directions=document.querySelector("#firmOverviewBody .desk-directions");
+  if (directions) {
+    const label=directions.querySelector("span");
+    const update=()=>{directions.href="https://www.google.com/maps/dir/?api=1&destination="+encodeURIComponent(label.textContent);};
+    new MutationObserver(update).observe(label,{childList:true});
+    update();
+  }
   const activity = document.querySelector("#firmOverviewBody [data-contact-activity]");
   const contact = contactFor(p.id);
   const activityTeam = teamFor(contact) || practiceFor(contact);
-  ContactActivityView.mount(activity, { crd:p.id, name:contact?.n || p.n, email:contact?.e,
+  ContactActivityView.mount(activity, { inline:true, crd:p.id, name:contact?.n || p.n, email:contact?.e,
     usedName:contact?.sal, phone:contact?.wd || contact?.w || contact?.cd, teamName:activityTeam?.n,
     team:(activityTeam?.m || []).filter(([id]) => String(id) !== String(p.id)).map(([id]) => {
       const mate = contactFor(id);

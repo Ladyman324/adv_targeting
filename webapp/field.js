@@ -350,6 +350,12 @@ function loadTouches() {
     for (const detail of document.querySelectorAll(".advisor-rows .field-advisor-detail"))
       detail.parentElement.querySelector("[data-touch]").innerHTML = touchBadge(detail.dataset.crd);
   }
+  Outreach.relationships().then(data => {
+    for (const [kind,source] of [["meeting",data.meeting],["call",data.connected]])
+      for (const [id,time] of source) rememberTouch(id,new Date(time).toISOString(),kind);
+    drawTouches();
+    if (listsOpen && fieldList && memberSort === "touch") renderFieldMemberRows();
+  }).catch(()=>{});
   fetch("/api/log?mine=1&limit=100", {cache:"no-store"}).then(response => response.ok ? response.json() : {}).then(data => {
     for (const row of data.events || []) {
       if (row.disposition === "connected") rememberTouch(row.crd, row.at, "call");
@@ -1504,7 +1510,20 @@ function reportFieldListError(error){
 }
 let memberSort = "list", memberFilter = "all";
 let memberObserver;
-let memberVisits = {};
+let memberVisits = {}, memberDays = 30, memberScope = "me", memberRequest = 0;
+let shownMembers = [];
+function fieldSubset() { return memberFilter !== "all" || !!fieldMemberQuery.trim(); }
+function setShownMembers(items) {
+  shownMembers = items;
+  const group = $("listsInner").querySelector(".field-directory-actions");
+  if (!group) return;
+  group.setAttribute("aria-label",fieldSubset() ? "Shown contacts" : "Entire list");
+  for (const button of group.querySelectorAll('[data-lists="call"],[data-lists="flag-call"],[data-lists="email"]')) {
+    const label = button.dataset.lists === "email" ? "Email" : "Call";
+    button.lastChild.textContent = " " + label + (fieldSubset() ? " "+items.length : "");
+    button.disabled = !items.length;
+  }
+}
 const memberCache = new WeakMap();
 function memberActions(list) {
   const active = list.smart ? standingKindOf(Dial.state.listId) === list.smart : Dial.state.listId === list.id;
@@ -1533,13 +1552,16 @@ function renderListEdit(){
       <input type="search" id="fieldMemberSearch" value="${esc(fieldMemberQuery)}" placeholder="Search members" aria-label="Search members">
       ${list.smart ? "" : '<button type="button" data-ledit="add" aria-label="Add people">+</button>'}
     </div>
-    <div class="member-tabs" role="group" aria-label="My outreach in the last 30 days">
-      ${[["all","All"],["call","Not called"],["email","Not emailed"]].map(([value,label]) =>
+    <div class="member-tabs" role="group" aria-label="Outreach filter">
+      ${[["all","All"],["call","Not called"],["email","Not emailed"],["both","Not contacted"]].map(([value,label]) =>
         `<button type="button" data-member-filter="${value}" aria-pressed="${memberFilter === value}">${label}</button>`).join("")}
     </div>
-    <div class="member-sort"><small>My outreach · Last 30 days</small>
+    <div class="member-sort">
+      <select id="memberScope" aria-label="Whose outreach"><option value="me">Me</option><option value="team"${memberScope === "team" ? " selected" : ""}>Team</option></select>
+      <select id="memberDays" aria-label="Outreach period">${Outreach.ranges(memberDays)}</select>
       <select id="memberSort" aria-label="Sort members">${[["list","List order"],["name","Name"],["distance","Distance"],["assets","EIC assets"],["touch","Last interaction"]].map(([value,label]) =>
         `<option value="${value}"${memberSort === value ? " selected" : ""}>${label}</option>`).join("")}</select></div>
+    <small class="observed-hint">Recorded calls and observed sends only · History may be incomplete</small>
     <small id="memberStatus" role="status"></small>${fieldListNotice()}
     <div id="fieldMemberRows"></div>`;
   loadIndex().then(() => {
@@ -1551,23 +1573,20 @@ function renderListEdit(){
 
 async function filterMembers(kind) {
   const list = fieldList;
+  const request = ++memberRequest;
   memberFilter = kind;
   for (const tab of document.querySelectorAll("[data-member-filter]"))
     tab.setAttribute("aria-pressed",String(tab.dataset.memberFilter === kind));
   fieldListScroll = 0;
   if (kind === "all") return renderFieldMemberRows();
-  const url = kind === "call" ? "/api/log?summary=1" : "/api/email?op=activity_filter_summary";
   memberVisits[kind] = null;
   renderFieldMemberRows();
   try {
-    const response = await fetch(url,{cache:"no-store"});
-    const data = await response.json();
-    if (!response.ok || !Array.isArray(data.entries)) throw Error();
-    if (fieldList !== list || memberFilter !== kind) return;
-    const cutoff = Date.now() - 30 * 86400000;
-    memberVisits[kind] = new Set(data.entries.filter(([,at]) => Date.parse(at) >= cutoff).map(([id]) => String(id)));
+    const dates = await Outreach.load(kind,memberScope);
+    if (fieldList !== list || request !== memberRequest) return;
+    memberVisits[kind] = dates;
   } catch {
-    if (fieldList !== list || memberFilter !== kind) return;
+    if (fieldList !== list || request !== memberRequest) return;
     memberVisits[kind] = false;
   }
   renderFieldMemberRows();
@@ -1580,6 +1599,7 @@ function renderFieldMemberRows(){
   const q = fieldMemberQuery.trim().toLowerCase();
   const visited = memberVisits[memberFilter];
   if (memberFilter !== "all" && !visited) {
+    setShownMembers([]);
     host.replaceChildren();
     $("memberStatus").textContent = visited === false ? "Outreach unavailable. Tap the filter to retry." : "Checking outreach…";
     return;
@@ -1590,7 +1610,7 @@ function renderFieldMemberRows(){
     const value = milesBetween(HERE.lat,HERE.lon,row);
     return Number.isFinite(value) ? value : Infinity;
   };
-  const entries = fieldList.items.filter(it => !visited?.has(String(it.crd)) &&
+  const entries = fieldList.items.filter(it => (!visited || !Outreach.recent(visited,it.crd,memberDays)) &&
     [it.name,it.firm,it.city,it.state].some(value => String(value || "").toLowerCase().includes(q)))
     .map(item => ({item,row:itemRow(item)}));
   const score = ({item,row}) => {
@@ -1604,10 +1624,11 @@ function renderFieldMemberRows(){
   };
   if (memberSort === "name") entries.sort((a,b) => a.item.name.localeCompare(b.item.name));
   else if (memberSort !== "list") entries.sort((a,b) => score(a) - score(b));
+  setShownMembers(entries.map(e=>e.item));
   const status = $("memberStatus");
   status.textContent = (memberSort === "distance" && !HERE ? "Choose Near me on Advisors for distance. " : "") +
     (memberSort === "touch" ? "Latest known interactions first. " : "") +
-    (q || memberFilter !== "all" ? entries.length + " shown · Call and Email above use the entire list." : "");
+    (q || memberFilter !== "all" ? entries.length + " shown · Call and Email use these contacts only." : "");
   host.innerHTML = entries.length ? '<ul class="advisor-rows"></ul>' :
     `<p class="lists-none">${fieldList.items.length ? "No matching members." : "This list has no members yet."}</p>`;
   const list = host.firstElementChild;
@@ -1821,6 +1842,12 @@ document.addEventListener("input", event => {
   }
 });
 document.addEventListener("change", event => {
+  if (["memberScope","memberDays"].includes(event.target.id)) {
+    memberScope = $("memberScope").value;
+    memberDays = Number($("memberDays").value);
+    filterMembers(memberFilter);
+    return;
+  }
   if (event.target.id === "memberSort") {
     memberSort = event.target.value;
     fieldListScroll = 0;
@@ -2378,6 +2405,35 @@ async function handleFieldListAction(button){
       return;
     }
     if (!list) return;
+    if (!directory && fieldSubset() && ["call","flag-call","email"].includes(action)) {
+      const ids = new Set(shownMembers.map(item=>String(item.crd)));
+      if (!ids.size) return;
+      const saved = list.smart ? list : await Dial.readList(list.id);
+      const items = saved.items.filter(item=>ids.has(String(item.crd)));
+      if (items.length !== ids.size || list !== fieldList) throw Error("List changed. Check your selection again.");
+      if (action === "email") {
+        const subset = list.smart ? {items:await Promise.all(items.map(async it=>{
+          const row = await resolveFieldRow(it);
+          return row ? snapshotOf(row) : it;
+        }))} : {...saved,items};
+        const recipients = await AdvisorEmailData.list(subset);
+        if (recipients.sourceList) recipients.sourceList.size = saved.items.length;
+        return await EmailComposer.open(recipients);
+      }
+      if (!Dial.state.ready || Dial.state.problem) throw Error(Dial.state.problem || "Queue is loading.");
+      const contacts = list.smart ? await dialableFlagged(list.smart,items) : items;
+      const callable = contacts.filter(it => it.phone && !it.unconfirmed && !Dial.isDnc(it.crd) && Dial.routeStatus(it).ok);
+      if (!callable.length || callable.length > Dial.MAX_QUEUE) throw Error("No valid queue for this selection. Check phone availability and list size.");
+      if (!confirm(`Start a new call list for ${callable.length} of ${items.length} shown contacts with verified numbers? The original list stays unchanged.`)) return;
+      if (!await Dial.confirmCallSwitch()) return;
+      Dial.cancelAuto();
+      const queue = await Dial.saveNewList(saved.name.slice(0,55)+" · "+callable.length+" selected",callable);
+      await Dial.openList(queue.id,{resume:false});
+      sessCollapsed = false;
+      Dial.start();
+      selectFieldSection("advisors");
+      return;
+    }
     if (action === "call" || action === "flag-call") {
       if (!Dial.state.ready) throw new Error("The call queue is loading. Try again in a moment.");
       if (Dial.state.problem) throw new Error(Dial.state.problem);

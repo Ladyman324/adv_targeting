@@ -64,6 +64,11 @@ module.exports = async function (context, req) {
     const who = store.identity(req);
 
     if (req.method === "GET") {
+      if (req.query?.relationships === "1") {
+        const { relationshipSummary } = require("../shared/relationship-summary");
+        const { odata } = require("@azure/data-tables");
+        return store.ok(context, await relationshipSummary(who,store,odata));
+      }
       if (req.query?.staff === "1") {
         const people = await actSync.activityStaff().catch(() => null);
         return store.ok(context, { people, self: { id: who.name, name: actSync.activityStaffName(who.name) } });

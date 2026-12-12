@@ -1039,7 +1039,7 @@ function fail(context, err) {
 }
 
 module.exports = {
-  configured, identity, contactActivityTable: () => table("contactactivities"), ensureActivityDnc, appendEvent, setActStatus, eventsForCrd, recentForUser, recentListCalls, latestCallsForUser, latestCallsForTeam,
+  configured, identity, callLogTable: () => table("log"), contactActivityTable: () => table("contactactivities"), ensureActivityDnc, appendEvent, setActStatus, eventsForCrd, recentForUser, recentListCalls, latestCallsForUser, latestCallsForTeam,
   getQueue, putQueue, listQueues, deleteQueue, mutateQueueMember, listDnc, addDnc,
   getAudience, putAudience, listAudiences, deleteAudience,
   listFlags, setFlag,

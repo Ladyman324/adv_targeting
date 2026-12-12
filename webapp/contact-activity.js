@@ -315,7 +315,7 @@
       }).join("")}</tr>`;
     return `<table class="ca-assets ca-assets-inline" aria-label="EIC assets">
       <thead><tr><th scope="col">EIC Assets</th>${columns.map(row =>
-        `<th scope="col">${row.label === "TEAM" ? "Team" : "Individual"}</th>`).join("")}</tr></thead>
+        `<th scope="col">${row.label === "TEAM" ? "Team" : "Individual"}${row.warning || ""}</th>`).join("")}</tr></thead>
       <tbody>${strategies.map(([code,name,key]) => line(
         `<abbr tabindex="0" data-card-icon-label aria-label="${escape(name)}" title="${escape(name)}">${code}</abbr>`,
         key, strategies.length === 1)).join("")}
@@ -347,7 +347,7 @@
     const reviewOwner = config.reviewOwner || config.ownerEmail?.(config.owner);
     const crd = String(config.crd);
     const field = document.body.classList.contains("field-app");
-    const inline = field && config.inline;
+    const inline = !!config.inline;
     host.classList.toggle("ca-field", field);
     host.classList.toggle("ca-inline-activity", !!inline);
     let staffData;
@@ -390,14 +390,14 @@
         <span class="ca-action-divider" aria-hidden="true"></span>
       </div>
       <div data-ca-form></div><p class="ca-status" role="status" hidden></p>
-      ${field ? `<div class="ca-history-tabs" role="group" aria-label="Filter activity">
+      ${field || inline ? `<div class="ca-history-tabs" role="group" aria-label="Filter activity">
         ${historyTabs.map(([kind,label]) => `<button type="button" data-ca-filter="${kind}"
           aria-pressed="${kind === "all"}">${label}</button>`).join("")}
       </div><div class="ca-history-search" hidden>${icon("search")}
         <input type="search" data-ca-history-search aria-label="Search notes" placeholder="Search notes" autocomplete="off">
       </div>` : ""}
       <div data-ca-recent> ${inline ? '<div class="ca-skeleton" role="status" aria-label="Loading activity"></div>' : '<p class="ca-empty">Loading activity…</p>'}</div>
-      ${field ? `<button type="button" class="ca-show-history" data-ca-show-history aria-expanded="false" hidden></button>`
+      ${field || inline ? `<button type="button" class="ca-show-history" data-ca-show-history aria-expanded="false" hidden></button>`
         : `<details class="ca-full"><summary>Full history <span aria-hidden="true">→</span></summary>
         <div class="ca-filters" role="group" aria-label="Filter activity">
           ${["All", "Calls", "Meetings", "Emails"].map((label, i) =>
@@ -931,6 +931,15 @@
         <button type="button" class="ca-text" data-ca-close-history>Done</button></div>
         <ul class="ca-rows">${renderRows(rows,true,personName,expandedNotes)}</ul>`;
       host.append(popup);
+      const search = document.createElement("input");
+      search.type="search";
+      search.placeholder="Search history";
+      search.setAttribute("aria-label","Search history");
+      popup.querySelector("ul").before(search);
+      search.oninput=()=>{
+        const term=search.value.toLowerCase().trim();
+        for (const item of popup.querySelectorAll("ul > li")) item.hidden=!item.textContent.toLowerCase().includes(term);
+      };
       popup.querySelector("[data-ca-close-history]").onclick = () => popup.close();
       popup.addEventListener("close", () => { popup.remove(); showHistory.focus({ preventScroll:true }); }, { once:true });
       popup.showModal();
@@ -945,7 +954,7 @@
       const visible = savedPreview ? [savedPreview, ...rows.filter(row => row.id !== savedPreview.id)] : rows;
       if (inline) {
         config.onTimeline?.(visible);
-        inlineHistory(visible.filter(row => !row.automated && row.kind !== "other")); return; }
+        inlineHistory(field ? visible.filter(row => !row.automated && row.kind !== "other") : visible); return; }
       if (field) { fieldHistory(visible.filter(row => !row.automated)); return; }
       const preview = visible.slice(0, 3);
       feed.innerHTML = preview.length ? '<ul class="ca-rows">' + renderRows(preview, false, personName, expandedNotes, savedPreview?.id) + '</ul>'
@@ -966,7 +975,7 @@
     }
 
     async function load(fullHistory = false, force = false) {
-      const complete = fullHistory || field;
+      const complete = fullHistory || field || inline;
       const requestKey = crd + (complete ? ":full" : ":recent");
       if (!force && activeRequests.has(requestKey)) return;
       const generation = loading;
@@ -979,11 +988,11 @@
         if (!Array.isArray(payload.rows)) throw new Error("Activity is unavailable.");
         if (recent.size >= 60) recent.delete(recent.keys().next().value);
         recent.set(requestKey, { at: Date.now(), data: payload });
-        if (fullHistory && !field) { fullData = payload; renderHistory(); }
+        if (fullHistory && !field && !inline) { fullData = payload; renderHistory(); }
         else { data = payload; summary(); }
       } catch {
         if (!host.isConnected || generation !== loading) return;
-        if (fullHistory && !field) history.innerHTML = '<p class="ca-empty">History unavailable. <button type="button" class="ca-text" data-ca-retry="full">Retry</button></p>';
+        if (fullHistory && !field && !inline) history.innerHTML = '<p class="ca-empty">History unavailable. <button type="button" class="ca-text" data-ca-retry="full">Retry</button></p>';
         else feed.innerHTML = '<p class="ca-empty">Activity unavailable. <button type="button" class="ca-text" data-ca-retry="recent">Retry</button></p>';
       } finally {
         activeRequests.delete(requestKey);
@@ -1123,7 +1132,7 @@
       if (d.caFilter) {
         filter = d.caFilter;
         if (inline) historyExpanded = false;
-        if (field) summary();
+        if (field || inline) summary();
         else {
           full.querySelectorAll("[data-ca-filter]").forEach(el => el.setAttribute("aria-pressed", String(el === button)));
           renderHistory();
@@ -1450,3 +1459,59 @@
     setDefaults: config => { defaults = config; },
   };
 })(window);
+
+// Shared by the desktop map and Field. Summaries contain identifiers and dates only.
+const Outreach = (() => {
+  const periods = [30,60,90,180,365];
+  const day = 86400000;
+  const ranges = value => periods.map(n => `<option value="${n}"${value === n ? " selected" : ""}>Last ${n} days</option>`).join("");
+  const names = {all:"All",call:"Not called",email:"Not emailed",both:"Not contacted",touch:"No interaction",meeting:"No meeting",reply:"No reply"};
+  const personal = kind => ["touch","reply","meeting"].includes(kind);
+  function dates(entries) {
+    if (!Array.isArray(entries)) throw Error("History unavailable");
+    const result = new Map();
+    for (const [id,at] of entries) {
+      const time = Date.parse(at);
+      if (time > (result.get(String(id)) || 0)) result.set(String(id),time);
+    }
+    return result;
+  }
+  async function json(url) {
+    const response = await fetch(url,{cache:"no-store"});
+    if (!response.ok) throw Error("History unavailable");
+    return response.json();
+  }
+  let pending;
+  function relationships() {
+    if (!pending) pending = json("/api/log?relationships=1")
+      .then(data => ({meeting:dates(data.meetings),connected:dates(data.connected)}))
+      .finally(() => { pending = null; });
+    return pending;
+  }
+  function combine({meeting,connected},reply) {
+    const touch = new Map();
+    for (const source of [meeting,connected,reply])
+      for (const [id,time] of source) if (time > (touch.get(id)||0)) touch.set(id,time);
+    return {meeting,connected,reply,touch};
+  }
+  async function load(kind,scope) {
+    const suffix = scope === "team" && !personal(kind) ? "&scope=team" : "";
+    const email = () => json("/api/email?op=activity_filter_summary"+suffix);
+    const call = () => json("/api/log?summary=1"+suffix);
+    if (kind === "both") {
+      const [c,e] = await Promise.all([call(),email()]);
+      return dates([...c.entries,...e.entries]);
+    }
+    if (kind === "touch") {
+      const [data,e] = await Promise.all([relationships(),email()]);
+      return combine(data,dates(e.replyEntries)).touch;
+    }
+    if (kind === "meeting") return (await relationships()).meeting;
+    if (kind === "reply") return dates((await email()).replyEntries);
+    return dates((await (kind === "call" ? call() : email())).entries);
+  }
+  function recent(map,id,days,now = Date.now()) {
+    return (map.get(String(id))||0) >= now-days*day;
+  }
+  return {names,ranges,personal,load,relationships,combine,recent};
+})();

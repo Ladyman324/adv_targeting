@@ -17,7 +17,7 @@ test("map list scopes count contacts once and keep selected, visible, and matchi
   items.push({ crd:noPin.contactKey });
   const pass = () => true;
   const context = {
-    scope:"GA", listWorkspace:{ owner:{ id:"owner" } }, ALL:[feature("100", -84), feature("100", -84.1), feature("200", -82), feature("300", -84)],
+    mapOutreach:null, scope:"GA", listWorkspace:{ owner:{ id:"owner" } }, ALL:[feature("100", -84), feature("100", -84.1), feature("200", -82), feature("300", -84)],
     map:{ getBounds:() => ({ contains:([, lon]) => lon >= west && lon <= -83 }) },
     Dial:{ MAX_QUEUE:1000, readList:async (id, owner) => {
       assert.equal(id, "prospects"); assert.equal(owner, "owner"); return { name:"Prospects", items };
@@ -66,12 +66,15 @@ test("adding 24 contacts to a list with six already on it appends 18 in order", 
 });
 
 test("dynamic lists require regional filter rules that can be reapplied", () => {
-  const context = { scope:"US", lassoPolygon:null, mapListFilter:null };
+  const context = { scope:"US", lassoPolygon:null, mapListFilter:null, mapOutreach:null };
   vm.createContext(context);
   vm.runInContext(section("function dynamicAudienceIssue(", "async function saveDynamicList("), context);
   assert.match(context.dynamicAudienceIssue(), /Choose a state or sales territory/);
   context.scope = "GA";
   assert.equal(context.dynamicAudienceIssue(), "");
+  context.mapOutreach={kind:"both",days:60};
+  assert.match(context.dynamicAudienceIssue(), /static list/);
+  context.mapOutreach=null;
   context.lassoPolygon = [[33, -84]];
   assert.match(context.dynamicAudienceIssue(), /Clear the lasso or list filter/);
   context.lassoPolygon = null;

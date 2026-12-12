@@ -1429,3 +1429,9 @@ body:not([data-field-section="advisors"]):is([data-field-section="lists"],[data-
 #session .sess-more summary{font-size:13px}
 #session .sess-results:has(.sess-count) .sess-note-hint{display:none}
 #session .sess-count{position:sticky;bottom:0;background:var(--panel-2);z-index:1}
+
+.member-sort select{font-size:12px;max-width:none}
+#memberScope,#memberDays{flex:none}
+#memberSort{flex:1}
+.observed-hint{display:block;font-size:11px;color:var(--muted);margin:0 0 6px}
+.member-tabs button{font-size:12px;line-height:1.2}

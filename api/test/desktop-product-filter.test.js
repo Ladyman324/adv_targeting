@@ -22,7 +22,7 @@ function setup(){
   const books={acv:{acv:10,ix:[0]},alsoAcv:{acv:10,ix:[0]},lcv:{lcv:20,ix:[1]},
     mf:{mf:30,ix:[2]},midcap:{midcap:5,ix:[3]},zero:{n:1,ix:[4]}};
   const noop=()=>{};
-  const context={assetsOnly:false,assetProducts:new Set(),SUPPORT:{act:"ready"},scope:"GA",AssetProductFilters,
+  const context={mapOutreach:null,resetMapOutreach:noop,historyControls:()=>"",assetsOnly:false,assetProducts:new Set(),SUPPORT:{act:"ready"},scope:"GA",AssetProductFilters,
     bookFor:id=>books[id]||null,document:{getElementById:id=>nodes[id]||(nodes[id]={})},
     redraw:noop,reportFilterReach:noop,refill:(set,items)=>{set.clear();(items||[]).forEach(x=>set.add(x));},
     selectedFirms:[],selectsOnly:false,aumSel:new Set(),roleSel:new Set(),reg:"all",lastEmailed:"",lastCalled:"",
