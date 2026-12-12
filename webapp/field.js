@@ -990,7 +990,6 @@ addEventListener("unhandledrejection", (e) => {
 });
 let sessCollapsed = false;         // session card shrunk while searching
 let sessSaving = false;
-let sessPurpose = "";
 let listMenuOpen = false;          // the ⋮ list menu
 let activeListActionsOpen = false;
 let listsOpen = false;             // the full list-management sheet
@@ -1062,9 +1061,12 @@ function drawFieldHistory() {
     const delivery = sent > 0 && sent < recipients ? "partial"
       : row.status === "completed" && recipients > 0 && sent >= recipients ? "full" : "";
     const batchState = fieldBatchStatus[row.status] || "Email batch";
+    const followUp = row.followUp;
+    const followLabel = followUp?.status === "sent" ? (followUp.count ? "Follow-up sent to " + followUp.count : "Follow-up sent")
+      : { review:"Follow-up in review", scheduled:"Follow-up scheduled", canceled:"Follow-up canceled" }[followUp?.status];
     const batchStatus = delivery === "partial" ? "Partially sent" : delivery === "full" ? "Fully sent" : batchState;
     if (!type || !Number.isFinite(+date) || date < since || (row.status === "canceled" && !fieldHistoryShowDiscarded) ||
-        (query && ![row.name,type,row.note,row.label,row.batchId ? batchStatus : "", row.batchId ? batchState : ""].some(value => String(value || "").toLowerCase().includes(query)))) continue;
+        (query && ![row.name,row.sourceListName,followLabel,type,row.note,row.label,row.batchId ? batchStatus : "", row.batchId ? batchState : ""].some(value => String(value || "").toLowerCase().includes(query)))) continue;
     counts.all++;
     counts[row.kind]++;
     if (fieldHistoryFilter !== "all" && fieldHistoryFilter !== row.kind) continue;
@@ -1077,20 +1079,28 @@ function drawFieldHistory() {
         data-email="open-batch" data-id="${esc(row.batchId)}">
         <span class="field-history-icon is-mail">${icon}</span>
         <span class="field-history-copy"><b>${esc(row.name)}</b>
+          ${row.sourceListName && row.sourceListName !== row.name ? `<small>${esc(row.sourceListName)}</small>` : ""}
           <span class="field-batch-meta">
             <span class="field-batch-status" data-status="${esc(row.status || "")}" data-delivery="${delivery}">${esc(batchStatus)}</span>
             <small>${sent}/${recipients} sent${delivery === "partial" && !["completed","partial_failure"].includes(row.status)
               ? ` &middot; ${esc(batchState)}` : ""}</small>
+            ${followLabel ? `<span class="field-batch-status" data-delivery="${followUp.status === "sent" ? "full" : ""}">${followUp.status === "sent" ? "&#10003; " : ""}${esc(followLabel)}</span>` : ""}
           </span></span>
         <time datetime="${esc(row.at)}">${esc(stamp)}</time></button></li>`);
       continue;
     }
+    const sync = row.status === "needs-review" ? "Needs attention" : row.status === "pending" ? "ACT! sync pending" : "";
     groups.get(heading).push(`<li class="lists-row"><details class="field-history-entry">
       <summary><span class="field-history-icon${row.kind === "email" ? " is-mail" : ""}">${icon}</span>
         <div class="field-history-copy"><div><b>${esc(row.name || type)}</b> <span>· ${type}</span></div>
-          ${row.note ? `<small>${esc(row.note)}</small>` : ""}</div>
+          ${row.note ? `<small>${esc(row.note)}</small>` : ""}
+          ${sync ? `<span class="ca-sync-chip" data-status="${esc(row.status)}">${sync}</span>` : ""}</div>
         <time datetime="${esc(row.at)}">${esc(stamp)}</time></summary>
-      <p>${esc(row.note || "No note recorded.")}</p></details></li>`);
+      <p>${esc(row.note || "No note recorded.")}</p>
+      ${row.status === "written" ? '<p>Synced to ACT!</p>' : ""}
+      ${row.status === "needs-review" ? `<p>${esc(row.syncReason)}</p>
+        <button type="button" class="ca-text" data-act-history-retry="${esc(row.id.replace(/^activity:/, ""))}">Retry ACT! sync</button>` : ""}
+      </details></li>`);
   }
   for (const button of $("fieldHistory").querySelectorAll("[data-history-filter]")) {
     const kind = button.dataset.historyFilter;
@@ -1148,26 +1158,6 @@ let audiencesError = "";
 let placesOpen = false;            // the "work from somewhere else" sheet
 let placeTerm = "";                // what is typed in it
 let settingsOpen = false;          // the preferences sheet
-
-/* The purpose chips, one line, in both views.
- *
- * A ROW OF BUTTONS RATHER THAN A <select>. On a phone a native select opens a
- * modal wheel, which is two taps and a context switch for a four-item choice
- * the rep makes while the phone is still at their ear. Four chips are one tap.
- *
- * Nothing is selected by default and tapping the selected chip clears it: the
- * purpose is optional, and a rep who is not sure must be able to leave it
- * blank rather than pick the least wrong one. A guessed purpose in the CRM's
- * Title column is worse than no purpose, because it reads as a fact.
- */
-function purposeRow(scope, chosen){
-  return `<div class="purpose" data-purpose-scope="${scope}"
-      role="group" aria-label="Why this call">
-    ${Dial.PURPOSES.map((p) => `<button type="button" data-purpose="${p.key}"
-      class="${chosen === p.key ? "on" : ""}"
-      aria-pressed="${chosen === p.key}">${esc(p.label)}</button>`).join("")}
-  </div>`;
-}
 
 // "4 minutes ago" — enough to judge whether an outcome is worth correcting
 // without putting a clock on the card.
@@ -2018,6 +2008,7 @@ let workReturnFocus = null;
 let workLoadGeneration = 0;
 
 const WORK_ACTIONS = {
+  act_activity_review: ["retry_act_activity"],
   mailbox_reconnect: ["reconnect_mailbox"],
   mailbox_sync_failed: [],
   batch_delivery_warning: ["open_batch"],
@@ -2043,6 +2034,7 @@ function workActions(entry){
 }
 
 function workActionHtml(action, entry, label){
+  if (action === "retry_act_activity") return `<button type="button" data-work-action="retry_act_activity" data-review="${esc(entry.reviewId)}">Retry ACT! sync</button>`;
   if (action === "review_phone") return `<button type="button" data-work-action="review_phone"
     data-crd="${esc(entry.advisorCrd)}" data-review="${esc(entry.reviewId)}">Mark number reviewed</button>`;
   if (action === "reconnect_mailbox") return `<button type="button" data-work-action="reconnect_mailbox"
@@ -2766,27 +2758,26 @@ function renderDial(){
            honest default: pre-filling a guess is how boilerplate reaches a
            prospect over the rep's own signature. -->
       ${cur.email ? `<a class="ghost" href="#"
-          data-sess-mail="${esc(cur.crd)}">${FIELD_MAIL_ICON} Email${
-            sessPurpose ? " (" + esc(Dial.purposeLabel(sessPurpose)) + ")" : ""}</a>` : ""}
+          data-sess-mail="${esc(cur.crd)}">${FIELD_MAIL_ICON} Email</a>` : ""}
       <button class="ghost" data-sess-open="${esc(cur.crd)}">Details</button>
     </div>
     ${cur.phone ? "" : `<p class="sess-nonum">&#9888; No number on file for this
        person &mdash; the card shows only what we hold. Log <b>Skip</b> to move on.</p>`}
-    <p class="sess-hint" role="status">${sessSaving ? "Saving outcome?" : "How did the call go?"}</p>
+    <p class="sess-hint" role="status">${sessSaving ? "Saving outcome..." : "How did the call go?"}</p>
     <div class="outcome sess-out" role="group" aria-label="Call result">
-      <button type="button" class="sess-connected" data-sess-outcome="connected"${sessSaving ? " disabled" : ""}>Connected</button>
+      <button type="button" data-sess-outcome="connected"${sessSaving ? " disabled" : ""}>Connected</button>
       <button type="button" data-sess-outcome="voicemail"${sessSaving ? " disabled" : ""}>Voicemail</button>
       <button type="button" data-sess-outcome="attempted"${sessSaving ? " disabled" : ""}>No answer</button>
-    </div>
-    <div class="sess-foot">
-      ${nxt ? `<span class="sess-next">Next: ${esc(nxt.name)}</span>` : '<span class="sess-next">Last one</span>'}
       <button type="button" class="ghost-btn" data-sess-outcome="skipped"${sessSaving ? " disabled" : ""}>Skip</button>
     </div>
+    <p class="sess-note-hint">Connected opens the note. Voicemail and No answer save immediately.</p>
+    <div class="sess-foot">
+      ${nxt ? `<span class="sess-next">Next: ${esc(nxt.name)}</span>` : '<span class="sess-next">Last one</span>'}
+    </div>
     <details class="sess-more"><summary>More options</summary>
-      <div class="outcome sess-out">${Dial.OUTCOMES.filter(o => !["connected","voicemail","attempted"].includes(o.key)).map(o =>
+      <div class="outcome sess-out">${Dial.OUTCOMES.filter(o => ["wrong-number","do-not-call"].includes(o.key)).map(o =>
         `<button type="button" data-sess-outcome="${o.key}"${o.grave ? ' class="grave"' : ""}${sessSaving ? " disabled" : ""}>
         ${esc(o.key === "wrong-number" ? "Wrong number" : o.label)}</button>`).join("")}</div>
-      ${purposeRow("sess", sessPurpose)}
     </details>
     <!-- Two separate switches. The field view only ever stated the announce
          setting in passing -- "Auto-dial next, saying the name first" -- so a
@@ -2812,8 +2803,8 @@ function armFieldAutoDial(){
   const nxt = Dial.current();
   if (!nxt) return;
   Dial.armAuto(nxt, () => {
-    const a = $("session").querySelector("[data-sess-call]");
-    if (a) a.click();
+    if (String(Dial.current()?.crd) !== String(nxt.crd) || document.querySelector(".field-queue-form dialog[open]")) return;
+    $("session").querySelector("[data-sess-call]")?.click();
   });
 }
 
@@ -2833,7 +2824,7 @@ function openQueueConnected() {
   ContactActivityView.mount(activity, {
     crd:cur.crd, name:cur.name, phone:cur.phone, inline:true,
     usedName:row?.[COL.sal],
-    saveConnected: async ({note, products, attendees}) => {
+    saveConnected: async ({id, note, products, attendees}) => {
       if (Dial.state.listId !== listId || Dial.current()?.crd !== cur.crd)
         throw new Error("The call queue changed. Return to the queue before saving.");
       const details = [
@@ -2842,7 +2833,7 @@ function openQueueConnected() {
         note.trim(),
       ].filter(Boolean).join("\n");
       if (details.length > 4000) throw new Error("Shorten the note to allow room for products and attendees.");
-      await recordOutcome("connected", details, true);
+      await recordOutcome("connected", details, true, id);
     },
   });
   host.querySelector(".ca-sheet").addEventListener("close", () => {
@@ -2858,7 +2849,8 @@ function openQueueConnected() {
   }).catch(() => {});
 }
 
-async function recordOutcome(disposition, note = "", keepForm = false) {
+let queueActivityAttempt;
+async function recordOutcome(disposition, note = "", keepForm = false, activityId = "") {
   const cur = Dial.current();
   if (!cur || sessSaving || !Dial.confirmGrave(disposition, cur)) return;
   sessSaving = true;
@@ -2866,14 +2858,19 @@ async function recordOutcome(disposition, note = "", keepForm = false) {
   renderDial();
   let saved = false;
   try {
-    const res = await Dial.log({ ...cur, disposition, note, purpose: sessPurpose,
+    const attemptKey = [Dial.state.listId, cur.crd, disposition, note].join("\n");
+    if (queueActivityAttempt?.key !== attemptKey)
+      queueActivityAttempt = { key:attemptKey, id:activityId || crypto.randomUUID() };
+    const res = await Dial.log({ ...cur, disposition, note,
+      activityId: disposition === "skipped" ? "" : queueActivityAttempt.id,
       kind:"outcome", listRun:Dial.currentListRun() });
+    queueActivityAttempt = null;
     saved = true;
     dialErr = Dial.actNotice(res.act);
-    sessPurpose = "";
-    if (Dial.REQUEUE.has(disposition)) await Dial.requeue(cur.crd);
-    else if (!res.removedCurrent) await Dial.advance();
-    armFieldAutoDial();
+    // The outcome already records progress for this cycle. Moving the local
+    // cursor must not replace a saved list or race with changes on another device.
+    if (!res.removedCurrent) await Dial.advance({ persist:false });
+    if (disposition !== "skipped") armFieldAutoDial();
   } catch (error) {
     if (!saved && keepForm) throw error;
     dialErr = saved ? "Outcome saved. The queue could not advance." : error.message;
@@ -3488,6 +3485,17 @@ document.addEventListener("click", (e) => {
     picker.showModal();
     return;
   }
+  const retryAct = e.target.closest("[data-act-history-retry]");
+  if (retryAct) {
+    retryAct.disabled = true;
+    fetch("/api/log", { method:"POST", headers:{ "Content-Type":"application/json" },
+      body:JSON.stringify({ op:"retry_act_activity", reviewId:retryAct.dataset.actHistoryRetry }) })
+      .then(response => {
+        if (!response.ok) throw new Error("ACT! sync could not be queued. Try again.");
+        loadFieldActivity();
+      }).catch(error => { retryAct.disabled = false; alert(error.message); });
+    return;
+  }
   const days = e.target.closest("[data-field-history-days]");
   if (days) {
     fieldHistoryDays = Number(days.dataset.fieldHistoryDays);
@@ -3631,7 +3639,8 @@ document.addEventListener("click", (e) => {
       } else alert("Full details are in the tile for their area, which is not loaded here.");
       return;
     }
-    const payload = action === "review_phone" ? { op:"resolve_phone_review", reviewId:workAct.dataset.review }
+    const payload = action === "retry_act_activity" ? { op:action, reviewId:workAct.dataset.review }
+      : action === "review_phone" ? { op:"resolve_phone_review", reviewId:workAct.dataset.review }
       : action === "snooze" ? { op: "queue_snooze", crd, days: Number(workAct.dataset.days || 30) }
       : action === "dismiss_bounce"
         ? { op: "queue_dismiss_bounce", crd }
@@ -3642,7 +3651,7 @@ document.addEventListener("click", (e) => {
     if (!payload) return;
     const rowButtons = workAct.closest(".work-row").querySelectorAll("button");
     rowButtons.forEach(button => { button.disabled = true; });
-    fetch(action === "review_phone" ? "/api/log" : "/api/email", { method: "POST",
+    fetch(["review_phone", "retry_act_activity"].includes(action) ? "/api/log" : "/api/email", { method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload) })
       // Checked, because it was not: a failed write used to reload the list as
@@ -3724,13 +3733,17 @@ document.addEventListener("click", (e) => {
   }
 
   const sCall = e.target.closest("[data-sess-call]");
-  if (sCall) { logTouch(sCall.dataset.sessCall, "call", null); return; }
+  if (sCall) {
+    if (Dial.state.pending) Dial.cancelAuto();
+    logTouch(sCall.dataset.sessCall, "call", null);
+    return;
+  }
   const sMail = e.target.closest("[data-sess-mail]");
   if (sMail) {
     // The shared email composer intercepts this in the capture phase. This is
     // retained only for an older cached client: opening a composer is intent,
     // never evidence that an email was submitted or accepted.
-    logTouch(sMail.dataset.sessMail, "email", null, sessPurpose);
+    logTouch(sMail.dataset.sessMail, "email");
     return;
   }
 
@@ -3741,39 +3754,6 @@ document.addEventListener("click", (e) => {
     const r = rowByCrd(sOpen.dataset.sessOpen);
     if (r) openSheet(r);
     else alert("Full details are in the tile for their area, which is not loaded here.");
-    return;
-  }
-
-  // Tapping the chosen chip clears it. Repainted in place rather than through a
-  // re-render, because the session card rebuild would also rebuild the note
-  // textarea and take the cursor out of it mid-sentence.
-  const pchip = e.target.closest("[data-purpose]");
-  if (pchip) {
-    const scope = pchip.closest("[data-purpose-scope]").dataset.purposeScope;
-    const key = pchip.dataset.purpose;
-    const now = sessPurpose === key ? "" : key;
-    sessPurpose = now;
-    [...pchip.parentElement.children].forEach((b) => {
-      const on = b.dataset.purpose === now;
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-pressed", String(on));
-    });
-    // The Email button's draft is built from this choice, and the card is
-    // deliberately NOT re-rendered here (that would take the cursor out of the
-    // note the rep may be typing). So the one thing the choice changes is
-    // updated by hand.
-    const scopeEl = scope === "sess" ? $("session") : $("sheetInner");
-    const mail = scopeEl && scopeEl.querySelector(
-      scope === "sess" ? "[data-sess-mail]" : "[data-mail]");
-    if (mail) {
-      const item = scope === "sess" ? Dial.current()
-        : (() => { const r = rowByCrd(mail.dataset.mail); return r ? snapshotOf(r) : null; })();
-      if (item) {
-        mail.href = "#";
-        mail.innerHTML = "&#9993; Email"
-          + (now ? " (" + esc(Dial.purposeLabel(now)) + ")" : "");
-      }
-    }
     return;
   }
 

@@ -114,7 +114,7 @@ function validate(who, body, now = Date.now()) {
 }
 
 function decode(entry) {
-  return { ...JSON.parse(entry.data), by: entry.by, syncStatus: entry.syncStatus,
+  return { ...JSON.parse(entry.data), by: entry.by, syncStatus: entry.syncStatus, syncReason: entry.syncReason,
     actHistoryIds: JSON.parse(entry.actHistoryIds || "[]") };
 }
 
@@ -127,7 +127,7 @@ async function save(who, body, deps = { store, act }) {
   const activity = validate(who, body);
   const client = await deps.store.contactActivityTable();
   const record = { partitionKey: who.id, rowKey: "activity-" + activity.id,
-    data: JSON.stringify(activity), by: who.name, loggedAt: new Date().toISOString(), syncStatus: "pending" };
+    data: JSON.stringify(activity), by: who.name, loggedAt: new Date().toISOString(), syncStatus: "pending", syncDue: new Date().toISOString() };
   const occurrence = String(9999999999999 - timestamp(activity.at)).padStart(13, "0");
   const contactRefs = activity.attendees.filter(a => a.kind === "contact");
   if (activity.primaryContact) contactRefs.push(activity.primaryContact);
@@ -160,15 +160,6 @@ async function save(who, body, deps = { store, act }) {
   }
   let dnc = null;
   if (activity.result === "do-not-call") dnc = await deps.store.ensureActivityDnc(who, activity);
-  let sync;
-  try { sync = await deps.act.logContactActivity(who, activity); }
-  catch { sync = { status: "needs-review" }; }
-  record.syncStatus = sync.status;
-  record.actHistoryIds = JSON.stringify(sync.historyIds || []);
-  try {
-    await client.updateEntity({ partitionKey: record.partitionKey, rowKey: record.rowKey,
-      syncStatus: record.syncStatus, actHistoryIds: record.actHistoryIds }, "Merge");
-  } catch { /* The original activity and all its participants are already durable. */ }
   return { activity: decode(record), dnc };
 }
 
@@ -189,7 +180,7 @@ async function recordsFor(key, limit, st) {
 }
 
 function legacyRow(row) {
-  if (row.kind !== "outcome" || row.disposition === "skipped") return null;
+  if (row.kind !== "outcome" || row.disposition === "skipped" || row.contactActivityId) return null;
   return { id: "call:" + row.partitionKey + ":" + row.rowKey, kind: "call", at: row.atUtc,
     label: RESULTS[row.disposition] || row.disposition || "Logged call", by: act.activityStaffName(row.userName),
     note: row.note, legacyTag: row.purpose, source: "Map", status: row.actStatus };
@@ -199,7 +190,7 @@ function cardRow(activity, contactKey) {
   return { id: "activity:" + activity.id, kind: activity.kind, at: activity.at,
     occurredOn: activity.occurredOn, by: act.activityStaffName(activity.by),
     label: activity.kind === "meeting" ? "Meeting held" : RESULTS[activity.result],
-    note: activity.note, products: activity.products, source: "Map", status: activity.syncStatus,
+    note: activity.note, products: activity.products, source: "Map", status: activity.syncStatus, syncReason: SYNC_REASONS[activity.syncReason] || "",
     attendees: activity.attendees.map(({ id, kind, name }) => ({
       id, kind, name: kind === "internal_user" ? act.activityStaffName(id, name) : name,
     })),
@@ -259,7 +250,9 @@ async function timeline(who, key, full, deps = { store, act, mail }) {
   ]);
   const [saved, calls, crm, emails] = result.map(r => r.status === "fulfilled" ? r.value : null);
   const partial = result.some(r => r.status === "rejected") || (!crm?.ok && !["off", "no-contact"].includes(crm?.why));
+  const own = new Set((saved || []).filter(row => email(row.by) === email(who.name)).map(row => "activity:" + row.id));
   const rows = merge(key, saved || [], calls || [], crm?.events || [], emails?.entries || []);
+  for (const row of rows) row.canRetrySync = row.status === "needs-review" && own.has(row.id);
   const meaningful = rows.filter(row => !row.automated && row.kind !== "other");
   return { rows: full ? rows : meaningful.slice(0, 3), last: meaningful[0]?.at || "", lastDay: meaningful[0]?.occurredOn || "", partial };
 }
@@ -283,10 +276,10 @@ async function recentFieldActivity(who, st = store) {
   const cutoff = new Date(Date.now() - 90 * 86400000);
   const filter = odata`PartitionKey eq ${who.id} and RowKey ge ${"activity-"} and RowKey lt ${"activity."} and Timestamp ge ${cutoff}`;
   const records = [];
-  for await (const row of client.listEntities({ queryOptions: { filter, select: ["data", "by", "syncStatus"] } })) {
+  for await (const row of client.listEntities({ queryOptions: { filter, select: ["data", "by", "syncStatus", "syncReason"] } })) {
     const activity = JSON.parse(row.data);
     const primary = activity.primaryContact || activity.attendees.find(person => person.id === activity.key);
-    records.push({ ...cardRow({ ...activity, by:row.by, syncStatus:row.syncStatus }, activity.key),
+    records.push({ ...cardRow({ ...activity, by:row.by, syncStatus:row.syncStatus, syncReason:row.syncReason }, activity.key),
       name:primary?.name || activity.key });
   }
   const legacy = (await st.recentForUser(who,100,cutoff.toISOString())).map(row => {
@@ -294,7 +287,7 @@ async function recentFieldActivity(who, st = store) {
     return result && { ...result, name:row.advisorName || row.crd };
   }).filter(Boolean);
   return records.concat(legacy).sort((a,b) => timestamp(b.at) - timestamp(a.at)).slice(0,100)
-    .map(({ id, kind, at, label, note, name }) => ({ id, kind, at, label, note, name }));
+    .map(({ id, kind, at, label, note, name, status, syncReason }) => ({ id, kind, at, label, note, name, status, syncReason }));
 }
 
 async function recentColleagues(who, st = store) {
@@ -359,4 +352,44 @@ async function resolvePhoneReview(who, id, st = store) {
   return { ok: true };
 }
 
-module.exports = { save, timeline, recentCalls, merge, validate, recentFieldActivity, recentColleagues, recentTeammates, phoneReviews, resolvePhoneReview };
+const SYNC_REASONS = {
+  "ambiguous-contact": "ACT! found a possible duplicate. Check the active primary email in ACT!.",
+  "contact-details": "Check the advisor's name and primary email. A verified address is needed to link or create an ACT! contact.",
+  "creation-unconfirmed": "Check whether ACT! created the contact before retrying.",
+  "act-user-contact": "This contact is an ACT! user. Confirm the activity owner in ACT! before logging it there.",
+  "no-act-user": "The salesperson's ACT! account could not be matched.",
+  "result-unavailable": "ACT! did not provide the configured activity result.",
+  "no-contact": "The contact could not be verified in ACT!.",
+  "partial": "ACT! recorded the activity for only some attendees.",
+  "unverified": "ACT! did not confirm the activity. Check ACT! history before retrying.",
+  "needs-review": "ACT! returned a result or salesperson that needs review.",
+  "unavailable": "ACT! is still unavailable after multiple attempts.",
+  "scope": "ACT! activity sync is restricted for this advisor.",
+};
+
+async function syncReviews(who, st = store) {
+  const client = await st.contactActivityTable();
+  const filter = odata`PartitionKey eq ${who.id} and RowKey ge ${"activity-"} and RowKey lt ${"activity."} and syncStatus eq ${"needs-review"}`;
+  const entries = [];
+  for await (const row of client.listEntities({ queryOptions: { filter } })) {
+    const activity = decode(row);
+    const person = activity.primaryContact || activity.attendees.find(p => p.id === activity.key);
+    entries.push({ kind: "activity", advisorCrd: activity.key, advisorName: person?.name || activity.key,
+      reviewId: activity.id, reason: "act_activity_review", reasonLabel: "ACT! sync needs attention",
+      detail: SYNC_REASONS[activity.syncReason] || SYNC_REASONS["needs-review"],
+      lastActivityAt: activity.at, actions: ["retry_act_activity"] });
+  }
+  return entries;
+}
+
+async function retrySync(who, id, st = store) {
+  if (!UUID.test(String(id || ""))) throw error("Choose a valid activity.");
+  const client = await st.contactActivityTable();
+  const row = await getOptional(client, who.id, "activity-" + id);
+  if (row?.syncStatus !== "needs-review") return { ok: true };
+  await client.updateEntity({ partitionKey: row.partitionKey, rowKey: row.rowKey,
+    syncStatus: "pending", syncDue: new Date().toISOString(), syncAttempts: 0 }, "Merge", { etag: row.etag });
+  return { ok: true };
+}
+
+module.exports = { syncReviews, retrySync, SYNC_REASONS, save, timeline, recentCalls, merge, validate, recentFieldActivity, recentColleagues, recentTeammates, phoneReviews, resolvePhoneReview };

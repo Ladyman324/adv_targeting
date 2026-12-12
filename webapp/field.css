@@ -1346,10 +1346,14 @@ body.field-app:has(#fieldListDock:not([hidden])){
 .sess-acts svg{width:15px; height:15px; flex:none}
 .sess-foot{margin-top:4px; flex-wrap:nowrap}
 .sess-out button{min-height:44px; border:1px solid var(--hair); border-radius:9px; font-size:13px}
-.sess-out .sess-connected{background:var(--accent); color:var(--accent-ink); border-color:transparent}
 .sess-more{margin:4px 0 8px}
 .sess-more > summary{display:flex; align-items:center; min-height:44px; color:var(--muted);
   font-size:12px; cursor:pointer}
 .sess-more > summary::after{content:"+"; margin-left:6px}
 .sess-more[open] > summary::after{content:"-"}
 .field-queue-form .ca > :not(dialog){display:none}
+
+.sess-note-hint { margin:7px 0 0; color:#96aab5; font-size:12px; }
+.field-history-entry button[data-act-history-retry] { margin:0 0 8px 28px; }
+
+.sess-out[aria-label="Call result"] { grid-template-columns:repeat(4,minmax(0,1fr)); }

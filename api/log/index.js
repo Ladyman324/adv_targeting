@@ -47,6 +47,18 @@ async function withoutInternal(entries) {
   return entries.filter((entry) => !internal.has(entry[0]));
 }
 
+function fieldFollowUp(batch, byId) {
+  const child = byId.get(batch.followUpBatchId);
+  if (child?.sentCount > 0) return { status:"sent", count:child.sentCount };
+  if (["scheduled", "schedule_held"].includes(child?.status))
+    return { status:child.status === "scheduled" ? "scheduled" : "review" };
+  if (["editing", "invalid", "held", "needs_review", "action_required"].includes(child?.status))
+    return { status:"review" };
+  if (child?.status === "canceled") return { status:"canceled" };
+  if (batch.followUpSentUtc) return { status:"sent" };
+  return null;
+}
+
 module.exports = async function (context, req) {
   try {
     const who = store.identity(req);
@@ -71,11 +83,14 @@ module.exports = async function (context, req) {
         const [activity, email] = await Promise.allSettled([
           activities.recentFieldActivity(who),
           req.query.batch_emails === "1"
-            ? require("../shared/email-store").listBatches(who.id, 100, true).then(batches => batches.map(batch => ({
+            ? require("../shared/email-store").listBatches(who.id, 100, true).then(batches => {
+              const byId = new Map(batches.map(batch => [batch.id, batch]));
+              return batches.map(batch => ({
               kind:"email", batchId:batch.id, name:batch.name || batch.sourceListName || "Email batch",
               at:batch.listLastSentUtc || batch.createdUtc, status:batch.status,
-              sent:batch.sentCount, recipients:batch.recipientCount,
-            })))
+              sent:batch.sentCount, recipients:batch.recipientCount, sourceListName:batch.sourceListName,
+              followUp: fieldFollowUp(batch, byId),
+            })); })
             : require("../shared/email-activity").recentFieldEmails(who),
         ]);
         return store.ok(context, {
@@ -165,6 +180,7 @@ module.exports = async function (context, req) {
     }
 
     const body = req.body || {};
+    if (body.op === "retry_act_activity") return store.ok(context, await activities.retrySync(who, body.reviewId));
     if (body.op === "contact_activity") return store.ok(context, await activities.save(who, body));
     if (body.op === "resolve_phone_review")
       return store.ok(context, await activities.resolvePhoneReview(who, body.reviewId));
@@ -187,6 +203,16 @@ module.exports = async function (context, req) {
       throw err;
     }
 
+    if (body.activityId && body.kind === "outcome" && disposition !== "skipped") {
+      const { activity, dnc } = await activities.save(who, {
+        ...body, id:body.activityId, activityType:"call",
+        result:disposition === "attempted" ? "no-answer" : disposition, products:[], attendees:[],
+        confirmedDoNotCall:disposition === "do-not-call", source:"dialer_prompt",
+      });
+      const progress = await store.appendEvent(who, { ...body, disposition, purpose,
+        contactActivity: { id:activity.id, at:activity.at } });
+      return store.ok(context, { ok:true, ...progress, dnc, by:who.name, act:activity.syncStatus });
+    }
     const saved = await store.appendEvent(who, { ...body, disposition, purpose });
 
     // Suppression is a side effect of the disposition rather than a separate

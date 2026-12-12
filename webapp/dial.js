@@ -1034,14 +1034,15 @@
     if (state.trail.length > 50) state.trail.shift();
   }
 
-  async function advance() {
+  async function advance({ persist = true } = {}) {
     leaving();
     // Skips anyone already handled this cycle, so re-running a partly-worked
     // list does not serve people the rep spoke to an hour ago.
     const next = firstPending(state.cursor + 1);
     if (next === -1) { state.cursor = state.items.length; state.running = false; }
     else state.cursor = next;
-    await save();
+    if (persist) await save();
+    else emit();
     return current();
   }
 
@@ -1109,6 +1110,7 @@
       method: "POST",
       body: JSON.stringify({
         crd: String(entry.crd),
+        ...(entry.activityId ? { activityId:entry.activityId } : {}),
         email: entry.email || '',
         name: entry.name || "",
         firm: entry.firm || "",

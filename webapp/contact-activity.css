@@ -498,3 +498,14 @@
 @media (prefers-color-scheme:dark){
   .ca-assets-inline{background:#1a232b; color:#fff; --muted:#8fa1ab}
 }
+
+.ca-sync-chip {
+  display:inline-block; width:max-content; padding:2px 6px; border-radius:5px;
+  border:1px solid #405059; background:transparent; color:#a9babe;
+  font:inherit; font-size:11px; white-space:nowrap;
+}
+.ca-sync-chip[data-status="needs-review"] { border-color:#836334; color:#ffcf86; }
+button.ca-sync-chip { cursor:pointer; }
+.ca-sync-detail { font-size:12px; }
+
+.ca-sheet-heading h4:focus { outline:none; }

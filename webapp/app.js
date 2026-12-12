@@ -4121,12 +4121,14 @@ function queueActionKey(value){
  * here. Server additions are intersected with that table: an unknown action
  * must not turn into a destructive button merely because one client is old. */
 function queueActions(entry){
+  if (entry.reason === "act_activity_review") return ["retry_act_activity"];
   const allowed = entry.reason === "phone_review" ? ["review_phone"] : QUEUE_ACTIONS[entry.reason] || [];
   if (!Array.isArray(entry.actions)) return allowed;
   return [...new Set(entry.actions.map(queueActionKey).filter(a => allowed.includes(a)))];
 }
 
 function queueActionHtml(action, entry, label){
+  if (action === "retry_act_activity") return `<button type="button" class="wq-act" data-wq-action="retry_act_activity" data-wq-review="${esc(entry.reviewId)}">Retry ACT! sync</button>`;
   if (action === "review_phone") return `<button type="button" class="wq-act"
     data-wq-action="review_phone" data-wq-crd="${esc(entry.advisorCrd)}"
     data-wq-review="${esc(entry.reviewId)}">Mark number reviewed</button>`;
@@ -4359,7 +4361,8 @@ async function openWorkQueue(){
       openFollowUp(crd, name);
       return;
     }
-    const payload = action === "review_phone" ? { op:"resolve_phone_review", reviewId:act.dataset.wqReview }
+    const payload = action === "retry_act_activity" ? { op:action, reviewId:act.dataset.wqReview }
+      : action === "review_phone" ? { op:"resolve_phone_review", reviewId:act.dataset.wqReview }
       : action === "snooze" ? { op: "queue_snooze", crd: act.dataset.wqCrd, days: Number(act.dataset.wqDays || 30) }
       : action === "dismiss_bounce"
         ? { op: "queue_dismiss_bounce", crd: act.dataset.wqCrd }
@@ -4371,7 +4374,7 @@ async function openWorkQueue(){
       const rowButtons = act.closest(".wq-row").querySelectorAll("button");
       rowButtons.forEach(button => { button.disabled = true; });
       try {
-        const r = await fetch(action === "review_phone" ? "/api/log" : "/api/email", { method: "POST",
+        const r = await fetch(["review_phone", "retry_act_activity"].includes(action) ? "/api/log" : "/api/email", { method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload) });
         // Checked, because it was not: a 500 used to reload the list as though

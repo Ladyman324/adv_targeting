@@ -147,7 +147,7 @@ const clean = (v, max) => (v === undefined || v === null)
 /* ---------- the log ------------------------------------------------------ */
 async function appendEvent(who, body) {
   const client = await table("log");
-  const at = new Date();
+  const at = body.contactActivity ? new Date(body.contactActivity.at) : new Date();
   const run = body.listRun;
   const trackRun = body.kind === "outcome" && /^[a-z0-9-]{1,40}$/.test(run?.id || "")
     && typeof run.started === "string" && Number.isFinite(Date.parse(run.started))
@@ -155,7 +155,8 @@ async function appendEvent(who, body) {
     && Number.isInteger(run.total) && run.total >= 1 && run.total <= 1000;
   const entity = {
     partitionKey: who.id,
-    rowKey: descendingKey(at),
+    rowKey: body.contactActivity ? descendingKey(at).split("-")[0] + "-" + body.contactActivity.id : descendingKey(at),
+    contactActivityId: body.contactActivity?.id || "",
     atUtc: at.toISOString(),
     userName: clean(who.name),
     crd: clean(body.crd, 32),
@@ -181,7 +182,8 @@ async function appendEvent(who, body) {
     // from the CRM" is a query over the same rows the calls live in.
     actStatus: "",
   };
-  await client.createEntity(entity);
+  try { await client.createEntity(entity); }
+  catch (error) { if (!body.contactActivity || error.statusCode !== 409) throw error; }
   return { id: entity.rowKey, at: entity.atUtc };
 }
 

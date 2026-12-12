@@ -522,6 +522,10 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await connectedForm.getByRole("button", { name:"Remove Christopher (Andrew) Harbour" }).tap();
       assert.equal(await connectedForm.getByRole("button", { name:/Remove Bo Ladyman/ }).count(), 0);
       assert.ok((await mic.boundingBox()).height >= 44);
+      await page.evaluate(() => {
+        window.SpeechRecognition = undefined;
+        window.webkitSpeechRecognition = undefined;
+      });
       await mic.tap();
       assert.equal(await callNote.evaluate(note => note === document.activeElement), true);
       await connectedForm.getByText(/tap the microphone on your keyboard/i).waitFor();
@@ -691,16 +695,27 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await queuePanel.getByText("0 of 2 worked",{exact:true}).waitFor();
       await queuePanel.getByRole("heading",{name:advisor[1],exact:true}).waitFor();
       const beforeSave = writes.length;
-      await queuePanel.getByRole("button",{name:"Connected",exact:true}).tap();
+      const queueConnected = queuePanel.getByRole("button",{name:"Connected",exact:true});
+      const queueNoAnswer = queuePanel.getByRole("button",{name:"No answer",exact:true});
+      const skip = queuePanel.getByRole("button",{name:"Skip",exact:true});
+      assert.equal(await queueConnected.evaluate(button => getComputedStyle(button).backgroundColor),
+        await queueNoAnswer.evaluate(button => getComputedStyle(button).backgroundColor));
+      assert.equal((await skip.boundingBox()).height,(await queueNoAnswer.boundingBox()).height);
+      await queuePanel.getByText("More options",{exact:true}).tap();
+      assert.deepEqual(await queuePanel.locator(".sess-more button").allTextContents().then(labels => labels.map(s => s.trim())),
+        ["Wrong number","Do not call"]);
+      await queuePanel.locator("#autoDial").check();
+      await queueConnected.tap();
       const queueForm = page.getByRole("dialog",{name:/Call.*Connected/});
       await queueForm.waitFor();
+      assert.equal(await queueForm.getByRole("heading").evaluate(heading => getComputedStyle(heading).outlineStyle),"none");
+      assert.equal(await queuePanel.locator(".sess-count").count(),0);
+      assert.equal(writes.length,beforeSave);
       await queueForm.getByRole("button",{name:/All-Cap Value/}).tap();
       await page.evaluate(() => {
-        window.SpeechRecognition = class {
-          get processLocally() { return this.local; }
-          set processLocally(value) { this.local = value; }
+        Object.defineProperty(navigator,"userAgent",{configurable:true,value:"iPhone Safari"});
+        window.webkitSpeechRecognition = class {
           start() {
-            if (!this.local) throw Error("Expected local recognition");
             this.onstart();
             this.onresult({resultIndex:0,results:[Object.assign([{transcript:"Sample dictation"}],{isFinal:true})]});
           }
@@ -717,9 +732,10 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.match(writes.at(-1)[1].note,/Products discussed: ACV/);
       assert.match(writes.at(-1)[1].note,/Sample dictation/);
       await queuePanel.getByText("1 of 2 worked",{exact:true}).waitFor();
-      await queuePanel.getByRole("button",{name:"No answer",exact:true}).tap();
+      await queuePanel.locator(".sess-count").waitFor();
+      await queuePanel.getByRole("button",{name:"Voicemail",exact:true}).tap();
       await queuePanel.waitFor({state:"hidden"});
-      assert.equal(writes.at(-1)[1].disposition,"attempted");
+      assert.equal(writes.at(-1)[1].disposition,"voicemail");
       assert.deepEqual(errors, []);
       console.log("Field layout and queue actions verified at " + width
         + " px (sample row height " + Math.round(rowBox.height) + " px)");

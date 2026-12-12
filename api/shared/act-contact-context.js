@@ -155,7 +155,7 @@ function createService({ lookup, addressService, resolve, act, journal, mailCode
       }
     });
   }
-  return { search, lookupContacts, advisorStatuses, preview, change };
+  return { search, lookupContacts, advisorStatuses, preview, change, draftFor };
 }
 
 let installed;
@@ -168,4 +168,4 @@ function service() {
   }
   return installed;
 }
-module.exports = { service, createService };
+module.exports = { service, createService, defaultMailCode };

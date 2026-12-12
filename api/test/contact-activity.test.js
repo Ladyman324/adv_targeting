@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { save, merge, validate, recentColleagues, recentTeammates, recentFieldActivity } = require("../shared/contact-activity");
 const { activityStaffName, logContactActivity } = require("../shared/act");
+const { processActivity } = require("../act-activity-sync");
 
 const user = { id:"rep-1",name:"rep@eicatlanta.com" };
 const date = new Date().toISOString();
@@ -42,6 +43,9 @@ test("one durable meeting is shared with every attendee and mirrors only once on
   const previous = JSON.parse(stored.data);
   previous.attendees.find(person => person.kind === "internal_user").name = staff.name;
   stored.data = JSON.stringify(previous);
+  assert.equal(first.activity.syncStatus, "pending");
+  assert.equal(mirrors, 0);
+  await processActivity(table, stored, deps.act, Date.now);
   const second = await save(staff,draft(),deps);
   assert.equal(second.activity.id, first.activity.id);
   assert.equal(second.activity.syncStatus, "written");
@@ -69,6 +73,8 @@ test("field defaults can be removed without losing the card's history or logger"
     } } };
   const saved = await save(staff, omitted, deps);
   await save(staff, omitted, deps);
+  assert.equal(seen.length, 0);
+  await processActivity(table, [...table.data.values()].find(row => row.data), deps.act, Date.now);
   assert.equal(seen.length, 1);
   assert.deepEqual(seen[0].attendees, []);
   assert.equal(seen[0].primaryContact.id, "1234567");
@@ -182,7 +188,7 @@ test("the new form uses server save time and retries keep the first timestamp", 
   const old = { ...JSON.parse(stored.data), at:"2026-12-10T20:21:15.000Z" };
   stored.data = JSON.stringify(old);
   assert.equal((await save(user,body,deps)).activity.at,old.at);
-  assert.equal(writes,1);
+  assert.equal(writes,0);
   await assert.rejects(save(user,{ ...body, note:"A different meeting" },deps), /already used/);
 });
 
@@ -262,6 +268,7 @@ test("a confirmed do-not-call flag is available on retry without another ACT! hi
   };
   const entry = draft({ activityType:"call",result:"do-not-call",confirmedDoNotCall:true,attendees:[] });
   assert.deepEqual((await save(user,entry,deps)).dnc,dnc);
+  await processActivity(table, [...table.data.values()].find(row => row.data), deps.act, Date.now);
   assert.deepEqual((await save(user,entry,deps)).dnc,dnc);
   assert.equal(count,1);
   assert.equal(calls,2);
@@ -302,4 +309,30 @@ test("Field history reads the signed-in rep's recent meetings and call outcomes"
   assert.deepEqual(rows.map(row => [row.kind,row.name]), [["meeting","Alex Advisor"],["call","Call contact"]]);
   assert.equal(rows[0].note,"Reviewed mandate");
   assert.equal(rows[0].attendees,undefined);
+});
+
+test("a temporary CRM outage leaves the activity durable and schedules another attempt", async () => {
+  const table = fakeTable();
+  const deps = { store:{ contactActivityTable:async () => table } };
+  await save(user, draft(), deps);
+  const row = [...table.data.values()].find(entry => entry.data);
+  const now = Date.now();
+  const crm = { logContactActivity:async () => { throw Object.assign(Error("unavailable"), { actHttpStatus:503 }); } };
+  await processActivity(table, row, crm, () => now);
+  const after = await table.getEntity(row.partitionKey, row.rowKey);
+  assert.equal(after.syncStatus, "pending");
+  assert.equal(after.syncAttempts, 1);
+  assert.equal(after.syncDue, new Date(now + 60000).toISOString());
+});
+
+test("an ambiguous task creation never issues a second POST when its marker is missing", async () => {
+  const entry = validate(user, draft({ activityType:"call", result:"connected" }));
+  const calls = [];
+  const result = await logContactActivity(user, entry, {
+    configured:() => true, userIdFor:async () => ({ id:"rep", name:"Rep" }),
+    request:async (method, url) => { calls.push([method, url]); return []; },
+    progress:{ phase:"posting", contactIds:["contact-one"] },
+  });
+  assert.equal(result.status, "unverified");
+  assert.deepEqual(calls, [["GET", "api/contacts/contact-one/history"]]);
 });

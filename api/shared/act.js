@@ -183,7 +183,9 @@ async function authorize(timeoutMs = 0) {
 }
 
 async function call(method, url, body, attempt = 0, timeoutMs = 0) {
-  const t = await authorize(timeoutMs);
+  let t;
+  try { t = await authorize(timeoutMs); }
+  catch (error) { error.actBeforeRequest = true; throw error; }
   const r = await fetch(`${BASE}/${url.replace(/^\//, "")}`, {
     method,
     headers: {
@@ -202,7 +204,7 @@ async function call(method, url, body, attempt = 0, timeoutMs = 0) {
     return call(method, url, body, attempt + 1, timeoutMs);
   }
   if (!r.ok) {
-    throw new Error(`Act! ${method} ${url} -> ${r.status} ${(await r.text()).slice(0, 200)}`);
+    throw Object.assign(new Error(`Act! ${method} ${url} -> ${r.status} ${(await r.text()).slice(0, 200)}`), { actHttpStatus: r.status });
   }
   const text = await r.text();
   try { return text ? JSON.parse(text) : null; } catch { return text; }
@@ -464,9 +466,61 @@ async function meetingTypes(request) {
   return result ? { type: type.id, result } : null;
 }
 
+async function resolveLoggedContact(who, person) {
+  const key = person.id;
+  if (ONLY.size && !ONLY.has(key)) return { reason: "scope" };
+  const request = (method, url) => call(method, url, undefined, 0, 15000);
+  const linked = await activityTarget(person, request);
+  if (linked) {
+    const record = await request("GET", "api/contacts/" + encodeURIComponent(linked));
+    return record?.isUser ? { reason: "act-user-contact" }
+      : record?.id && record.isActive !== false && !record.isPrivate ? { id:linked } : { reason:"no-contact" };
+  }
+  if (directory.isContactKey(key)) return { reason: "no-contact" };
+  // Use the server's own advisor email for a new link or contact.
+  const context = require("./act-contact-context").service();
+  const draft = await context.draftFor(key);
+  if (!draft || addressKey(person.email) !== draft.emailAddress)
+    return { reason: "contact-details" };
+  const journal = require("./address-change-store");
+  return journal.lock("create-" + key, async () => {
+    const literal = "'" + draft.emailAddress.replace(/'/g, "''") + "'";
+    const query = new URLSearchParams({ $filter: "EmailAddress eq " + literal, $top: "2" });
+    const response = await request("GET", "api/contacts?" + query);
+    const rows = Array.isArray(response) ? response : response?.value;
+    if (!Array.isArray(rows)) throw new Error("ACT! returned an invalid primary-email lookup.");
+    if (rows.length) {
+      const match = rows[0];
+      if (rows.length !== 1 || response?.["@odata.nextLink"] || response?.["odata.nextLink"]
+          || addressKey(match.emailAddress) !== draft.emailAddress || !match.id
+          || match.isActive === false || match.isPrivate)
+        return { reason: "ambiguous-contact" };
+      if (match.isUser) return { reason: "act-user-contact" };
+      const previous = await journal.creationStatus(key);
+      if (previous?.state === "pending" && String(match.customFields?.crd || "") === key)
+        await journal.finishCreation(key, match.id);
+      return { id: match.id };
+    }
+    const previous = await journal.creationStatus(key);
+    if (previous) return { reason: "creation-unconfirmed" };
+    // Existing creation rules also detect contact records with an alternate address
+    // or the same name. Those records need review, never an automatic merge.
+    if (await findContactDuplicates(key, draft)) return { reason: "ambiguous-contact" };
+    draft.customFields.email__y_n = await require("./act-contact-context").defaultMailCode(key, draft.emailAddress);
+    await journal.reserveCreation(key, who, draft);
+    const record = await addContact(key, draft);
+    if (!record?.id || addressKey(record.emailAddress) !== draft.emailAddress ||
+        String(record.customFields?.crd || "") !== key)
+      return { reason: "creation-unconfirmed" };
+    await journal.finishCreation(key, record.id);
+    return { id: record.id };
+  });
+}
+
 async function logContactActivity(who, entry, deps = {
-  configured, request: call, userIdFor, activityTarget,
-}) {
+  configured, request: (method, url, body) => call(method, url, body, 0, 15000), userIdFor, activityTarget,
+}, work = {}) {
+  deps = { ...deps, ...work };
   if (!deps.configured()) return { status: "off" };
   const request = deps.request;
   const meeting = entry.kind === "meeting";
@@ -478,12 +532,18 @@ async function logContactActivity(who, entry, deps = {
   const targets = entry.attendees.filter(person => person.kind === "contact");
   if (entry.primaryContact) targets.push(entry.primaryContact);
   const contacts = targets.filter(person => entry.result !== "do-not-call" || person.id === entry.key);
-  const resolved = await Promise.all(contacts.map(person => deps.activityTarget(person, request)));
-  const linked = [...new Set(resolved.filter(Boolean))];
+  const primary = contacts.find(person => person.id === entry.key);
+  let linked = deps.progress?.contactIds;
+  if (!linked?.length) {
+    const target = deps.resolvePrimary && primary ? await deps.resolvePrimary(who, primary) : null;
+    if (target && !target.id) return { status: "needs-review", reason: target.reason || "no-contact" };
+    const resolved = await Promise.all(contacts.map(person => target && person === primary
+      ? target.id : deps.activityTarget(person, request)));
+    linked = [...new Set(resolved.filter(Boolean))];
+  }
   if (!linked.length) return { status: "no-contact" };
   const when = new Date(entry.at);
   const end = new Date(when.getTime() + 60000);
-  const primary = contacts.find(person => person.id === entry.key);
   const subject = (meeting ? "Meeting" : "Call") + " — " + (primary?.name || entry.key);
   const marker = "AdvisorMapActivity:" + entry.id;
   const details = [resultInfo.result.note, entry.note,
@@ -492,21 +552,44 @@ async function logContactActivity(who, entry, deps = {
     entry.phone && !meeting && "Number dialed: " + entry.phone,
     marker].filter(Boolean).join("\n");
   const times = { startTime: when.toISOString(), endTime: end.toISOString() };
-  const task = await request("POST", "api/organizers/" + encodeURIComponent(rep.id) + "/tasks", {
-    subject, details, ...times, scheduledForId: rep.id, scheduledFor: rep.name,
-    activityTypeId: resultInfo.type, contacts: linked.map(id => ({ id })),
-    isPrivate: false, isTimeless: Boolean(entry.occurredOn),
-  });
-  const taskId = (task && task.id) || (typeof task === "string" ? task : "");
-  if (!taskId) return { status: "needs-review" };
-  await request("PUT", "api/tasks/" + encodeURIComponent(taskId) + "/clear", {
-    result: { id: resultInfo.result.id, name: resultInfo.result.name },
-    history: { ...times, includeDetailsToHistory: true, subject, details, isPrivate: false },
-  });
-  const checked = await Promise.all(linked.map(async id => {
+  const readHistory = () => Promise.all(linked.map(async id => {
     const rows = readRows(await request("GET", "api/contacts/" + encodeURIComponent(id) + "/history"));
     return rows.find(row => String(row.details || row.notes || "").includes(marker));
   }));
+  let checked;
+  if (deps.progress?.phase) checked = await readHistory();
+  if (!checked?.some(Boolean)) {
+    if (["posting", "clearing"].includes(deps.progress?.phase)) return { status: "unverified" };
+    let taskId = deps.progress?.taskId;
+    if (!taskId) {
+      await deps.checkpoint?.({ phase: "posting", contactIds: linked });
+      let task;
+      try {
+        task = await request("POST", "api/organizers/" + encodeURIComponent(rep.id) + "/tasks", {
+          subject, details, ...times, scheduledForId: rep.id, scheduledFor: rep.name,
+          activityTypeId: resultInfo.type, contacts: linked.map(id => ({ id })),
+          isPrivate: false, isTimeless: Boolean(entry.occurredOn),
+        });
+      } catch (error) {
+        if (error.actBeforeRequest || [401, 429].includes(error.actHttpStatus)) await deps.checkpoint?.({ phase: "", contactIds: linked });
+        throw error;
+      }
+      taskId = task?.id || (typeof task === "string" ? task : "");
+      if (!taskId) return { status: "unverified" };
+      await deps.checkpoint?.({ phase: "task", taskId, contactIds: linked });
+    }
+    await deps.checkpoint?.({ phase: "clearing", taskId, contactIds: linked });
+    try {
+      await request("PUT", "api/tasks/" + encodeURIComponent(taskId) + "/clear", {
+        result: { id: resultInfo.result.id, name: resultInfo.result.name },
+        history: { ...times, includeDetailsToHistory: true, subject, details, isPrivate: false },
+      });
+    } catch (error) {
+      if (error.actBeforeRequest || [401, 429].includes(error.actHttpStatus)) await deps.checkpoint?.({ phase: "task", taskId, contactIds: linked });
+      throw error;
+    }
+    checked = await readHistory();
+  }
   const matched = checked.filter(Boolean);
   const ids = [...new Set(matched.map(row => String(row.id || "")).filter(Boolean))];
   const mismatches = matched.filter(row => {
@@ -1083,7 +1166,7 @@ async function addContact(crd, draft) {
   return call("GET", "api/contacts/" + encodeURIComponent(id), undefined, 0, 20000);
 }
 
-module.exports = { configured, logContactActivity, activityStaff, activityStaffName, logCall, logEmail, historyFor, diagnose, contactStatus,
+module.exports = { configured, logContactActivity, resolveLoggedContact, activityStaff, activityStaffName, logCall, logEmail, historyFor, diagnose, contactStatus,
   markDoNotEmail, markHardBounce, actFields, actContact, setMailCode, MAIL_CODE_RANK,
   addressRecord, findContactDuplicates, addContact,
                    RESULTS, PURPOSES };

@@ -168,6 +168,22 @@
     return value.endsWith("@eicatlanta.com") ? value.slice(0, -15) : value;
   }
 
+  function syncChip(row, compact = false) {
+    if (!["needs-review", "pending"].includes(row.status)) return "";
+    const label = row.status === "needs-review" ? "Needs attention" : compact ? "Pending" : "ACT! sync pending";
+    return row.status === "needs-review" && !compact
+      ? `<button type="button" class="ca-sync-chip" data-status="needs-review" data-ca-sync-detail aria-expanded="false">${label}</button>`
+      : `<span class="ca-sync-chip" data-status="${row.status}">${label}</span>`;
+  }
+
+  function syncDetail(row, compact = false) {
+    if (row.status === "written") return '<p class="ca-row-meta">Synced to ACT!</p>';
+    if (row.status !== "needs-review") return "";
+    return `<div class="ca-sync-detail"${compact ? "" : " hidden"}><p>${escape(row.syncReason || "Check the activity in ACT!.")}</p>
+      ${row.canRetrySync ? `<button type="button" class="ca-text" data-ca-sync-retry="${escape(row.id.slice(9))}">Retry ACT! sync</button>` : ""}
+    </div>`;
+  }
+
   function renderRows(rows, full, personName, expandedNotes, freshId, fieldKey) {
     return rows.map(row => {
       const date = new Date(row.at);
@@ -209,6 +225,7 @@
           <div class="ca-row-line"><span class="ca-row-type" title="${escape(label)}"><strong>${escape(type)}</strong>${captured
             ? '<span class="ca-captured"> · auto-captured</span>' : ""}</span>
             <span class="ca-row-date" title="${escape(detail)}">${escape(meta)}</span></div>
+          ${syncChip(row)}${syncDetail(row)}
           ${subject ? `<p class="ca-row-subject">${escape(subject)}</p>` : ""}
           ${note ? `<p class="ca-row-note${expanded ? " ca-note-expanded" : ""}">${escape(note)}</p>
             <button type="button" class="ca-note-toggle" data-ca-note-toggle aria-expanded="${expanded}"${expanded ? "" : " hidden"}>
@@ -243,8 +260,9 @@
         <summary>${icon(row.kind)}<strong>${kind}</strong>
           ${shortResult ? `<span class="ca-compact-result" title="${escape(result)}">· ${escape(shortResult)}</span>` : ""}
           <span class="ca-compact-note">${escape(note || subject)}</span>
-          <time>${escape(when)}</time></summary>
+          ${syncChip(row, true)}<time>${escape(when)}</time></summary>
         <div class="ca-compact-detail">
+          ${syncDetail(row, true)}
           ${subject && subject !== note ? `<strong>${escape(subject)}</strong>` : ""}
           ${note ? `<p>${escape(note)}</p>` : ""}
           ${meta ? `<p class="ca-row-meta">${escape(meta)}</p>` : ""}
@@ -437,7 +455,7 @@
     }
 
     function begin(kind, dial, connected = false) {
-      if (!state || state.kind !== kind || dial) {
+      if (!state || state.kind !== kind || dial || connected) {
         const shared = state?.mode === "form" && !dial ? state : null;
         state = { id: crypto.randomUUID(), kind, mode: !connected && (dial || (field && kind === "call")) ? "prompt" : "form",
           result: connected ? "connected" : "", products: shared?.products || new Set(), attendees: shared?.attendees || new Map(),
@@ -584,7 +602,7 @@
           placeholder="${placeholder}"${sheet ? ` aria-describedby="${formId}-dictate"` : ""}>${escape(state.note)}</textarea>
         ${sheet ? `<button type="button" class="ca-mic" data-ca-dictate aria-label="${recognition ? "Stop dictation" : "Dictate note"}"
           title="${recognition ? "Stop dictation" : "Dictate note"}" aria-pressed="${Boolean(recognition)}" aria-describedby="${formId}-dictate">${icon("mic")}</button></div>
-          <p class="ca-dictate-hint" id="${formId}-dictate" role="status">${recognition ? "Listening…" : "Use your keyboard’s microphone to dictate."}</p></div>` : ""}
+          <p class="ca-dictate-hint" id="${formId}-dictate" role="status">${recognition ? "Listening…" : "Tap the microphone to dictate."}</p></div>` : ""}
       </form>`;
       showSheet();
       if (sheet && state.note) sizeNote(region.querySelector("[data-ca-note]"));
@@ -869,7 +887,7 @@
       try {
         if (config.saveConnected) {
           await config.saveConnected({
-            note:chosen.note, products:[...chosen.products],
+            id:chosen.id, note:chosen.note, products:[...chosen.products],
             attendees:[
               ...(!chosen.omittedDefaults.has("contact") ? [card.name] : []),
               ...(!chosen.omittedDefaults.has("self") ? [selfName()] : []),
@@ -910,7 +928,7 @@
         closeForm();
         const statusMap = {
           written: "Saved to ACT! history.", off: "Saved in Advisor Map.", "no-contact": "Saved in Advisor Map. ACT! link unavailable.",
-          partial: "Saved. ACT! history synced for linked attendees.", pending: "Saved. ACT! confirmation is pending.",
+          partial: "Saved. ACT! history synced for linked attendees.", pending: "ACT! sync pending.",
         };
         const syncMessage = statusMap[result.activity.syncStatus] || "Saved in Advisor Map. ACT! history needs review.";
         if (sheet) {
@@ -921,7 +939,7 @@
           const name = chosen.omittedDefaults.has("contact") ? "" : shortName(card.name, config.usedName);
           savedPreview = { id:"activity:" + activity.id, kind:chosen.kind, at:activity.at, by:selfName(),
             label:chosen.kind === "call" ? results[chosen.result] : "Meeting", note:chosen.note,
-            products:discussionProducts.filter(([code]) => chosen.products.has(code)).map(([code]) => code), attendees, contactLabel:name, source:"Map" };
+            products:discussionProducts.filter(([code]) => chosen.products.has(code)).map(([code]) => code), attendees, contactLabel:name, source:"Map", status:activity.syncStatus };
           const logged = chosen.kind === "call" ? "Call logged" : "Meeting logged";
           showStatus(activity.syncStatus === "written" ? logged : logged + " · " + syncMessage);
           const check = document.createElement("span");
@@ -1006,6 +1024,22 @@
         if (historyExpanded && searchHistory) searchHistory.scrollIntoView({ block:"nearest" });
         return;
       }
+      if ("caSyncDetail" in d) {
+        const detail = button.nextElementSibling;
+        detail.hidden = !detail.hidden;
+        button.setAttribute("aria-expanded", String(!detail.hidden));
+        return;
+      }
+      if (d.caSyncRetry) {
+        button.disabled = true;
+        fetch("/api/log", { method:"POST", headers:{ "Content-Type":"application/json" },
+          body:JSON.stringify({ op:"retry_act_activity", reviewId:d.caSyncRetry }) })
+          .then(response => {
+            if (!response.ok) throw new Error("ACT! sync could not be queued. Try again.");
+            return load(true, true);
+          }).catch(error => { button.disabled = false; alert(error.message); });
+        return;
+      }
       if (d.caRetry) { load(d.caRetry === "full", true); return; }
       if ("caNoteToggle" in d) {
         const key = button.closest("[data-ca-entry]").dataset.caEntry;
@@ -1032,9 +1066,12 @@
       if ("caDictate" in d) {
         if (recognition) { recognition.stop(); return; }
         const note = region.querySelector("[data-ca-note]");
-        note.focus({ preventScroll:true });
-        note.setSelectionRange(note.value.length, note.value.length);
-        const fallback = "Tap the microphone on your keyboard, then review what it types.";
+        const fallback = "Tap the microphone on your keyboard to dictate.";
+        const keyboard = () => {
+          note.focus({ preventScroll:true });
+          note.setSelectionRange(note.value.length, note.value.length);
+          hint(fallback);
+        };
         const hint = message => {
           const status = region.querySelector(".ca-dictate-hint");
           if (status) status.textContent = message;
@@ -1044,12 +1081,15 @@
             control.setAttribute("aria-label",recognition ? "Stop dictation" : "Dictate note");
           }
         };
-        const Speech = root.SpeechRecognition || root.webkitSpeechRecognition;
-        if (!Speech || !("processLocally" in Speech.prototype)) { hint(fallback); return; }
+        const apple = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+          (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        const Speech = apple ? root.webkitSpeechRecognition || root.SpeechRecognition
+          : root.SpeechRecognition || root.webkitSpeechRecognition;
+        if (!Speech || (!apple && !("processLocally" in Speech.prototype))) { keyboard(); return; }
         const dictation = new Speech();
-        dictation.processLocally = true;
+        if ("processLocally" in Speech.prototype) dictation.processLocally = true;
         dictation.lang = document.documentElement.lang || "en-US";
-        dictation.continuous = true;
+        dictation.continuous = !apple;
         recognition = dictation;
         const finish = message => {
           if (recognition !== dictation) return;
