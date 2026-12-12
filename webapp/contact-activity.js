@@ -1024,7 +1024,7 @@
         });
         if (result.dnc && root.Dial) {
           root.Dial.state.dnc.set(crd, result.dnc);
-          const cardHost = host.closest(".contact-panel, #sheetInner, .act-dialog-body, #list > li");
+          const cardHost = host.closest(".contact-panel, #sheetInner, .act-dialog-body, .advisor-rows > li");
           cardHost?.querySelectorAll('[data-act-queue], [data-queue], [data-queue-toggle]')
             .forEach(button => { button.disabled = true; });
           cardHost?.querySelectorAll('[data-call], [data-contact="work"], [data-contact="cell"], [data-act-call]')

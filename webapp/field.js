@@ -236,11 +236,11 @@ function hasAssets(r){
 const isRanked = (r) => r[COL.ranked] === 1;
 const rankedYear = (r) => COL.ranked_year == null ? null : (r[COL.ranked_year] || null);
 
-function passes(r){
-  if (CHIPS.direct && !isDirect(r)) return false;
-  if (CHIPS.crm && !isCRM(r)) return false;
-  if (CHIPS.assets && !hasAssets(r)) return false;
-  if (CHIPS.ranked && !isRanked(r)) return false;
+function passes(r, filters = CHIPS){
+  if (filters.direct && !isDirect(r)) return false;
+  if (filters.crm && !isCRM(r)) return false;
+  if (filters.assets && !hasAssets(r)) return false;
+  if (filters.ranked && !isRanked(r)) return false;
   return true;
 }
 
@@ -278,7 +278,7 @@ function render(rows, note){
   ROWS = rows;
   if (note !== undefined) { NOTE = note; limit = PAGE; }
 
-  const matched = fieldResultsInOrder(rows.filter(passes));
+  const matched = fieldResultsInOrder(rows.filter(r => passes(r)));
   const shown = matched.slice(0, limit);
   if (!shown.some(row => String(row[COL.crd]) === expandedAdvisorCrd)) expandedAdvisorCrd = "";
   const count = $("fieldResultCount");
@@ -347,7 +347,7 @@ function loadTouches() {
   requestedTouches = true;
   // Use existing bulk reads. Never request one ACT! timeline per visible row.
   function drawTouches() {
-    for (const detail of $("list").querySelectorAll(".field-advisor-detail"))
+    for (const detail of document.querySelectorAll(".advisor-rows .field-advisor-detail"))
       detail.parentElement.querySelector("[data-touch]").innerHTML = touchBadge(detail.dataset.crd);
   }
   fetch("/api/log?mine=1&limit=100", {cache:"no-store"}).then(response => response.ok ? response.json() : {}).then(data => {
@@ -365,8 +365,9 @@ function loadTouches() {
   }).catch(() => { requestedTouches = false; });
 }
 
-function contactRowHtml(r, i){
-  const dist = HERE && !r.remoteCell ? `${milesBetween(HERE.lat, HERE.lon, r).toFixed(1)} mi` : "";
+function contactRowHtml(r, i, depth = 0){
+  const distance = HERE && !r.remoteCell ? milesBetween(HERE.lat,HERE.lon,r) : NaN;
+  const dist = Number.isFinite(distance) ? `${distance.toFixed(1)} mi` : "";
   const assetBook = bookFor(r[COL.crd]);
   const assetTotal = assetBook
     ? (assetBook.acv || 0) + (assetBook.lcv || 0) + (assetBook.mf || 0)
@@ -400,8 +401,8 @@ function contactRowHtml(r, i){
     : `<a class="mail" href="mailto:${esc(r[COL.email])}"
          title="Opens outside the app; nothing is logged and app suppression controls do not apply"
          aria-label="Open a raw email to ${name}">${FIELD_MAIL_ICON}</a>`;
-  const expanded = expandedAdvisorCrd === String(r[COL.crd]);
-  const detailId = `fieldAdvisorDetail-${i}`;
+  const expanded = !depth && expandedAdvisorCrd === String(r[COL.crd]);
+  const detailId = `fieldAdvisorDetail-${depth}-${i}`;
   return `
     <div class="field-advisor-summary">
       <div class="field-advisor-header">
@@ -435,7 +436,10 @@ function activeListBadge(crd) {
 }
 
 function refreshFinderMembership() {
-  const list = $("list");
+  for (const list of document.querySelectorAll(".advisor-rows")) refreshRowBadges(list);
+}
+
+function refreshRowBadges(list) {
   for (const [i,row] of (list._shown || []).entries()) {
     const badges = list.children[i]?.querySelector(".contact-badges");
     if (!badges) continue;
@@ -456,12 +460,161 @@ function updateInlineAssets(detail, row, practice) {
   }
 }
 
+// Retain the underlying rows, expanded activity and scroll position while browsing a roster.
+const rosterStack = [];
+function closeRoster(back = false) {
+  if (!rosterStack.length) return;
+  let pane;
+  do {
+    pane = rosterStack.pop();
+    pane.remove();
+  } while (!back && rosterStack.length);
+  const previous = rosterStack.at(-1);
+  if (previous) {
+    previous.hidden = false;
+    previous.scrollTop = previous._offset;
+  } else {
+    for (const el of document.querySelectorAll("[data-roster-inert]")) {
+      el.inert = false;
+      delete el.dataset.rosterInert;
+    }
+  }
+  pane._opener?.focus({preventScroll:true});
+}
+
+async function openRoster(trigger, row, neighbors = null) {
+  const team = !neighbors;
+  const key = team ? "team:" + (row[COL.team_key] || row[COL.team]) : "office:" + row[COL.office] + ":" + row[COL.crd];
+  const previous = rosterStack.at(-1);
+  if (rosterStack.some(view => view._key === key)) {
+    while (rosterStack.at(-1)._key !== key) closeRoster(true);
+    return;
+  }
+  if (previous) {
+    previous._offset = previous.scrollTop;
+    previous.hidden = true;
+  } else {
+    for (const el of $("fieldAdvisors").children) {
+      if (el.id === "fieldListDock" || el.inert) continue;
+      el.dataset.rosterInert = "";
+      el.inert = true;
+    }
+  }
+  const pane = document.createElement("section");
+  pane._opener = trigger;
+  pane._key = key;
+  pane.className = "field-roster";
+  pane.setAttribute("role","dialog");
+  const title = team ? row[COL.team] : "Other advisors in this building";
+  pane.setAttribute("aria-label",title);
+  pane.innerHTML = `<header>
+    ${previous ? '<button type="button" data-back>‹ Back</button>' : ""}
+    <h2>${esc(title)}</h2><button type="button" data-close>Close</button></header>
+    <div class="roster-tools">
+      <p>${esc(team ? row[COL.firm] || "" : fieldWorkingAddress(row))}</p>
+      <div data-team-book></div>
+      <div class="field-search">${fieldSearchIcon}<input type="search" aria-label="Search this roster" placeholder="Search advisors or firms"></div>
+      <div class="roster-chips" role="group" aria-label="Roster filters"></div>
+      <p role="status">Loading advisors…</p>
+    </div><ul class="roster-rows advisor-rows"></ul><div class="roster-missing"></div>`;
+  $("fieldAdvisors").append(pane);
+  rosterStack.push(pane);
+  pane.querySelector("[data-close]").onclick = () => closeRoster();
+  pane.querySelector("[data-close]").focus({preventScroll:true});
+  if (previous) pane.querySelector("[data-back]").onclick = () => closeRoster(true);
+  pane.addEventListener("keydown",event => {
+    if (event.key !== "Escape" || event.defaultPrevented || pane.querySelector("dialog[open]")) return;
+    if (event.target.matches("input") && event.target.value) return;
+    event.preventDefault();
+    closeRoster(true);
+  });
+  const search = pane.querySelector("input");
+  const list = pane.querySelector("ul");
+  const status = pane.querySelector('[role="status"]');
+  const filters = {};
+  const chips = pane.querySelector(".roster-chips");
+  for (const original of $("chips").children) {
+    const button = original.cloneNode(true);
+    const filter = button.dataset.chip;
+    button.removeAttribute("id");
+    delete button.dataset.chip;
+    button.classList.remove("on");
+    button.setAttribute("aria-pressed","false");
+    button.onclick = () => {
+      filters[filter] = !filters[filter];
+      button.classList.toggle("on",filters[filter]);
+      button.setAttribute("aria-pressed",String(filters[filter]));
+      draw();
+    };
+    chips.append(button);
+  }
+  const rows = [], missing = [];
+  const depth = rosterStack.length;
+  let loading = true;
+  function draw() {
+    const terms = search.value.toLowerCase().trim().split(/\s+/);
+    const matches = text => terms.every(term => text.toLowerCase().includes(term));
+    const shown = rows.filter(r => passes(r, filters) && matches(
+      [r[COL.name],r[COL.firm],r[COL.city],r[COL.state]].join(" ")));
+    const unplaced = Object.values(filters).some(Boolean) ? [] : missing.filter(name => matches(name));
+    const n = shown.length + unplaced.length;
+    status.textContent = loading ? "Loading advisors…" : n ? n + (n === 1 ? " advisor" : " advisors") : "No matching advisors";
+    list._shown = shown;
+    list.innerHTML = shown.map((person,i) => `<li>${contactRowHtml(person,i,depth)}</li>`).join("");
+    pane.querySelector(".roster-missing").innerHTML = unplaced.map(name =>
+      `<p>${esc(name)}<br><small>Contact details unavailable</small></p>`).join("");
+  }
+  search.oninput = draw;
+  if (team) {
+    const practice = trigger.closest(".field-advisor-detail")._practice ||
+      (await practicesFor(row[COL.state]))[row[COL.team_key]];
+    if (!pane.isConnected) return;
+    if (!practice?.m?.length) {
+      search.disabled = true;
+      chips.hidden = true;
+      status.textContent = "Team roster unavailable.";
+      return;
+    }
+    const members = new Map(practice.m.map(([id,name]) => [String(id),name]));
+    members.set(String(row[COL.crd]),row[COL.name]);
+    if (BOOK) {
+      const book = AssetProductFilters.totals(BOOK,[...members.keys()]);
+      if (book) pane.querySelector("[data-team-book]").innerHTML = ContactActivityView.assets([{
+        label:"TEAM",book,total:book.total,detail:book.accounts + " accounts · shared accounts counted once"
+      }], money, true);
+    }
+    const loaded = new Map();
+    for (const tile of TILE_CACHE.values()) for (const r of tile) {
+      const id = String(r[COL.crd]);
+      if (members.has(id)) loaded.set(id,r);
+    }
+    loaded.set(String(row[COL.crd]),row);
+    const pending = [...members].filter(([id]) => !loaded.has(id));
+    for (let i = 0; i < pending.length; i += 4) {
+      if (!pane.isConnected) return;
+      await Promise.all(pending.slice(i,i+4).map(async ([id,name]) => {
+        const person = await locateFlagged(id,name).catch(() => null);
+        if (person) loaded.set(id,person);
+        else missing.push(name || "CRD " + id);
+      }));
+    }
+    rows.push(...loaded.values());
+  } else rows.push(...neighbors);
+  if (!pane.isConnected) return;
+  rows.sort((a,b) => (!team && Number(hasAssets(b)) - Number(hasAssets(a))) ||
+    a[COL.name].localeCompare(b[COL.name]));
+  loading = false;
+  draw();
+}
+
 function mountInlineAdvisor(detail, row) {
   if (row.remoteCell) {
     detail.innerHTML = '<p class="field-detail-status" role="status">Loading advisor details…</p>';
     return;
   }
+  const scope = detail.closest(".field-roster")?._key;
   const teamName = row[COL.team];
+  const showTeam = teamName && scope !== "team:" + (row[COL.team_key] || teamName);
   const phone = row[COL.phone] || row[COL.mobile];
   const number = esc(fieldPhoneDisplay(row[COL.phone_pretty] || phone));
   const href = row[COL.tier] === "review" ? "" : Dial.telHref(row[COL.crd], phone);
@@ -470,9 +623,9 @@ function mountInlineAdvisor(detail, row) {
   const phoneRow = FIELD_PHONE_ICON + '<span>' + number + '</span><small>' + label + '</small>';
   const contactLine = (number ? href ? `<a aria-label="${number}" href="${esc(href)}" data-call="${esc(row[COL.crd])}">${phoneRow}</a>`
     : `<div>${phoneRow}</div>` : "") + (email ? `<a href="mailto:${email}" title="Opens your mail app">${FIELD_MAIL_ICON}<span>${email}</span></a>` : "");
-  const neighbors = [...new Map(sameBuilding(row).map(person => [person[COL.crd], person])).values()];
+  const neighbors = scope?.startsWith("office:" + row[COL.office] + ":") ? [] : [...new Map(sameBuilding(row).map(person => [person[COL.crd], person])).values()];
   detail.innerHTML = `<div class="field-inline-contact">${contactLine}
-    ${teamName ? `<button type="button" class="field-inline-team" data-inline-team>
+    ${showTeam ? `<button type="button" class="field-inline-team" data-inline-team>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2q0-5 7-5t7 5v2M16 4q6 3 0 7m2 4q4 1 4 6"/></svg>
       <span>${esc(teamName)} ›</span></button>` : ""}</div>
     <div data-inline-assets></div>${ContactActivityView.slot}
@@ -481,25 +634,9 @@ function mountInlineAdvisor(detail, row) {
       ${neighbors.length} other advisor${neighbors.length === 1 ? "" : "s"} in this building <span aria-hidden="true">›</span>
     </button>` : ""}`;
   const building = detail.querySelector(".field-inline-building");
-  building?.addEventListener("click", () => {
-    const dialog = fieldContactDialog("Other advisors in this building", building);
-    dialog.querySelector(".act-dialog-body").innerHTML = `<ul class="field-building-roster">${neighbors
-      .sort((a,b) => a[COL.name].localeCompare(b[COL.name])).map((person,index) => {
-        const info = [person[COL.title], person[COL.firm]].filter(Boolean).map(esc).join(" &middot; ");
-        return `<li><button type="button" data-building-person="${index}"><span><b>${esc(person[COL.name])}</b>
-          ${info ? `<small>${info}</small>` : ""}</span><span aria-hidden="true">&rsaquo;</span></button></li>`;
-      }).join("")}</ul>`;
-    dialog.querySelector(".field-building-roster").addEventListener("click", event => {
-      const button = event.target.closest("[data-building-person]");
-      if (!button) return;
-      dialog.addEventListener("close", () => {
-        buildingContactReturn = building;
-        openSheet(neighbors[Number(button.dataset.buildingPerson)]);
-        $("sheetClose").focus({preventScroll:true});
-      }, {once:true});
-      dialog.close();
-    });
-  });
+  building?.addEventListener("click", () => openRoster(building,row,neighbors));
+  const team = detail.querySelector("[data-inline-team]");
+  team?.addEventListener("click", () => openRoster(team,row));
   updateInlineAssets(detail,row);
   const host = detail.querySelector("[data-contact-activity]");
   const crd = row[COL.crd];
@@ -532,7 +669,7 @@ function mountInlineAdvisor(detail, row) {
 
 function setAdvisorExpanded(item, row, expand) {
   const top = item.getBoundingClientRect().top;
-  const list = $("list");
+  const list = item.parentElement;
   const previous = list.querySelector(".field-advisor-detail:not([hidden])");
   if (previous) {
     const header = previous.parentElement;
@@ -545,7 +682,7 @@ function setAdvisorExpanded(item, row, expand) {
     previous.replaceChildren();
     delete previous._practice;
   }
-  expandedAdvisorCrd = expand ? String(row[COL.crd]) : "";
+  if (list === $("list")) expandedAdvisorCrd = expand ? String(row[COL.crd]) : "";
   if (!expand) return;
   const detail = item.querySelector(".field-advisor-detail");
   detail.hidden = false;
@@ -557,7 +694,7 @@ function setAdvisorExpanded(item, row, expand) {
   // Closing a row above this one can move the tapped row before it expands.
   const shift = item.getBoundingClientRect().top - top;
   if (Math.abs(shift) >= 1) {
-    window.scrollBy({ top:shift, behavior:"instant" });
+    (list.closest(".field-roster") || window).scrollBy({ top:shift, behavior:"instant" });
     finderScrollReference = Math.max(0, window.scrollY);
   }
 }
@@ -1062,7 +1199,7 @@ let fieldListOutreachRequest = 0;
 let fieldMemberQuery = "";
 let fieldListScroll = 0;
 let fieldListReturn = "";
-let buildingContactReturn = null;
+
 let fieldListRequest = 0;
 let fieldListsError = "";
 let fieldSection = "advisors";
@@ -1080,6 +1217,7 @@ let fieldHistoryActivityUnavailable = false;
 let fieldHistoryStatus = "";
 
 function selectFieldSection(section) {
+  if (section !== "advisors") closeRoster();
   fieldSection = section;
   listsOpen = section === "lists";
   $("lists").hidden = !listsOpen;
@@ -1656,8 +1794,8 @@ function closePersonActionsField(){
 function openPersonActionsField(trigger){
   closePersonActionsField();
   const crd = String(trigger.dataset.personActions || "");
-  const queryRow = trigger.closest("#list > li");
-  const row = queryRow ? $("list")._shown[Number(queryRow.querySelector(".who").dataset.open)] : rowByCrd(crd);
+  const queryRow = trigger.closest(".advisor-rows > li");
+  const row = queryRow ? queryRow.parentElement._shown[Number(queryRow.querySelector(".who").dataset.open)] : rowByCrd(crd);
   const name = trigger.dataset.personName || row?.[COL.name] || `CRD ${crd}`;
   const lists = (Dial.state.lists || []).filter(list => !standingKindOf(list.id));
   const choices = lists.length ? lists.map(list => `<button type="button" data-person-list="${esc(list.id)}"
@@ -2709,6 +2847,7 @@ function renderDial(){
   }
   refreshFinderMembership();
   const dock = $("fieldListDock");
+  if (S.running) closeRoster();
   dock.hidden = !S.ready || S.running;
   if (dock.hidden) { activeListActionsOpen = false; listMenuOpen = false; }
   const activeName = S.listName || "Call list";
@@ -3338,30 +3477,10 @@ document.addEventListener("click", (e) => {
     return;
   }
 
-  const open = e.target.closest("#list [data-open], #list [data-expand-advisor]");
+  const open = e.target.closest(".advisor-rows [data-open], .advisor-rows [data-expand-advisor]");
   if (open) {
-    const row = $("list")._shown[Number(open.dataset.open ?? open.dataset.expandAdvisor)];
-    if (row) setAdvisorExpanded(open.closest("li"), row, expandedAdvisorCrd !== String(row[COL.crd]));
-    return;
-  }
-
-  const team = e.target.closest("[data-inline-team]");
-  if (team) {
-    const detail = team.closest(".field-advisor-detail");
-    const row = $("list")._shown[Number(team.closest("li").querySelector(".who").dataset.open)];
-    const name = row[COL.team];
-    const dialog = fieldContactDialog(name, team);
-    const body = dialog.querySelector(".act-dialog-body");
-    body.textContent = "Loading team roster…";
-    practicesFor(row[COL.state]).then(all => {
-      if (!dialog.isConnected) return;
-      const practice = detail._practice || all[row[COL.team_key]];
-      const teammates = (practice?.m || []).filter(([id]) => String(id) !== String(row[COL.crd]));
-      body.innerHTML = teammates.length
-        ? `<ul class="field-team-roster">${teammates.map(([,name,state]) =>
-          `<li>${esc(name)}${state ? ` <small>${esc(state)}</small>` : ""}</li>`).join("")}</ul>`
-        : "<p>No other teammates are listed.</p>";
-    });
+    const row = open.closest(".advisor-rows")._shown[Number(open.dataset.open ?? open.dataset.expandAdvisor)];
+    if (row) setAdvisorExpanded(open.closest("li"), row, open.getAttribute("aria-expanded") !== "true");
     return;
   }
 
@@ -3418,10 +3537,6 @@ document.addEventListener("click", (e) => {
 
   if (e.target.closest("#sheetClose")) {
     $("sheet").hidden = true;
-    if (buildingContactReturn) {
-      buildingContactReturn.focus({preventScroll:true});
-      buildingContactReturn = null;
-    }
     if (fieldListReturn) {
       const id = fieldListReturn;
       fieldListReturn = "";
@@ -3455,10 +3570,10 @@ document.addEventListener("click", (e) => {
     // standing start is exactly the one that would have silently found nothing.
     const li = call.closest("li");
     const slot = li && li.querySelector("[data-open]");
-    const shown = $("list")._shown || [];
+    const shown = li?.parentElement?._shown || [];
     const r = (slot && shown[Number(slot.dataset.open)]) || rowByCrd(crd);
     if (r && slot) {
-      if (expandedAdvisorCrd !== crd) setAdvisorExpanded(li, r, true);
+      if (slot.getAttribute("aria-expanded") !== "true") setAdvisorExpanded(li, r, true);
       ContactActivityView.dial(li, phone);
     }
     return;
@@ -3841,16 +3956,16 @@ const SWIPE_OPEN = 64;         // px of travel that counts as a swipe
 const SWIPE_SLOP = 12;         // px of vertical drift that means "scrolling"
 let sw = null;
 
-function rowOf(t){ return t.closest ? t.closest("#list li") : null; }
+function rowOf(t){ return t.closest ? t.closest(".advisor-rows > li") : null; }
 
-$("list").addEventListener("touchstart", (e) => {
+$("fieldAdvisors").addEventListener("touchstart", (e) => {
   if (e.touches.length !== 1 || e.target.closest(".field-advisor-detail")) return;
   const li = rowOf(e.target);
   if (!li) return;
   sw = { li, x0: e.touches[0].clientX, y0: e.touches[0].clientY, dx: 0, locked: null };
 }, { passive: true });
 
-$("list").addEventListener("touchmove", (e) => {
+$("fieldAdvisors").addEventListener("touchmove", (e) => {
   if (!sw) return;
   const dx = e.touches[0].clientX - sw.x0;
   const dy = e.touches[0].clientY - sw.y0;
@@ -3869,7 +3984,7 @@ $("list").addEventListener("touchmove", (e) => {
   sw.li.dataset.swipeArmed = sw.dx >= SWIPE_OPEN ? "1" : "";
 }, { passive: true });
 
-$("list").addEventListener("touchend", async () => {
+$("fieldAdvisors").addEventListener("touchend", async () => {
   if (!sw) return;
   const { li, dx } = sw;
   const armed = dx >= SWIPE_OPEN;
@@ -3879,29 +3994,28 @@ $("list").addEventListener("touchend", async () => {
   delete li.dataset.swipeArmed;
   if (!armed) return;
 
-  const rows = $("list")._shown || [];
+  const rows = li.parentElement?._shown || [];
   const slot = +li.querySelector("[data-open]").dataset.open;
   const r = rows[slot];
   if (!r) return;
   const crd = r[COL.crd];
-  if (Dial.isDnc(crd)) { flashRow(slot, "Do not call"); return; }
+  if (Dial.isDnc(crd)) { flashRow(li, "Do not call"); return; }
 
-  if (Dial.inQueue(crd)) { flashRow(slot, "Already in list"); return; }
-  if (standingKindOf(Dial.state.listId)) { flashRow(slot, "Use the contact label"); return; }
+  if (Dial.inQueue(crd)) { flashRow(li, "Already in list"); return; }
+  if (standingKindOf(Dial.state.listId)) { flashRow(li, "Use the contact label"); return; }
   const listId = Dial.state.listId;
   const item = await snapshotForQueue(r);
   if (Dial.state.listId !== listId) return;
   const res = await Dial.add(item);
   refreshFinderMembership();
-  flashRow(slot, res.added ? "Added to list" : "Already in list", res.added ? async () => {
+  flashRow(li, res.added ? "Added to list" : "Already in list", res.added ? async () => {
     await Dial.removeFromList(listId, crd);
     refreshFinderMembership();
   } : null);
 });
 
-function flashRow(slot, msg, undo){
-  const li = $("list").children[slot];
-  if (!li) return;
+function flashRow(li, msg, undo){
+  if (!li.isConnected) return;
   li.querySelector(".swipe-flash")?.remove();
   const tag = document.createElement("span");
   tag.className = "swipe-flash";

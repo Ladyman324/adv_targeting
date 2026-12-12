@@ -94,8 +94,10 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
               ? json({ count: queue.length, entries: queue }) : json({ reps: [] });
           case "/data/tile_index.json": return json({ columns, cells: ["seattle", "denver"] });
           case "/data/name_index.json": return json({
-            columns: ["name", "crd", "cell", "city", "state", "alt"], shards: ["fa"], split: [],
+            columns: ["name", "crd", "cell", "city", "state", "alt"], shards: ["fa","al"], split: [],
           });
+          case "/data/names/al.json": return json({rows:[["Alex Advisor","5555421","alex","Athens","GA",""]]});
+          case "/data/tiles/alex.json": return json({rows:[["5555421","Alex Advisor","Advisor","Morgan Stanley","Athens","GA","4045550199","direct","alex@example.test","confirmed","crm"]]});
           case "/data/names/fa.json": return json({
             rows: [remote, blocked, ...filler].map(row => nationalHit(row, "seattle"))
               .concat([nationalHit(offscreen, "denver")]),
@@ -417,13 +419,39 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const buildingRoster = page.getByRole("dialog",{name:"Other advisors in this building"});
       await buildingRoster.getByText("Jane Prospect",{exact:true}).waitFor();
       assert.equal(await buildingRoster.getByText(advisor[1],{exact:true}).count(),0);
-      await buildingRoster.getByRole("button",{name:/Jane Prospect/}).tap();
-      await sheet.getByRole("heading",{name:"Jane Prospect",exact:true}).waitFor();
-      await sheet.getByRole("button",{name:"Close contact"}).tap();
+      await buildingRoster.locator(".who").tap();
+      assert.equal(await sheet.isVisible(),false);
+      await buildingRoster.getByRole("button",{name:"Log meeting"}).tap();
+      const logSheet = page.getByRole("dialog",{name:"Log meeting"});
+      await logSheet.getByRole("button",{name:"Cancel",exact:true}).tap();
+      await buildingRoster.getByRole("button",{name:"Ranked"}).tap();
+      await buildingRoster.getByText("No matching advisors").waitFor();
+      assert.equal(await page.locator("#chips [data-chip=ranked]").getAttribute("aria-pressed"),"false");
+      await buildingRoster.getByRole("button",{name:"Close",exact:true}).tap();
       assert.equal(await building.evaluate(node => node === document.activeElement),true);
       await detail.getByRole("button", {name:/Harbour Team/}).tap();
       const roster = page.getByRole("dialog", {name:"Harbour Team"});
-      await roster.getByText("Alex Advisor", {exact:false}).waitFor();
+      await roster.getByText("Alex Advisor", {exact:true}).waitFor();
+      assert.deepEqual(await roster.locator(".nm").allTextContents(),["Alex Advisor",advisor[1]]);
+      assert.match(await roster.locator("[data-team-book]").innerText(),/\$3\.5M/);
+      assert.equal(await roster.locator(".call").first().getAttribute("href"),"tel:4045550199");
+      assert.equal(await roster.locator(".mail").first().getAttribute("data-mail"),"5555421");
+      const teammateRow = roster.locator(".roster-rows > li").first();
+      await swipeRight(teammateRow);
+      const teammateBadge = teammateRow.getByRole("img",{name:"In Atlanta Rotation"});
+      await teammateBadge.waitFor();
+      assert.equal(queues[0].items.at(-1).crd,"5555421");
+      await teammateRow.getByRole("button",{name:"Undo"}).tap();
+      await teammateBadge.waitFor({state:"hidden"});
+      await roster.locator(".who").first().tap();
+      await roster.getByRole("button",{name:"Log call"}).waitFor();
+      await roster.getByRole("searchbox").fill("Harbour");
+      assert.equal(await roster.locator(".nm").count(),1);
+      await roster.locator(".who").tap();
+      await roster.getByRole("button",{name:/other advisor in this building/}).tap();
+      await buildingRoster.getByRole("button",{name:/Back/}).tap();
+      assert.equal(await roster.getByRole("searchbox").inputValue(),"Harbour");
+      assert.equal(await roster.locator(".who").getAttribute("aria-expanded"),"true");
       await roster.getByRole("button", {name:"Close",exact:true}).tap();
       assert.equal(await trigger.getAttribute("aria-expanded"), "true");
       const table = detail.getByRole("table", {name:"EIC assets"});
@@ -470,7 +498,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await row.getByRole("img",{name:"In Atlanta Rotation"}).waitFor({state:"hidden"});
       await picker.getByRole("button",{name:/Add to Atlanta Rotation/}).tap();
       await row.getByRole("img",{name:"In Atlanta Rotation"}).waitFor();
-      assert.deepEqual(queueWrites,["save","remove","remove","add"]);
+      assert.deepEqual(queueWrites,["save","remove","save","remove","remove","add"]);
       await picker.getByRole("button",{name:"Choose list…"}).tap();
       await picker.getByRole("button", { name: "Atlanta Rotation 1" }).waitFor();
       await picker.getByRole("link",{name:"Credentials"}).waitFor();
