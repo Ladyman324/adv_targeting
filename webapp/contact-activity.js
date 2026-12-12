@@ -1476,6 +1476,17 @@
 const Outreach = (() => {
   const periods = [30,60,90,180,365];
   const day = 86400000;
+  // Compare local dates, even on 23- and 25-hour days. Outreach filters still use elapsed time.
+  function interactionAge(time, now=Date.now()){
+    const calendarDay=value=>{
+      const date=new Date(value);
+      return Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())/day;
+    };
+    const days=Math.max(0,calendarDay(now)-calendarDay(time));
+    if (!days) return "today";
+    if (days===1) return "yesterday";
+    return days<14 ? days+"d" : days<60 ? Math.floor(days/7)+"w" : Math.floor(days/30)+"mo";
+  }
   const ranges = value => periods.map(n => `<option value="${n}"${value === n ? " selected" : ""}>Last ${n} days</option>`).join("");
   const names = {all:"All",call:"Not called",email:"Not emailed",both:"Not contacted",touch:"No interaction",meeting:"No meeting",reply:"No reply"};
   const personal = kind => ["touch","reply","meeting"].includes(kind);
@@ -1525,5 +1536,5 @@ const Outreach = (() => {
   function recent(map,id,days,now = Date.now()) {
     return (map.get(String(id))||0) >= now-days*day;
   }
-  return {names,ranges,personal,load,relationships,combine,recent};
+  return {names,ranges,personal,load,relationships,combine,recent,interactionAge};
 })();

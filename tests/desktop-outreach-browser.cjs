@@ -44,14 +44,21 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  }
  if(await page.locator('[data-training-video="dismiss"]').isVisible()) await page.locator('[data-training-video="dismiss"]').click();
  await page.locator(".stat-advisors").click();
+ await page.locator("[data-freeze]").click();
+ assert.equal(await page.evaluate(()=>detailsCurrent.roster.frozen),true);
+ assert.equal(await page.evaluate(()=>detailsCurrent.roster.shown.length===mapListScopes().inView.length),true);
+ await page.locator("[data-filter-label]").click();
+ await page.locator("[data-coverage]").click();
  await page.getByText("Mapped advisors",{exact:false}).first().waitFor();
  await page.locator("#populationSummary button").click();
+ await page.locator("#firmOverviewClose").click();
  await page.evaluate(()=>{
    const items=[{crd:"1234567",name:"Sample Advisor",firm:"Example",city:"Atlanta",state:"GA"},{crd:"2234567",name:"Another Advisor",firm:"Sample Inc"}];
    mountListWorkspace();
    listDetail={id:"fixture",items,query:"",name:"Office visits",order:"saved",selected:new Set(),scroll:0};
    paintListEdit();
  });
+ await page.locator(".member-filters summary").click();
  await page.locator("#membersKind").selectOption("both");
  await waitFor(()=>page.evaluate(()=>listDetail.shown?.length===1));
  assert.equal(await page.locator(".list-member-row").count(),1);
@@ -120,13 +127,38 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  console.log("Advisor details, copy, queue, flags and activity selection verified");
  await page.locator("[data-open-team]").first().click();
  assert.equal(await page.locator(".rrow").count(),12);
+ await page.evaluate(()=>{
+   const s=Dial.state;
+   s.lists=[{id:"queue",name:"Existing queue",count:6},{id:"target",name:"Office prospects",count:0}];
+   s.listId="queue"; s.cursor=4;
+   Dial.readList=async id=>({id,items:[]});
+   Dial.addToList=async (id,item)=>{window.lastAdded=[id,item.crd];return {added:true}};
+   Dial.removeFromList=async (id,crd)=>{window.lastRemoved=[id,crd]};
+   syncQuickButtons();
+ });
+ await drawer.locator("[data-quick-list]").selectOption("target");
+ const plus=drawer.locator('[data-quick-id="2066775"]');
+ await plus.click();
+ await waitFor(()=>page.evaluate(()=>!!window.lastAdded));
+ assert.deepEqual(await page.evaluate(()=>window.lastAdded),["target","2066775"]);
+ assert.equal(await plus.textContent(),"✓");
+ await page.locator(".quick-notice button").click();
+ await waitFor(()=>page.evaluate(()=>!!window.lastRemoved));
+ assert.deepEqual(await page.evaluate(()=>window.lastRemoved),["target","2066775"]);
+ assert.deepEqual(await page.evaluate(()=>[Dial.state.listId,Dial.state.cursor]),["queue",4]);
+ for(const sort of ["team","firm","assets","touch","oldest","name"]){
+   await drawer.locator("[data-directory-order]").selectOption(sort);
+   assert.equal(await drawer.locator(".rrow").count(),12);
+ }
  await page.evaluate(()=>goBackDetails());
  await waitFor(()=>drawer.locator('[data-ca-filter="meeting"][aria-pressed="true"]').count());
  assert(await drawer.locator(".desk-registration").first().evaluate(el=>el.open));
  assert(await drawer.locator(".desk-disclosures").evaluate(el=>el.open));
  await page.locator(".desk-building").click();
  await waitFor(()=>page.evaluate(()=>!detailsCurrent.roster.loading));
- assert.equal(await page.locator(".rrow").count(),657);
+ if(await page.locator("[data-match-toggle]").isVisible()) await page.locator("[data-match-toggle]").click();
+ assert.equal(await page.evaluate(()=>detailsCurrent.roster.shown.length),657);
+ assert.equal(await page.locator(".rrow").count(),100);
  await page.locator("[data-roster-search]").fill("Tolman");
  assert.equal(await page.locator(".rrow").count(),1);
  await page.locator(".roster-name").first().click();

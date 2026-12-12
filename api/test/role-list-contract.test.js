@@ -38,7 +38,8 @@ test("dynamic audiences distinguish personal ownership from advisor territory co
   assert.doesNotMatch(desk, /Owner distribution:/);
 });
 test("building rosters can sort by team and show job titles instead of registration badges", () => {
-  assert.match(desk, /data-roster-sort="team"/);
+  assert.match(desk, /data-directory-order/);
+  assert.match(desk, /\["team","Team"\]/);
   const roster = desk.slice(desk.indexOf("function renderLocationAdvisor("), desk.indexOf("function loadRosterActStatuses("));
   assert.match(roster, /const contact = contactFor\(p\.id\)/);
   assert.match(roster, /team:String\(contact\.tn/);

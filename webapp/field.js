@@ -335,8 +335,7 @@ function rememberTouch(id, at, kind) {
 function touchBadge(id) {
   const touch = touches.get(String(id));
   if (!touch) return "";
-  const days = Math.floor((Date.now() - touch.time) / 86400000);
-  const age = days < 1 ? "today" : days < 14 ? days+"d" : days < 60 ? Math.floor(days/7)+"w" : Math.floor(days/30)+"mo";
+  const age = Outreach.interactionAge(touch.time);
   const title = ({call:"Connected call",meeting:"Meeting",email:"Inbound email"})[touch.kind] + " · " + new Date(touch.time).toLocaleDateString();
   const symbol = touch.kind === "call" ? FIELD_PHONE_ICON : touch.kind === "meeting" ? fieldCalendarIcon :
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5 5 19M5 6v13h13"/></svg>';

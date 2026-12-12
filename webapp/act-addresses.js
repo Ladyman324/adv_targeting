@@ -335,7 +335,7 @@
   }
 
   const searches = new WeakMap();
-  function searchInto(host, query, onChange = () => {}, onSelect = () => {}, action = null, include = () => true) {
+  function searchInto(host, query, onChange = () => {}, onSelect = () => {}, action = null, include = () => true, quick = null) {
     query = String(query || "").trim().toLowerCase();
     const previous = searches.get(host);
     if (query && previous?.query === query) return;
@@ -352,12 +352,12 @@
       const contacts = result.contacts.filter(include).slice(0, 8);
       if (!contacts.length) return;
       host.innerHTML = `<div class="act-search-heading">ACT! contacts <small>No matching CRD</small></div>
-        ${contacts.map((contact, i) => `<button type="button" class="act-search-result" data-act-hit="${i}">
+        ${contacts.map((contact, i) => `${quick ? '<div class="ares-person">' : ""}<button type="button" class="act-search-result" data-act-hit="${i}">
           ${action ? `<span class="field-add-person"><b>${esc(contact.name)}</b>
             <small>${esc([contact.company, place(contact.primary)].filter(Boolean).join(" / "))}</small></span>
             <span class="field-add-action">Add</span>` : `<b>${esc(contact.name)}</b>
             <span>${esc([contact.company, place(contact.primary)].filter(Boolean).join(" / "))}</span>`}
-        </button>`).join("")}`;
+        </button>${quick ? quick(contact.contactKey)+"</div>" : ""}`).join("")}`;
       host.onclick = (event) => {
         const button = event.target.closest("[data-act-hit]");
         if (!button) return;
