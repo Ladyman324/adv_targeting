@@ -35,6 +35,19 @@ function createService({ lookup, addressService, resolve, act, journal, mailCode
   const contacts = indexDirectory(directory);
   const lookupContacts = keys => keys.map(key => contacts.get(key)).filter(Boolean);
 
+  // Narrow the private, unlinked directory to one house number and locality.
+  // The client compares street and building identifiers before resolving contacts.
+  function officeCandidates(number, city, state) {
+    if (!directory) throw failure("ACT! contacts unavailable.", 503);
+    const region = norm(state);
+    const locality = value => region === "ny" && norm(value) === "new york city" ? "new york" : norm(value);
+    if (!/^\d+(?:-\d+)?[a-z]?$/i.test(text(number)) || !/^[a-z]{2}$/.test(region) || !norm(city))
+      throw failure("Enter a building number, city and state.",400);
+    return directory.contacts.filter(({primary:p}) => p && norm(p.state) === region &&
+      locality(p.city) === locality(city) && norm(p.line1).split(/\s+/,1)[0] === norm(number))
+      .map(({contactKey,primary}) => ({contactKey,primary}));
+  }
+
   function advisorStatuses(crds) {
     if (crds.length > 100 || crds.some(crd => !crdPattern.test(crd)))
       throw failure("Look up at most 100 valid advisor CRDs at a time.", 400);
@@ -155,7 +168,7 @@ function createService({ lookup, addressService, resolve, act, journal, mailCode
       }
     });
   }
-  return { search, lookupContacts, advisorStatuses, preview, change, draftFor };
+  return { search, lookupContacts, officeCandidates, advisorStatuses, preview, change, draftFor };
 }
 
 let installed;

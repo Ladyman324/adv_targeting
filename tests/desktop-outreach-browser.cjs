@@ -73,6 +73,31 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  assert.equal(await page.locator("#deskfixture .ca-compact-item").count(),0);
  await page.locator('#deskfixture [data-ca-open="call"]').click();
  await page.locator("#deskfixture textarea").first().waitFor();
+ if(process.env.CHECK_NY){
+ await page.evaluate(async()=>{
+   document.getElementById("deskfixture").remove();
+   resetMapOutreach();await switchScope("NY");
+   const f=ALL.find(f=>String(f.properties.id)==="2066775");
+   openAdvisorDetails(f);
+ });
+ await page.locator("[data-open-team]").first().click();
+ assert.equal(await page.locator(".rrow").count(),12);
+ await page.evaluate(()=>goBackDetails());
+ await page.locator(".desk-building").click();
+ await waitFor(()=>page.evaluate(()=>!detailsCurrent.roster.loading));
+ assert.equal(await page.locator(".rrow").count(),657);
+ await page.locator("[data-roster-search]").fill("Tolman");
+ assert.equal(await page.locator(".rrow").count(),1);
+ await page.locator(".roster-name").first().click();
+ await page.locator("[data-open-profile]").click();
+ await page.evaluate(()=>goBackDetails());
+ assert.equal(await page.locator("[data-roster-search]").inputValue(),"Tolman");
+ assert.equal(await page.locator(".desk-preview").count(),1);
+ await page.locator("[data-roster-add]").click();
+ assert.equal(await page.locator("#mapListScopeLabel").evaluate(n=>n.hidden),true);
+ assert.equal(await page.evaluate(()=>detailsCurrent.roster.shown.length),1);
+ console.log("NY team, building, preview, Back and filtered list scope verified");
+ }
  assert.deepEqual(errors,[]);
  console.log("Desktop summary, color modes, lists, timeline and call form verified");
  }finally{await browser.close()}

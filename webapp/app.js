@@ -1286,37 +1286,29 @@ function practiceFor(c){
   return (c && c.pk && CONTACTS && CONTACTS.practices && CONTACTS.practices[c.pk]) || null;
 }
 
-// The other people on a team, as a disclosure the rep opens rather than a
-// wall of names under every card. An SMA conversation is usually with a
-// PRACTICE, so the rest of the buying unit is the useful thing to see -- but
-// only on demand, because most of the time the rep is looking at one person.
+// Use the same directory and actions for a practice and an office.
 function teammateList(rec, selfId, heading){
-  const teamName = `<span class="contact-team-heading">${heading}</span>`;
-  // Each member is [advisor CRD, state], which lets a click load their mapped location.
-  const others = (rec?.m || []).filter(m => String(m[0]) !== String(selfId));
-  if (!others.length) return `<div class="contact-team-line">${teamName}</div>`;
-  const rows = others.map(([id, st]) => {
-    const t = contactFor(id);
-    const name = t?.n || ("CRD " + id);
-    const role = t?.ti ? `<span class="teammate-title" title="${esc(t.ti)}">${esc(t.ti)}</span>` : "";
-    const reach = t && REACHES_PERSON_KINDS.has(t.wk) ? ' <span class="teammate-dot" title="direct line on file">&#9679;</span>' : "";
-    const flags = flagGlyphs(id);
-    const status = reach || flags ? `<span class="teammate-status">${reach}${flags}</span>` : "";
-    const total = teamBook([id])?.total || 0;
-    const amount = ACT_ASSETS?.accounts
-      ? `<strong class="teammate-assets${total > 0 ? "" : " none"}"
-          title="${total > 0 ? esc(exactMoney(total) + " in individual EIC assets") : "No linked EIC assets"}"
-          >${total > 0 ? esc(money(total)) : "&mdash;"}</strong>`
-      : "";
-    return `<li><div class="teammate-info">
-        <button type="button" class="teammate" data-teammate="${esc(id)}"
-          data-teammate-state="${esc(st || "")}" title="Show ${esc(name)} on the map">${esc(name)}</button>
-        ${status}${role}${relationshipBadge(id)}</div><div class="teammate-actions">${amount}${personActionButton(id, name, false)}</div></li>`;
+  const label=`<span class="contact-team-heading">${heading}</span>`;
+  if (!rec?.m?.length) return label;
+  return `<button type="button" class="contact-team-line" data-open-team="${esc(selfId)}">Team <strong>${label} ›</strong></button>
+    ${rec.u ? `<a class="team-website" href="${esc(rec.u)}" target="_blank" rel="noopener">Team website ↗</a>` : ""}`;
+}
+function openTeamRoster(id){
+  const c=contactFor(id), rec=teamFor(c)||practiceFor(c);
+  if (!rec?.m?.length) return;
+  const wanted=new Map(rec.m.map(([key,state])=>[String(key),state]));
+  wanted.set(String(id),c.cs);
+  const found=new Map();
+  for (const f of ALL){
+    const key=String(f.properties.id);
+    if (wanted.has(key) && (!found.has(key)||f.properties._state===wanted.get(key))) found.set(key,f);
+  }
+  const feats=[...wanted].map(([key,state])=>{
+    const member=contactFor(key);
+    return found.get(key)||{external:true,properties:{id:key,n:member?.n||advisorDisplayName(key)||"CRD "+key,
+      f:member?.cn||c.cn||"",fc:member?.fc||c.fc||"",_state:state,c:""}};
   });
-  const website = rec.u ? `<li><a class="team-website" href="${esc(rec.u)}" target="_blank" rel="noopener">Team website</a></li>` : "";
-  return `<details class="teammates">
-    <summary class="contact-team-line">${teamName}<span aria-hidden="true">&#8250;</span></summary>
-    <ul>${website}${rows.join("")}</ul></details>`;
+  openRoster({team:true,addr:rec.n||c.tn||"Team",feats,ids:new Set(wanted.keys())});
 }
 const REACHES_PERSON_KINDS = new Set(["direct", "extension"]);
 
@@ -1733,7 +1725,7 @@ function contactBlock(p){
 
   const practice = practiceFor(c);
   const roster = team || practice;
-  const hasTeam = !!(team || c.tn);
+  const hasTeam = !!(team || c.tn || practice?.n);
   const teamIds = (roster?.m || []).map(m => String(m[0]));
   const teamAssets = hasTeam && teamIds.some(id => id !== String(p.id))
     ? teamBook([p.id, ...teamIds]) : null;
@@ -3139,6 +3131,9 @@ function memberPreview(detail){
   const host=document.createElement("li");
   host.className="member-preview";
   trigger.closest("li").after(host);
+  mountMemberPreview(host,id,it.name,`<button type="button" class="ask-btn" data-lists="member" data-id="${esc(id)}">Open advisor ›</button>`);
+}
+function mountMemberPreview(host,id,name,action){
   const c=contactFor(id), act=ActAddresses.current(id);
   const team=c && (teamFor(c)||practiceFor(c));
   const assets=[];
@@ -3149,10 +3144,10 @@ function memberPreview(detail){
   const own=teamBook([id]);
   if (own || assets.length) assets.push(contactProductRow("Individual",own||{},own?.total,
     own ? own.accounts+" accounts"+(bookFor(id)?.t==="high"?" · Inferred economic link":""):"No recorded accounts"));
-  host.innerHTML=`<button type="button" class="ask-btn" data-lists="member" data-id="${esc(id)}">Open advisor ›</button>
+  host.innerHTML=`${action}
     ${team?.n ? "<p>"+esc(team.n)+"</p>" : ""}
     ${ContactActivityView.assets(assets,money,true)}${ContactActivityView.slot}`;
-  ContactActivityView.mount(host.querySelector("[data-contact-activity]"),{crd:id,name:it.name,inline:true,historyOnly:true,
+  ContactActivityView.mount(host.querySelector("[data-contact-activity]"),{crd:id,name,inline:true,historyOnly:true,
     email:c?.e||act?.email||""});
 }
 function memberQuickActions(it,owner) {
@@ -6165,6 +6160,10 @@ function beginDetails(entry, push=true){
     detailsHistory.push({ entry:detailsCurrent, map:captureDetailMap() });
   const body = document.getElementById("firmOverviewBody");
   if (detailsCurrent?.roster) detailsCurrent.roster.scroll = body.scrollTop;
+  if (detailsCurrent?.type==="advisor"){
+    detailsCurrent.scroll=body.scrollTop;
+    detailsCurrent.registration=body.querySelector(".desk-registration")?.open;
+  }
   detailsCurrent = entry;
   detailsDrawer.dataset.detailsType = entry.type;
   /* A new subject starts at the top of the panel.
@@ -6217,6 +6216,12 @@ async function goBackDetails(){
   redraw(false);
   map.setView(prior.map.center, prior.map.zoom, { animate:false });
   await renderDetailEntry(prior.entry, false);
+  if (prior.entry.type==="advisor"){
+    const panel=document.getElementById("firmOverviewBody");
+    const reg=panel.querySelector(".desk-registration");
+    if (reg) reg.open=!!prior.entry.registration;
+    panel.scrollTop=prior.entry.scroll||0;
+  }
 }
 
 function closeDetails(){
@@ -6557,7 +6562,7 @@ function renderFirmAdvisorList(){
                   q.x != null ? `${q.x.toFixed(0)} yrs` : "", q.c].filter(Boolean).join(" · ");
     return `<div class="detail-row-wrap">` +
       `<button type="button" class="detail-row" data-fai="${i}"><span class="detail-row-main">` +
-      `<b>${esc(q.n)}${q.dr && q.dr.length ? " ⚠" : ""}${contactDots(q.id)}${barronsTag(q.id)}${forbesTag(q.id)}` +
+      `<b>${esc(q.n)}${q.dr && q.dr.length ? " ⚠" : ""}${contactDots(q.id)}${advisorSignals(q.id)}${barronsTag(q.id)}${forbesTag(q.id)}` +
       `${owns ? `<span class="rown${owns.code === "NA" ? " rown-officer" : ""}">${roleTag(owns.code)}</span>` : ""}` +
       `${q.unc ? `<span class="runc">ADDRESS UNCERTAIN</span>`
                 : (q.lt === 1 ? `<span class="rcity">CITY LEVEL</span>` : "")}</b>` +
@@ -7250,27 +7255,14 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && lassoArmed
 // regardless of what the current filters happen to be showing
 const ADDR = new Map();      // "street|city|zip" -> record
 const ADDR_BY_I = [];        // same records, indexed for data- attributes
-function addrKey(p){ return `${p.a}|${p.c}|${p.z}`; }
+function addrKey(p){ return [p.officeKey || p._state,p.a,p.c,p.z].join("|"); }
 
-// A building is filed under many address lines. Raymond James at 1100 Ridgeway
-// Loop, Memphis appears six ways -- RD / ROAD / Rd. / mixed case / "Fl 2" /
-// "Suite 500" on line 2 -- and 949 Shady Grove eight ways, one of them the typo
-// "Floore 2". Normalising those strings is a losing game, but they already
-// share a geocoded coordinate, so the coordinate IS the building.
-//
-// Coordinate alone would over-merge, though: a street-centroid match can put
-// 100 and 200 Main St on one point. Measured nationally, 16,851 multi-address
-// coordinates carry a single house number (safe) and 169 mix house numbers
-// (not). So the key is coordinate + house number, which keeps those apart.
+// Keep exact filed lines for the address view and the original coordinates for filters.
 const BLDG = new Map();
 const BLDG_BY_I = [];
-function houseNo(street){
-  const m = /^\s*(\d+)/.exec(String(street || ""));
-  return m ? m[1] : "";
-}
 function bldgKey(f){
-  const [lon, lat] = f.geometry.coordinates;
-  return `${lat.toFixed(5)},${lon.toFixed(5)}|${houseNo(f.properties.a)}`;
+  const p=f.properties;
+  return p.officeKey || [p._state,p.c,p.z,p.a,...f.geometry.coordinates].join("|");
 }
 
 function buildAddrIndex(){
@@ -7281,12 +7273,21 @@ function buildAddrIndex(){
   ADDR_BY_I.length = 0;
   BLDG.clear();
   BLDG_BY_I.length = 0;
-  ALL.forEach(f => {
+  const cache=new Map();
+  const offices=OfficeIndex.resolve(ALL.map(({properties:p,geometry:g})=>{
+    const k=[p._state,p.c,p.a].join("|");
+    if (!cache.has(k)) cache.set(k,OfficeIndex.key(p.a,p.c,p._state));
+    return {streetKey:cache.get(k),lon:p._lon??g.coordinates[0],lat:p._lat??g.coordinates[1]};
+  }));
+  ALL.forEach((f,index) => {
+    const item=offices[index];
+    f.geometry.coordinates=item.point;
+    f.properties.officeKey=item.key || ["exact",f.properties._state,f.properties.c,f.properties.z,f.properties.a,...item.point].join("|");
     const p = f.properties, [lon, lat] = f.geometry.coordinates;
     const k = addrKey(p);
     let a = ADDR.get(k);
     if (!a){
-      a = { i: ADDR_BY_I.length, addr: p.a, city: p.c, zip: p.z, lat, lon, feats: [], ids: new Set() };
+      a = { key:bldgKey(f), i: ADDR_BY_I.length, addr: p.a, city: p.c, zip: p.z, lat, lon, feats: [], ids: new Set() };
       ADDR.set(k, a); ADDR_BY_I.push(a);
     }
     a.feats.push(f);
@@ -7295,7 +7296,7 @@ function buildAddrIndex(){
     const bk = bldgKey(f);
     let b = BLDG.get(bk);
     if (!b){
-      b = { i: BLDG_BY_I.length, city: p.c, zip: p.z, lat, lon,
+      b = { key:bk, i: BLDG_BY_I.length, city: p.c, zip: p.z, lat, lon,
             feats: [], ids: new Set(), lines: new Map(), bldg: true };
       BLDG.set(bk, b); BLDG_BY_I.push(b);
     }
@@ -8045,7 +8046,7 @@ function buildingMarker(b){
   mk.on("click", () => {
     markMapSelection(mk);
     selectBuilding(b);
-    const record = BLDG.get(b.key) || ADDR.get(`${b.addr}|${b.city}|${b.zip}`);
+    const record = BLDG.get(b.key);
     if (record) openRoster(record);
   });
   return mk;
@@ -8070,7 +8071,7 @@ function buildingByKey(key){
 // renderer uses (coordinate + house number)
 function buildingForRecord(rec){
   if (!rec || rec.lat == null) return null;
-  return buildingByKey(`${rec.lat.toFixed(5)},${rec.lon.toFixed(5)}|${houseNo(rec.addr)}`);
+  return buildingByKey(rec.key);
 }
 
 function selectBuilding(b){
@@ -9989,10 +9990,8 @@ function rosterBtn(a, label){
 // The building an address sits in, offered only when it holds more people than
 // the address itself. Keyed off the ADDR record's own coordinate so no lookup
 // of the originating feature is needed.
-function bldgForAddr(a, street){
-  if (!a) return null;
-  const b = BLDG.get(`${a.lat.toFixed(5)},${a.lon.toFixed(5)}|${houseNo(street)}`);
-  return (b && b.ids.size > a.ids.size) ? b : null;
+function bldgForAddr(a){
+  return a && BLDG.get(a.key);
 }
 
 // Match order is computed separately from the location's navigation and filters.
@@ -10095,7 +10094,7 @@ function renderLocationAdvisor(row, entry, muted, showFirm){
     : '<span class="roster-link-space" aria-hidden="true"></span>';
   return `<div class="rrow${muted ? " roster-other" : ""}" data-ri="${rosterRows.push(feature) - 1}" data-roster-crd="${esc(id)}">
     <div class="rrl">
-      <div class="rn"><button type="button" class="roster-name" title="${esc(name)}">${esc(name)}</button>
+      <div class="rn"><button type="button" class="roster-name" aria-expanded="${entry.roster.expanded===id}" title="${esc(name)}">${esc(name)}</button>
         <span class="roster-marks">${flag}<span class="roster-act ${act}" title="${actLabel}" aria-label="${actLabel}" role="img">ACT!</span>
           ${contactDots(id, false)}${rosterActivityMarks(id)}${flagGlyphs(id)}</span>
         <span class="roster-badges">${advisorSignals(id)}${owner}${address}${barronsTag(id, true)}${forbesTag(id, true)}</span>
@@ -10117,9 +10116,12 @@ function refreshLocationRoster(){
   const filtersActive = hasLocationFilters(location);
   const rows = roster.features.map(feature => {
     const p = feature.properties;
-    const contact = contactFor(p.id) || {};
+    const act=feature.actContact;
+    const contact = contactFor(p.id) || {ti:act?.title};
     return { feature, contact, name:p.n, firm:p.f, firmCrd:p.fc,
-      team:String(contact.tn || "").trim(), matching:passesFilters(p) };
+      team:String(contact.tn || teamFor(contact)?.n || practiceFor(contact)?.n || "").trim(),
+      matching:act ? (!mapListFilter || mapListFilter.ids.has(p.id)) && listActContactPassesFilters(act)
+        : feature.external ? !filtersActive : passesFilters(p) };
   });
   const matches = rows.filter(row => row.matching).length;
   const countLabel = (n, label) => `${n.toLocaleString()} ${label}${n === 1 ? "" : "s"}`;
@@ -10137,10 +10139,35 @@ function refreshLocationRoster(){
     button.setAttribute("aria-pressed", String(button.dataset.rosterSort === roster.sort));
 
   const terms = rosterSearchKey(roster.query).trim().split(/\s+/).filter(Boolean);
-  const shown = terms.length ? rows.filter(row => {
+  const local=roster.local;
+  const scopeControl=body.querySelector("[data-roster-local=matches]");
+  scopeControl.closest("label").hidden=!filtersActive;
+  if (!filtersActive) local.matches=scopeControl.checked=false;
+  for (const field of ["firm","team"]){
+    const select=body.querySelector("[data-roster-local="+field+"]");
+    const names=[...new Set(rows.map(r=>r[field]).filter(Boolean))].sort(rosterCollation.compare);
+    select.replaceChildren(new Option("All "+field+"s",""),...names.map(n=>new Option(n,n)));
+    select.hidden=names.length<2;
+    select.value=local[field]||"";
+  }
+  const calls=activitySource("call","me"), mail=activitySource("email","me");
+  const unavailable=local.call && calls.state!=="ready" || local.email && mail.state!=="ready";
+  const shown = rows.filter(row => {
+    const id=String(row.feature.properties.id);
+    if (unavailable || local.matches && !row.matching || local.firm && row.firm!==local.firm ||
+        local.team && row.team!==local.team || local.act && roster.actStatuses.get(id)!=="linked" ||
+        local.direct && !REACHES_PERSON_KINDS.has(row.contact.wk) || local.assets && !individualTotal(id) ||
+        local.ranked && !barronsFor(id).length && !forbesFor(id).length ||
+        local.call && Outreach.recent(calls.rows,id,local.days) || local.email && Outreach.recent(mail.rows,id,local.days)) return false;
     const search = rosterSearchKey(`${row.name} ${row.team}`);
     return terms.every(term => search.includes(term));
-  }) : rows;
+  });
+  roster.shown=shown;
+  const add=body.querySelector("[data-roster-add]");
+  add.textContent="Add "+shown.length.toLocaleString()+" to List";
+  add.disabled=!shown.length || !!(local.act && roster.loading);
+  body.querySelector("[data-roster-message]").textContent=unavailable ? "Your outreach data is not available yet." :
+    roster.loading ? "Checking ACT!…" : roster.error || "";
   const prioritize = filtersActive && matches > 0 && roster.matchesFirst;
   const sections = locationRosterSections(shown, roster.sort, prioritize);
   const previousScroll = body.scrollTop;
@@ -10161,6 +10188,10 @@ function refreshLocationRoster(){
         ? `<h4>${esc(group.team || "No team listed")}${firms.size > 1 && group.firm ? ` <small>${esc(group.firm)}</small>` : ""}</h4>` : ""}
         ${group.rows.map(row => renderLocationAdvisor(row, entry, filtersActive && matches > 0 && !row.matching, firms.size > 1)).join("")}`).join("")}</section>`;
   }).join("") : '<p class="roster-note">No advisors or teams match your search.</p>');
+  if (roster.expanded){
+    const row=list.querySelector('[data-roster-crd="'+CSS.escape(roster.expanded)+'"]');
+    if (row) expandRosterRow(row,rosterRows[+row.dataset.ri]);
+  }
   if (focusedId){
     const row = list.querySelector(`[data-roster-crd="${CSS.escape(focusedId)}"]`);
     row?.querySelector(focusedAction?.matches(".rlink") ? ".rlink"
@@ -10193,15 +10224,15 @@ function openRoster(a, detailPush=true, onlyFirm=null, saved=null){
       if ((!onlyFirm || String(fc) === String(onlyFirm)) && !features.has(String(id)))
         features.set(String(id), f);
     }
-    roster = { sort:"name", query:"", matchesFirst:true, scroll:0, actStatuses:new Map(), features:[...features.values()] };
+    roster = { local:{days:30}, sort:"name", query:"", matchesFirst:true, scroll:0, actStatuses:new Map(), features:[...features.values()] };
   }
   const entry = { type:"location", location:a, onlyFirm, roster };
   beginDetails(entry, detailPush);
   openFirmCrd = null;
   const cityOnly = roster.features.length && roster.features.every(f => f.properties.lt === 1);
   const state = roster.features[0]?.properties._state;
-  const place = [[a.city, state].filter(Boolean).join(", "), a.zip].filter(Boolean).join(" ");
-  document.getElementById("detailsKind").textContent = onlyFirm && allFirms.size > 1 ? allFirms.get(String(onlyFirm)) : "Location";
+  const place = a.team ? "" : [[a.city, state].filter(Boolean).join(", "), a.zip].filter(Boolean).join(" ");
+  document.getElementById("detailsKind").textContent = a.team ? "Team" : onlyFirm && allFirms.size > 1 ? allFirms.get(String(onlyFirm)) : "Location";
   document.getElementById("firmOverviewName").innerHTML =
     esc(a.addr || place || "Unnamed location")
     + (a.addr && place ? `<span class="roster-place">${esc(place)}</span>`
@@ -10225,12 +10256,35 @@ function openRoster(a, detailPush=true, onlyFirm=null, saved=null){
     <div class="roster-options">
       <label data-roster-priority hidden><input type="checkbox">Matches first</label>
       ${showAll}${firmLinks}${rosterLegend()}
+      <button type="button" class="ask-btn" data-roster-add></button>
+    </div>
+    <div class="desk-roster-filters">
+      <select aria-label="Filter firm" data-roster-local="firm"></select>
+      <select aria-label="Filter team" data-roster-local="team"></select>
+      ${Object.entries({matches:"Matches only",act:"In ACT!",direct:"Direct",assets:"EIC assets",ranked:"Ranked",call:"Not called",email:"Not emailed"}).map(([key,name])=>
+        `<label><input type="checkbox" data-roster-local="${key}" ${roster.local[key]?"checked":""}>${name}</label>`).join("")}
+      <select aria-label="My outreach period" title="My recorded calls and emails" data-roster-local="days">${Outreach.ranges(roster.local.days)}</select>
+      <small role="status" data-roster-message></small>
     </div></div>
     <div data-roster-results></div>`;
+  if (!roster.actRequest) roster.loading=true;
   refreshLocationRoster();
   body.scrollTop = roster.scroll;
   if (!roster.actRequest){
-    roster.actRequest = loadRosterActStatuses(roster).catch(() => {}).finally(() => {
+    const extra=a.bldg && a.key===OfficeIndex.key(a.addr,a.city,state) ? ActAddresses.buildingContacts(a.addr,a.city,state).then(contacts=>{
+      const ids=new Set(roster.features.map(f=>String(f.properties.id)));
+      for (const act of contacts){
+        const id=act.contactKey;
+        if (ids.has(id) || onlyFirm && String(act.firmCrd)!==String(onlyFirm)) continue;
+        ids.add(id);
+        roster.actStatuses.set(id,"linked");
+        roster.features.push({actContact:act,properties:{id,n:act.name,f:act.firm||act.company||"Unknown firm",
+          fc:act.firmCrd||act.company||"",_state:state,c:a.city,a:act.primary.line1}});
+      }
+    }) : Promise.resolve();
+    roster.actRequest = Promise.allSettled([extra,loadRosterActStatuses(roster)]).then(results=>{
+      roster.loading=false;
+      if (results.some(r=>r.status==="rejected")) roster.error="Some ACT! data unavailable.";
       if (detailsCurrent?.roster === roster) refreshLocationRoster();
     });
     const sources = [activitySource("email", "me"), activitySource("call", "me")];
@@ -10249,12 +10303,27 @@ locationBody.addEventListener("input", event => {
   refreshLocationRoster();
 });
 locationBody.addEventListener("change", event => {
+  const key=event.target.dataset.rosterLocal;
+  if (key && detailsCurrent?.roster){
+    detailsCurrent.roster.local[key]=event.target.type==="checkbox" ? event.target.checked :
+      key==="days" ? Number(event.target.value) : event.target.value;
+    locationBody.scrollTop=0;
+    refreshLocationRoster();
+    return;
+  }
   if (!event.target.closest("[data-roster-priority]") || !detailsCurrent?.roster) return;
   detailsCurrent.roster.matchesFirst = event.target.checked;
   locationBody.scrollTop = 0;
   refreshLocationRoster();
 });
 locationBody.addEventListener("click", event => {
+  const team=event.target.closest("[data-open-team]");
+  if (team) return openTeamRoster(team.dataset.openTeam);
+  if (event.target.closest("[data-roster-add]") && detailsCurrent?.roster){
+    const items=detailsCurrent.roster.shown.map(({feature:f,name})=>f.actContact
+      ? ActAddresses.snapshot(f.actContact) : {crd:String(f.properties.id),name});
+    return openMapListAction({name:detailsCurrent.location.addr,items});
+  }
   const button = event.target.closest("[data-roster-sort]");
   if (!button || !detailsCurrent?.roster) return;
   detailsCurrent.roster.sort = button.dataset.rosterSort;
@@ -10371,7 +10440,7 @@ function openAdvisorDetails(f, detailPush=true){
   // the individual's own CRD is what a rep quotes on a call and pastes into the
   // CRM, so it belongs beside the name rather than only inside the IAPD link
   document.getElementById("firmOverviewMeta").textContent =
-    [p.f, `CRD ${p.id}`, [p.c, p.z].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
+    [p.f, [p.c, p._state, p.z].filter(Boolean).join(" "), `CRD ${p.id}`].filter(Boolean).join(" · ");
   const bl = bldgForAddr(at, p.a);
   // Schedule A role at THIS firm, plus any held at another firm -- an advisor
   // who also owns a second RIA is worth surfacing, not hiding.
@@ -10450,14 +10519,13 @@ function openAdvisorDetails(f, detailPush=true){
     ${roleLine}
     ${at ? `<section class="profile-section"><h3>Location</h3>
       <a class="desk-directions" target="_blank" rel="noopener noreferrer"><span data-field-working-address>${esc([p.a,p.c,p._state,p.z].filter(Boolean).join(", "))}</span> ↗</a><div class="detail-list">
-      <button type="button" class="detail-row" data-a="${at.i}"><span class="detail-row-main"><b>${esc(p.a || "Filed office")}</b>
-        <small>${esc([p.c, p.z].filter(Boolean).join(" "))} · ${at.ids.size.toLocaleString()} advisor${at.ids.size === 1 ? "" : "s"} at this address</small></span><span class="detail-chevron">›</span></button>
-      ${bl ? `<button type="button" class="detail-row" data-a="${bl.i}" data-bldg="1"><span class="detail-row-main"><b>Whole building</b>
-        <small>${bl.ids.size.toLocaleString()} advisors across ${bl.lines.size} filed address line${bl.lines.size === 1 ? "" : "s"}</small></span><span class="detail-chevron">›</span></button>` : ""}
+      ${bl && p.lt!==1 ? `<button type="button" class="detail-row desk-building" data-a="${bl.i}" data-bldg="1"><span class="detail-row-main"><b>Advisors in this building</b>
+        <small>${bl.ids.size.toLocaleString()} mapped · all firms · includes this advisor</small></span><span class="detail-chevron">›</span></button>` : ""}
       ${otherOfficeRows(p)}
     </div><div id="advisorElsewhere" data-for="${esc(p.id)}"></div>
       ${workingLocationNote(p)}${ActAddresses.officeSlot(p.id)}${remoteNote(p)}${uncertainNote(p)}</section>`
       : ActAddresses.officeSlot(p.id)}
+    <details class="desk-registration"><summary>Registration &amp; credentials ${p.dr?.length ? `<span class="profile-warn">⚠ ${p.dr.length} disclosure categories</span>` : ""}</summary>
     <section class="profile-section"><h3>History${infoBox(
       "Current registration facts and registration history as filed with the SEC. Dates can differ by days from the advisor's actual start and finish.")}</h3>
       <div id="advisorHistory" data-for="${esc(p.id)}"><p class="profile-empty">Loading history…</p></div></section>
@@ -10471,6 +10539,7 @@ function openAdvisorDetails(f, detailPush=true){
       ${p.u ? `<a href="${esc(p.u)}" target="_blank" rel="noopener">Individual IAPD ↗</a>` : ""}
       ${ADMIN ? `<button type="button" data-act-json="${esc(p.id)}">CRM record (JSON)</button>` : ""}
     </div>` : ""}
+    </details>
     <section class="profile-section"><h3>Firm</h3><div class="detail-list">
       <button type="button" class="detail-row" data-firm-drill="${esc(p.fc)}"><span class="detail-row-main">
         <b>${esc(p.f)}</b><small>CRD ${esc(p.fc)}${p.ra != null ? ` · ${fmtMoney(p.ra * 1e6)} total RAUM` : ""} · show this firm here</small></span><span class="detail-chevron">›</span></button>
@@ -10610,12 +10679,32 @@ function uncertainNote(p){
     `Treat the street address as a registration, not a confirmed workplace.</p>`;
 }
 
+function expandRosterRow(row,feature){
+  const p=feature.properties,id=String(p.id);
+  const preview=document.createElement("div");
+  preview.className="member-preview desk-preview";
+  row.after(preview);
+  row.querySelector(".roster-name").setAttribute("aria-expanded","true");
+  const action=feature.external ? `data-teammate="${esc(id)}" data-teammate-state="${esc(p._state)}"` : "data-open-profile";
+  mountMemberPreview(preview,id,p.n,`<button type="button" class="ask-btn" ${action}>Open advisor ›</button>`);
+  const open=preview.querySelector("[data-open-profile]");
+  if (open) open.onclick=()=>feature.actContact ? ActAddresses.contactDetails(feature.actContact) : openAdvisorPopup(feature,row);
+}
+
 document.getElementById("firmOverviewBody").addEventListener("click", e => {
   if (e.target.closest("a, [data-person-actions]")) return;
   const row = e.target.closest(".rrow");
   if (!row) return;
   const f = rosterRows[+row.dataset.ri];
-  if (f) openAdvisorPopup(f, row);
+  if (!f || !detailsCurrent?.roster) return;
+  const roster=detailsCurrent.roster;
+  const key=String(f.properties.id);
+  const before=row.getBoundingClientRect().top;
+  locationBody.querySelector(".desk-preview")?.remove();
+  locationBody.querySelector('.roster-name[aria-expanded="true"]')?.setAttribute("aria-expanded","false");
+  roster.expanded=roster.expanded===key ? "" : key;
+  if (roster.expanded) expandRosterRow(row,f);
+  locationBody.scrollTop+=row.getBoundingClientRect().top-before;
 });
 map.on("click", () => {
   if (!lassoArmed && !lassoDrawing && !detailsDrawer.hidden) closeDetails();

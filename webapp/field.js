@@ -229,7 +229,7 @@ const isDirect = (r) => REACHES_PERSON.has(r[COL.phone_kind]);
 // A rep looking for existing clients and a rep avoiding a colleague's contact
 // are doing different jobs, and the second list is nine times the size of the
 // first. Splitting them makes the 2,926 reachable at all.
-const isCRM = (r) => !!r[COL.owner];
+const isCRM = (r) => !!(r.actContact || r[COL.owner] || /^(ACT!|CRM)$/i.test(r[COL.source]));
 function hasAssets(r){
   return BOOK_STATE === "ready" && AssetProductFilters.matches(bookFor(r[COL.crd]));
 }
@@ -392,6 +392,8 @@ function memberSnapshotRow(item, contact) {
     row[COL.source] = snapshot.contactSource;
     row[COL.tier] = snapshot.contactTier;
     row[COL.working_address] = actAddress(contact.primary);
+    const p=contact.primary;
+    if (p?.line1) row[COL.office]=[p.line1,p.city,p.postalCode].join("|");
   } else row.pendingMember = true;
   return row;
 }
@@ -702,7 +704,8 @@ function mountInlineAdvisor(detail, row) {
   const phoneRow = FIELD_PHONE_ICON + '<span>' + number + '</span><small>' + label + '</small>';
   const contactLine = (number ? href ? `<a aria-label="${number}" href="${esc(href)}" data-call="${esc(row[COL.crd])}">${phoneRow}</a>`
     : `<div>${phoneRow}</div>` : "") + (email ? `<a href="mailto:${email}" title="Opens your mail app">${FIELD_MAIL_ICON}<span>${email}</span></a>` : "");
-  const neighbors = scope?.startsWith("office:" + row[COL.office] + ":") ? [] : [...new Map(sameBuilding(row).map(person => [person[COL.crd], person])).values()];
+  const inBuilding=scope?.startsWith("office:");
+  let neighbors=inBuilding ? [] : sameBuilding(row);
   detail.innerHTML = `<div class="field-inline-contact">${contactLine}
     ${showTeam ? `<button type="button" class="field-inline-team" data-inline-team>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2q0-5 7-5t7 5v2M16 4q6 3 0 7m2 4q4 1 4 6"/></svg>
@@ -710,13 +713,25 @@ function mountInlineAdvisor(detail, row) {
     ${row.actContact && row[COL.email] && !email ? '<small>Email needs review</small>' : ""}
     <div data-inline-assets></div>${ContactActivityView.slot}
     <div class="field-office" data-location hidden></div>
-    ${neighbors.length ? `<button type="button" class="field-inline-building" aria-haspopup="dialog">
+    ${!inBuilding ? `<button type="button" ${neighbors.length ? "" : "hidden"} class="field-inline-building" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 22h22M5 22V2h12v20m0-14h5v14M8 6h1m4 0h1M8 10h1m4 0h1M8 14h1m4 0h1M10 22v-4h2v4"/></svg>
-      ${neighbors.length} other advisor${neighbors.length === 1 ? "" : "s"} in this building <span aria-hidden="true">›</span>
+      <span data-neighbor-count>${neighbors.length} other advisor${neighbors.length === 1 ? "" : "s"} in this building</span> <span aria-hidden="true">›</span>
     </button>` : ""}`;
   showOffice(detail,row);
   const building = detail.querySelector(".field-inline-building");
-  building?.addEventListener("click", () => openRoster(building,row,neighbors));
+  if (building) {
+    const ready=buildingRoster(row,neighbors).then(result=>{
+      neighbors=result;
+      building.hidden=!result.length;
+      building.querySelector("[data-neighbor-count]").textContent=result.length+" other advisor"+(result.length===1?"":"s")+" in this building";
+    }).catch(()=>{ building.title="Only downloaded contacts available"; });
+    building.onclick=async()=>{
+      building.disabled=true;
+      await ready;
+      building.disabled=false;
+      if (building.isConnected && neighbors.length) openRoster(building,row,neighbors);
+    };
+  }
   const team = detail.querySelector("[data-inline-team]");
   team?.addEventListener("click", () => openRoster(team,row));
   updateInlineAssets(detail,row);
@@ -820,13 +835,74 @@ function watchSearchDetails(shown){
 }
 
 /* ---------- detail sheet ------------------------------------------------- */
+function officeParts(r){
+  const [street,city]=String(r[COL.office]||"").split("|");
+  return [street,city||r[COL.city],r[COL.state]];
+}
 function sameBuilding(r){
-  const key = r[COL.office];
-  // "||" is an address we never resolved -- every unplaced advisor would
-  // otherwise appear to share one enormous building.
-  if (!key || key.replace(/\|/g, "").trim() === "") return [];
-  return [...TILE_CACHE.values()].flat()
-    .filter((o) => o[COL.office] === key && o[COL.crd] !== r[COL.crd]);
+  const key=OfficeIndex.key(...officeParts(r));
+  const raw=r[COL.office];
+  if (!raw?.split("|")[0].trim()) return [];
+  const found=new Map();
+  for (const tile of TILE_CACHE.values()) for (const o of tile){
+    if (String(o[COL.crd])===String(r[COL.crd]) || o[COL.state]!==r[COL.state]) continue;
+    if (o[COL.office]===raw || key && OfficeIndex.key(...officeParts(o))===key)
+      found.set(String(o[COL.crd]),o);
+  }
+  return [...found.values()];
+}
+
+// Only retain one state's street index. Resolve tiles for matching pins on demand.
+let officeState, officeRequest;
+function stateOffices(state){
+  if (officeState!==state || !officeRequest){
+    officeState=state;
+    officeRequest=fetch(dataUrl("pins_"+state+".json")).then(async response=>{
+      if (!response.ok) throw Error("Building data unavailable");
+      const {pins,addrs,cities,firms}=await response.json();
+      const byStreet=new Map();
+      for (const pin of pins){
+        const key=OfficeIndex.key(addrs[pin[3]],cities[pin[4]],state);
+        if (!key) continue;
+        if (!byStreet.has(key)) byStreet.set(key,[]);
+        byStreet.get(key).push({streetKey:key,lon:pin[0],lat:pin[1],pin});
+      }
+      return {byStreet,firms,addrs,cities};
+    }).catch(error=>{ if (officeState===state) officeRequest=null; throw error; });
+  }
+  return officeRequest;
+}
+async function buildingRoster(r,initial){
+  const parts=officeParts(r), key=OfficeIndex.key(...parts), state=parts[2];
+  if (!key || !/^[A-Z]{2}$/.test(state)) return initial;
+  await loadIndex();
+  const id=String(r[COL.crd]);
+  const [data,extra]=await Promise.all([stateOffices(state).catch(()=>null),
+    ActAddresses.buildingContacts(...parts).catch(()=>[])]);
+  const rows=new Map(initial.map(o=>[String(o[COL.crd]),o]));
+  if (data){
+    const pins=OfficeIndex.resolve(data.byStreet.get(key)||[]);
+    const self=pins.find(o=>String(o.pin[6])===id);
+    if (self && !self.key) return [];
+    for (const o of pins) if (!o.key) rows.delete(String(o.pin[6]));
+    const matches=pins.filter(o=>o.key && String(o.pin[6])!==id);
+    const cells=new Set(matches.map(o=>Math.round(o.lat/CELL)+"_"+Math.round(o.lon/CELL)));
+    const tiles=await loadTiles([...cells].filter(k=>INDEX.cellSet.has(k))).catch(()=>[]);
+    const byId=new Map(tiles.filter(o=>OfficeIndex.key(...officeParts(o))===key).map(o=>[String(o[COL.crd]),o]));
+    for (const {pin:p} of matches){
+      const other=String(p[6]);
+      if (byId.has(other)) rows.set(other,byId.get(other));
+      if (rows.has(other)) continue;
+      const item=[];
+      for (const [field,value] of Object.entries({crd:other,name:p[7],firm:data.firms[p[2]][0],state,
+        city:data.cities[p[4]],lon:p[0],lat:p[1],office:[data.addrs[p[3]],data.cities[p[4]],p[5]].join("|")}))
+        item[COL[field]]=value;
+      rows.set(other,item);
+    }
+  }
+  for (const contact of extra) if (contact.contactKey!==id)
+    rows.set(contact.contactKey,memberSnapshotRow(null,contact));
+  return [...rows.values()];
 }
 
 /* THE REST OF THE TEAM.

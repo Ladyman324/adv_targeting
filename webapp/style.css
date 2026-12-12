@@ -1985,3 +1985,32 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .member-preview .ask-btn{color:var(--accent);margin-bottom:8px}
 .member-preview .ca-heading{margin-top:10px}
 .list-member-row .list-open[aria-expanded="true"] b{color:var(--accent)}
+
+/* Desktop advisor hierarchy and shared team / building directory. */
+.firm-overview[data-details-type="advisor"] .firm-overview-body{padding:12px 16px 18px}
+.firm-overview[data-details-type="advisor"] .contact-title{font-size:14px;margin:5px 0 10px}
+.firm-overview[data-details-type="advisor"] .contact-actions .contact-btn{font-size:12px;min-height:29px}
+.firm-overview .desk-contact-lines{margin:12px 0}
+.firm-overview .desk-contact-lines>div{min-height:21px;gap:10px;margin:5px 0}
+.firm-overview button.contact-team-line{display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px;
+  background:none;border:none;cursor:pointer;color:var(--muted);font:inherit;font-size:13px;padding:5px 0}
+.firm-overview button.contact-team-line strong,.firm-overview .team-website,.firm-overview .desk-building b{color:var(--accent)}
+.firm-overview .team-website{display:block;text-align:right;font-size:12px;margin:0 0 8px}
+.firm-overview .desk-registration{border-top:1px solid var(--hair);margin:12px 0;font-size:13px}
+.desk-registration>summary{padding:12px 0 3px;cursor:pointer;font-weight:600}
+.desk-registration summary .profile-warn{font-size:12px;margin-left:6px}
+.firm-overview .desk-building{margin-top:6px}
+.desk-roster-filters{display:flex;flex-wrap:wrap;align-items:center;gap:5px 7px;margin-top:6px;font-size:11px}
+.desk-roster-filters label:not([hidden]),.desk-roster-filters select:not([hidden]){display:inline-flex;align-items:center;gap:4px;
+  min-height:26px;cursor:pointer;background:var(--panel-2);color:var(--muted);border-radius:6px;border:1px solid var(--hair);padding:2px 7px;font:inherit}
+.desk-roster-filters label:has(:checked){color:var(--accent);border-color:var(--accent)}
+.desk-roster-filters input{margin:0;accent-color:var(--accent);width:12px;height:12px}
+.desk-roster-filters select{max-width:48%;min-width:0}
+.desk-roster-filters small{font-size:11px;color:var(--muted)}
+.roster-options [data-roster-add]{font-size:12px;padding:4px 8px}
+.firm-overview .rrow{padding:10px 6px;border-bottom:1px solid var(--hair);border-radius:0}
+.firm-overview .rrow .rm{font-size:12px}
+.firm-overview .rrow:has([aria-expanded=true]),.firm-overview .desk-preview{background:var(--panel-2)}
+.firm-overview .desk-preview{margin:0 0 6px;padding:10px;border-radius:0 0 8px 8px}
+.firm-overview .desk-preview p{font-size:12px;margin:6px 0}
+.firm-overview .roster-name[aria-expanded=true]{color:var(--accent)}

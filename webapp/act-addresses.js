@@ -215,6 +215,18 @@
     };
   }
 
+  async function buildingContacts(street,city,state) {
+    const key=OfficeIndex.key(street,city,state);
+    if (!key) return [];
+    const params=new URLSearchParams({building:street.trim().split(/\s+/)[0],city,state});
+    const result=await request("?"+params);
+    const items=(result.candidates||[]).filter(({primary:p})=>{
+      const building=[p.line2,p.line3].find(line=>/\b(?:BLDG|BUILDING)\s*#?\s*[A-Z0-9]/i.test(line));
+      return OfficeIndex.key([p.line1,building].filter(Boolean).join(" "),p.city,p.state)===key;
+    }).map(({contactKey})=>({crd:contactKey}));
+    return loadListContacts(items);
+  }
+
   async function loadListContacts(items) {
     const keys = [...new Set(items.map(item => String(item.crd)).filter(isContactKey))];
     const out = [];
@@ -369,7 +381,7 @@
     node.querySelectorAll("[data-act-profile]").forEach(mount);
   }
   root.ActAddresses = { slot, officeSlot, badgeSlot, render, searchInto,
-    isContactKey, current, snapshot, loadListContacts, openByKey, contactDetails,
+    isContactKey, current, snapshot, buildingContacts, loadListContacts, openByKey, contactDetails,
     refreshAssetDisplay, setAssetBook: callback => { assetBook = callback; },
     setLocator: (callback, firmCallback) => { locate = callback; openFirm = firmCallback; } };
   if (root.document && root.MutationObserver) {

@@ -24,7 +24,7 @@
  * VERSION is rewritten by web_assets.py from a hash of the shell files, so a
  * deploy invalidates the cache. Never edit it by hand.
  */
-const VERSION = "ed200aba0a";
+const VERSION = "de0fd2534b";
 const CACHE = `field-shell-${VERSION}`;
 
 const SHELL = [
@@ -32,6 +32,7 @@ const SHELL = [
   "field.css?v=" + VERSION,
   "field.js?v=" + VERSION,
   "act-addresses.js?v=" + VERSION,
+  "office-index.js?v=" + VERSION,
   "contact-activity.js?v=" + VERSION,
   "contact-activity.css?v=" + VERSION,
   "act-icon.png",
@@ -78,7 +79,7 @@ self.addEventListener("fetch", (e) => {
   const file = url.pathname.split("/").pop() || "";
   const isShell = ["field.html", "field.css", "field.js", "training.js", "asset-product-filters.js", "manifest.webmanifest",
                    "icon-192.png", "icon-512.png", "act-addresses.js",
-                   "contact-activity.js", "contact-activity.css"].includes(file);
+                   "office-index.js", "contact-activity.js", "contact-activity.css"].includes(file);
   if (!isShell) return;
 
   // The document goes to the network first so a new deploy — and an expired
