@@ -2821,12 +2821,18 @@ def _adhoc_ack():
     src = text(WEB / "contact-activity.js")
     handler = src.split("async function save(", 1)[-1].split("function pick(", 1)[0]
     pending = handler.find('showStatus("Saving ')
+    # The queue uses its own awaited save and returns before the standalone
+    # activity POST. Check each successful close against its own request.
+    queue = handler.find("await config.saveConnected(")
     request = handler.find('await request("/api/log"')
-    close = handler.find("closeForm()")
+    closes = [match.start() for match in re.finditer(r"closeForm\(\)", handler)]
+    failed = handler.find("} catch (error)")
+    ordered = (len(closes) == 2 and 0 <= pending < queue < closes[0] < request
+               < closes[1] < failed and "return;" in handler[closes[0]:request])
     retained = 'showStatus(error.message, true)' in handler and "renderForm()" in handler
-    ok = 0 <= pending < request < close and retained and "if (saving" in handler
+    ok = ordered and retained and "if (saving" in handler
     return (ok, f"pending before write={0 <= pending < request}, "
-                f"closes on success={request < close}, displays failures={retained}")
+                f"both forms close after their save={ordered}, displays failures={retained}")
 
 
 # ---------------------------------------------------------------------------
