@@ -9,7 +9,7 @@ const contacts = Array.from({ length: 9 }, (_, i) => ({
   crd: String(100 + i), name: "Advisor " + (i + 1),
   email: "person" + i + "@" + (i % 8) + ".example.test", firstName: "Advisor", lastName: "Test",
 }));
-const template = { id: "intro", name: "Introduction", subject: "Example", bodyText: "Hello",
+const template = { id: "intro", name: "Introduction", subject: "Visit [[city]]", bodyText: "Hello {{first_name}} in [[city]]",
   requiredMaterialFamilyIds: ["commentary"], requiredDocumentIds: [] };
 const doc = { id: "series-june", familyId: "commentary", familyName: "Quarterly commentary",
   name: "June commentary", periodKind: "quarter", periodKey: "2026-Q2", asOfDate: "2026-06-30",
@@ -33,7 +33,7 @@ const materialAvailability = require("../api/shared/email-materials")
         const url = new URL(route.request().url());
         assert.equal(url.origin, origin);
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body:
-          '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/email.css"><body><script src="/email.js"></script>' });
+          '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/email.css"><body><button id="workQueueBtn"></button><script src="/email.js"></script>' });
         if (["/email.js", "/email.css", "/style.css"].includes(url.pathname))
           return route.fulfill({ contentType: url.pathname.endsWith(".js") ? "application/javascript" : "text/css",
             body: fs.readFileSync(path.join(web, url.pathname.slice(1))) });
@@ -52,6 +52,10 @@ const materialAvailability = require("../api/shared/email-materials")
         assert.equal(url.pathname, "/api/email");
         const op = url.searchParams.get("op");
         calls.push({ op, input });
+        if (op === "notifications") return route.fulfill({json:{items:[
+          {id:"a",batchId:"a",group:"Due",batchName:"Reminder",reasonLabel:"Follow-up due"},
+          {id:"b",batchId:"b",group:"Ready",batchName:"Ready list",reasonLabel:"Two ready"}]}});
+        if (op === "notification_preference") return route.fulfill({json:{ok:true}});
         if (op === "catalog") return route.fulfill({ json: { templates: [template], documents, materialAvailability,
           connection: { connected: true, mailbox: "rep@example.test", profile: {} }, limits: {}, policy: {}, isAdmin: true } });
         if (op === "daily_caps") return route.fulfill({ json: {
@@ -76,7 +80,7 @@ const materialAvailability = require("../api/shared/email-materials")
         }
         if (op === "create_batch") {
           const messages = input.recipients.map((r, i) => ({ id: String(i), recipientName: r.name,
-            recipientEmail: r.email, subject: "Example", bodyText: "Hello", bodyHtml: "<p>Hello</p>",
+            recipientEmail: r.email, subject: "Visit Nashville", bodyText: "Hello in Nashville", bodyHtml: "<p>Hello</p>",
             state: "editing", reviewed: true, attachments: [], validation: { errors: [], warnings: [] } }));
           return route.fulfill({ json: { batch: { id: "test-batch", name: "Preview", status: "editing",
             recipientCount: messages.length, externalCount: messages.length, commonSubject: "Example",
@@ -87,6 +91,13 @@ const materialAvailability = require("../api/shared/email-materials")
         throw new Error("Unexpected operation " + op);
       });
       await page.goto(origin);
+      await page.locator("#workQueueBtn").click();
+      await page.locator('.campaign-inbox [data-group=Ready]').click();
+      await page.locator(".campaign-inbox").getByText("Ready list").waitFor();
+      await page.locator(".campaign-inbox").getByText("Tomorrow").click();
+      await page.locator(".campaign-inbox").getByText("Later 1").waitFor();
+      assert.equal(calls.find(c=>c.op==="notification_preference").input.id,"b");
+      await page.locator(".campaign-inbox [data-inbox=close]").click();
       const pick = async (allExcluded = false) => page.evaluate(({ contacts, allExcluded }) => {
         const selected = allExcluded ? [] : contacts;
         selected.sourceList = { id: "rotation", name: "Rotation" };
@@ -97,6 +108,11 @@ const materialAvailability = require("../api/shared/email-materials")
       const review = page.locator("#emailPreparationReview");
       const reviewButton = page.getByRole("button", { name: "Review recipients" });
       await pick();
+      await reviewButton.click();
+      assert.equal(calls.some(c=>c.op==="check_recipients"),false);
+      await page.locator("[data-field=city]").fill("Nashville");
+      assert.equal(await page.locator("#sharedSubject").inputValue(),"Visit Nashville");
+      assert.match(await page.locator("#sharedBodyEditor").innerText(),/Nashville/);
       const readiness = page.locator("#emailTemplateReadiness");
       const chips = readiness.locator(".email-attachment-chip");
       assert.equal(await chips.count(), 5);
@@ -133,20 +149,17 @@ const materialAvailability = require("../api/shared/email-materials")
       await material.check();
       missing = 4;
       await reviewButton.click();
-      failSave = true;
       await review.getByRole("button", { name: "Prepare 5 emails" }).click();
-      await page.getByText("Lists are unavailable.").waitFor();
-      assert.equal(calls.some((item) => item.op === "create_batch"), false);
-      failSave = false;
-      await reviewButton.click();
-      await review.getByRole("button", { name: "Prepare 5 emails" }).click();
-      await page.getByText('Prepared 5 emails. Saved 4 to "Awaiting material - Rotation".').waitFor();
+      await page.getByText("4 waiting for materials.",{exact:false}).waitFor();
       const writeOps = calls.filter((item) => ["save_list", "create_batch"].includes(item.op));
-      assert.deepEqual(writeOps.map((item) => item.op), ["save_list", "save_list", "create_batch"]);
-      assert.equal(writeOps[0].input.id, writeOps[1].input.id);
-      assert.deepEqual(writeOps[1].input.items.map((row) => row.crd), ["100", "101", "102", "103"]);
-      assert.deepEqual(writeOps[2].input.recipients.map((row) => row.contactId), ["104", "105", "106", "107", "108"]);
-      assert.equal(Object.keys(writeOps[2].input.expectedMaterialSignatures).length, 5);
+      assert.deepEqual(writeOps.map((item) => item.op), ["create_batch"]);
+      assert.equal(writeOps[0].input.fieldValues.city,"Nashville");
+      await page.locator(".mail-search input[type=search]").press("ArrowDown");
+      await page.locator('[data-email="pick"][data-index="1"]').locator("..").filter({has:page.locator("button")}).waitFor();
+      assert.equal(await page.locator(".email-jump li.on [data-email=pick]").getAttribute("data-index"),"1");
+      assert.deepEqual(writeOps[0].input.held.map(row=>row.contactId), ["100","101","102","103"]);
+      assert.deepEqual(writeOps[0].input.recipients.map((row) => row.contactId), ["104", "105", "106", "107", "108"]);
+      assert.equal(Object.keys(writeOps[0].input.expectedMaterialSignatures).length, 5);
 
       await page.evaluate(() => {
         window.Dial = {
@@ -199,7 +212,7 @@ const materialAvailability = require("../api/shared/email-materials")
       assert.equal(calls.filter(({ op }) => op === "daily_caps").length, 1);
       assert.deepEqual(dialogs, []);
       assert.deepEqual(errors, []);
-      console.log("PASS " + width + "px preparation review, stale results, hold-list retry and in-place sending limit saves");
+      console.log("PASS " + width + "px preparation review, stale results, private holds and in-place sending limit saves");
       await page.close();
     }
   } finally { await browser.close(); }

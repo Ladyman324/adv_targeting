@@ -6,6 +6,20 @@ const store = require("./email-store");
 const auth = require("./email-auth");
 const limitGuard = require("./email-limit-guard");
 const suppress = require("./email-suppress");
+const fields = require("./email-fields");
+const campaign = require("./email-campaign");
+function heldRows(input, recipients, fresh) {
+  if (!input.held?.length) return [];
+  if (!Array.isArray(input.held) || !input.materialFamilyIds?.length || input.held.length+recipients.length>=core.ABSOLUTE_BATCH_STOP)
+    throw httpError(400,"Invalid material hold.");
+  const emails=new Set(recipients.map(r=>r.email));
+  return input.held.map(raw=>{
+    const row=recipientSnapshot(fresh ? fresh.remaining.find(x=>x.messageId===raw.messageId) || {} : raw);
+    if(!row.contactId || !row.email || emails.has(row.email)) throw httpError(409,"Review the waiting recipients again.");
+    emails.add(row.email);
+    return {...row,teammates:[],teammatesFull:[],messageId:fresh?raw.messageId:""};
+  });
+}
 const health = require("./email-health");
 const recipientRegistry = require("./recipient-registry");
 const materials = require("./email-materials");
@@ -279,6 +293,7 @@ async function capacityPlan(who, input, deps = {}) {
   const plan = guard.previewPlan(capacityEntries(messages, cfg), {
     ...planOptions(input.scheduledForUtc, input.dailyStartTime, cfg), usage,
   });
+  fields.guard({},batch,plan.lastSendUtc || input.scheduledForUtc || Date.now());
   return { deliveryPlan: { ...plan, hash: plan.planHash, available: true,
     notice: plan.fit ? "" : `${plan.scheduledCount} of ${plan.recipientCount} emails fit within seven days. Remove at least ${plan.excessCount}, schedule a smaller batch, or use Outlook drafts.` } };
 }
@@ -396,6 +411,7 @@ function dropCopiedRecipients(recipients, teamCc) {
 async function validateMessage(message, duplicateEmails, cfg, currentDocsById, commonRevision = 0,
                                knownImageIds = null, identityErrors = []) {
   const errors = [...identityErrors], warnings = [];
+  try { fields.guard(message); } catch(e) { errors.push({code:e.code,message:e.message}); }
   if (!core.validEmail(message.recipientEmail)) errors.push({ code: "invalid_recipient", message: "Recipient email is missing or invalid." });
   if (duplicateEmails.has(message.recipientEmail)) errors.push({ code: "duplicate_recipient", message: "This recipient appears more than once in the batch." });
   if (!String(message.subject || "").trim()) errors.push({ code: "missing_subject", message: "Subject is required." });
@@ -712,7 +728,7 @@ async function followUpCandidates(who, batchId, deps = {}) {
 const FOLLOW_UP_DEFAULT_TEXT = "Just following up on the note below in case it "
   + "reached you at a busy moment.";
 
-async function createFollowUp(who, input, deps = {}) {
+async function createFollowUp(who, input, deps = {}, continuation) {
   const st = deps.store || store;
   const registry = deps.recipientRegistry || recipientRegistry;
   const emailAuth = deps.auth || auth;
@@ -722,7 +738,7 @@ async function createFollowUp(who, input, deps = {}) {
   if (!parent) throw httpError(404, "Email batch not found.");
   // One follow-up per campaign. Without this, running it twice puts a THIRD
   // touch on people who have now had two and answered neither.
-  if (parent.followUpSentUtc) {
+  if (parent.followUpSentUtc && !continuation) {
     const claimedAt = Date.parse(String(parent.followUpSentUtc || ""));
     const stale = Number.isFinite(claimedAt) && Date.now() - claimedAt > 15 * 60 * 1000;
     const claimedChild = parent.followUpBatchId
@@ -855,7 +871,8 @@ async function createFollowUp(who, input, deps = {}) {
   const documents = [...new Map([...originalDocuments, ...exactDocuments,
     ...[...routedDocuments.values()].flat()].map((doc) => [doc.id, doc])).values()];
 
-  const batchId = st.id();
+  const waiting=heldRows(input,selected,fresh);
+  const batchId = continuation?.id || st.id();
   const claimedUtc = new Date().toISOString();
   let claimedParent;
   try {
@@ -863,7 +880,7 @@ async function createFollowUp(who, input, deps = {}) {
     // tabs racing to prepare a follow-up choose one winner instead of creating
     // two campaigns.  Unlike the previous best-effort write, failure is never
     // swallowed: duplicate follow-ups are a recipient-safety issue.
-    claimedParent = await st.patchBatch(who.id, parentId,
+    if(!continuation) claimedParent = await st.patchBatch(who.id, parentId,
       { followUpSentUtc: claimedUtc, followUpBatchId: batchId }, parent.etag);
   } catch (err) {
     if ([409, 412].includes(Number(err && err.statusCode)))
@@ -872,7 +889,7 @@ async function createFollowUp(who, input, deps = {}) {
   }
 
   try {
-  await st.createBatch(who, { id: batchId, status: "building",
+  await st.createBatch(who, { id: batchId, status: "building", heldCount:waiting.length, campaignId:continuation?.parent.id,
     name: `Follow-up \u2014 ${parent.name || "campaign"}`,
     templateId: parent.templateId, templateName: parent.templateName,
     sourceListId: parent.sourceListId || "", sourceListName: parent.sourceListName || "",
@@ -935,13 +952,14 @@ async function createFollowUp(who, input, deps = {}) {
         warnings: [] } });
   }
 
+  await campaign.hold(who.id,batchId,input,waiting);
   await st.patchBatch(who.id, batchId, { status: "editing" });
   } catch (err) {
     // A partially-built child must never be approvable. Release only the claim
     // made by this request (using its ETag), so a later retry can start cleanly.
     await st.patchBatch(who.id, batchId, { status: "canceled", canceledUtc: new Date().toISOString(),
       warningMessage: "Follow-up preparation did not complete." }).catch(() => {});
-    await st.patchBatch(who.id, parentId, { followUpSentUtc: "", followUpBatchId: "" },
+    if(!continuation) await st.patchBatch(who.id, parentId, { followUpSentUtc: "", followUpBatchId: "" },
       claimedParent && claimedParent.etag).catch(() => {});
     throw err;
   }
@@ -962,7 +980,12 @@ async function checkRecipients(who, input) {
     throw httpError(409, "Connect your Microsoft 365 mailbox first.", "graph_not_connected");
   await recipientRegistry.load();
   const decisions = await mapMessagesBounded(rows, async (raw) => {
-    try { await canonicalRecipient(raw, connection, false); return null; }
+    try {
+      const resolved=await canonicalRecipient(raw, connection, false);
+      if (input.requireSameAddress && resolved.email.toLowerCase()!==raw.email)
+        return {crd:raw.contactId,email:raw.email,name:raw.name,reason:"Email changed. Review the contact again."};
+      return null;
+    }
     catch (error) {
       // Infrastructure and unknown failures are not permission to skip people.
       if (error.code !== "recipient_not_approved") throw error;
@@ -1053,7 +1076,7 @@ async function previewMaterials(who, input, deps = {}) {
     unavailableCount: rows.filter((row) => row.unavailable.length).length };
 }
 
-async function createBatch(who, input) {
+async function createBatch(who, input, continuation) {
   const requestedRecipients = (Array.isArray(input.recipients) ? input.recipients : []).map(recipientSnapshot);
   if (!requestedRecipients.length) throw httpError(400, "Select at least one recipient.");
   if (requestedRecipients.length >= core.ABSOLUTE_BATCH_STOP) throw httpError(400, "15,000 recipients is a campaign-sized use case and is blocked.");
@@ -1062,7 +1085,7 @@ async function createBatch(who, input) {
   await recipientRegistry.load();
   const recipients = [];
   for (const raw of requestedRecipients) recipients.push(await canonicalRecipient(raw, connection));
-  const template = await store.getTemplate(String(input.templateId || ""));
+  let template = await store.getTemplate(String(input.templateId || ""));
   if (!template) throw httpError(400, "Choose an approved email template.");
   // Hiding it from the picker is presentation; this is the rule. A stale
   // catalog in an open tab, or a request built by hand, must not be able to
@@ -1070,6 +1093,9 @@ async function createBatch(who, input) {
   if (template.published === false)
     throw httpError(403, `"${template.name}" is not yet approved for sending. `
       + "An email administrator has to publish it first.", "template_not_published");
+  if (continuation && template.version !== continuation.parent.templateVersion)
+    throw httpError(409,"The template changed. Review the new approved wording first.");
+  template = fields.resolve(template,input,core);
   // A template requires a SERIES, not a client-group PDF. The resolver chooses
   // UBS/MSWM/ML/RJ/generic independently for each recipient. Older templates
   // still carry a PDF id; templateRequirements translates it to its family at
@@ -1146,7 +1172,10 @@ async function createBatch(who, input) {
     ? "Every recipient selected has asked not to receive email from us."
     : "Select at least one recipient.");
 
-  const cfg = core.config(), batchId = store.id();
+  const cfg = core.config(), batchId = continuation?.id || store.id();
+  if(continuation && recipients.some((r,i)=>r.email.toLowerCase()!==requestedRecipients[i].email))
+    throw httpError(409,"A waiting recipient changed address. Refresh notifications.");
+  const waiting = heldRows(input,requestedRecipients);
   const warning = core.guardrail(kept.length, "drafts", cfg);
   // Batch-level signature is the preview copy and carries no preference link --
   // a link is only meaningful bound to one address, and each message gets its
@@ -1166,6 +1195,8 @@ async function createBatch(who, input) {
   const batchDocuments = [...unionDocuments.values()];
   const batchAttachmentIds = batchDocuments.map((doc) => doc.id);
   const batch = await store.createBatch(who, { id: batchId,
+    status:waiting.length || continuation ? "building":"editing",
+    heldCount:waiting.length, campaignId:continuation?.parent.id, visitDate:template.visitDate,
     // Display provenance only, never an authorization input. Stored once so
     // deleting or renaming the active list cannot rewrite campaign history.
     sourceListId: String(input.sourceListId || "").slice(0, 80),
@@ -1211,7 +1242,7 @@ async function createBatch(who, input) {
     copyInternal: String(prefs.copyInternal || ""),
     copyInternalTo: String(prefs.copyInternalTo || ""),
     senderMail: String(profile.mail || profile.userPrincipalName || ""),
-    followUpDays: [0, 3, 7, 14].includes(Number(input.followUpDays))
+    followUpDays: Number.isInteger(Number(input.followUpDays)) && Number(input.followUpDays)>=0 && Number(input.followUpDays)<=365
       ? Number(input.followUpDays) : 0,
     recipientRegistryHash: (kept.find((r) => r.registryHash) || {}).registryHash || "" });
   await mapMessagesBounded(kept, async (r, i) => {
@@ -1246,6 +1277,8 @@ async function createBatch(who, input) {
         ...body.missing.map((f) => ({ code: "missing_merge_value", message: `Missing ${f}.` })),
       ], warnings: [] } });
   });
+  await campaign.hold(who.id,batchId,input,waiting);
+  if(waiting.length || continuation) await store.patchBatch(who.id,batchId,{status:"editing"});
   await store.audit(who.id, batchId, "batch_created", { recipientCount: kept.length,
     suppressedCount: dropped.length,
     templateId: template.id, attachmentIds: batchAttachmentIds, materialFamilyIds,
@@ -1609,6 +1642,8 @@ async function approve(who, input) {
       + `(${names.slice(0, 4).join("; ")}${names.length > 4 ? "; and more" : ""}). `
       + `Remove them from the batch and approve again.`, "recipient_opted_out");
   }
+  fields.guard({},batch,scheduledForUtc || Date.now());
+  if(batch.visitDate && mode==="send" && cfg.calendarCapacityEnabled) await capacityPlan(who,input);
   const currentPolicy = await store.policy();
   let reservedPlan = null;
   const nextCapacityPlanVersion = (Number(batch.capacityPlanVersion) || 0) + 1;
@@ -1744,6 +1779,7 @@ async function preflightScheduled(userId, batchId, revision, deps = {}) {
   if (!batch || batch.status !== "scheduled" || batch.scheduleState !== "checking"
       || Number(batch.scheduleRevision) !== Number(revision))
     throw httpError(409, "This schedule is no longer awaiting that preflight.", "schedule_stale");
+  fields.guard({},batch);
   const template = await stage("template", () => st.getTemplate(batch.templateId));
   if (!template || template.published === false || Number(template.version || 1) !== Number(batch.templateVersion || 1))
     throw httpError(409, "The approved template changed after this batch was scheduled.", "schedule_template_changed");

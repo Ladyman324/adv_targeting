@@ -23,7 +23,7 @@ test("direct send is primary and Outlook drafts live under Other", () => {
 
   assert.match(footer, /class="ask-btn primary" data-email="approve-send"/);
   assert.match(footer, /<details class="email-other">/);
-  assert.match(footer, /aria-label="Other sending options"[\s\S]*>Other<\/summary>/);
+  assert.match(footer, /aria-label="Other sending options"[\s\S]*>More delivery options<\/summary>/);
   assert.match(footer, /data-email="approve-drafts">Create Outlook drafts<\/button>/);
   assert.match(footer, /Nothing is sent\. You send the drafts manually from Outlook\./);
   assert.ok(footer.indexOf('data-email="approve-send"')

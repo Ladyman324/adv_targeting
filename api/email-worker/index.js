@@ -134,6 +134,7 @@ function terminalFailureCode(err, phase, retryable) {
 
 
 async function verifyIdentity(message, batch, deps, options = {}) {
+  require("../shared/email-fields").guard(message,batch);
   if (!message.contactId) {
     if (String(message.recipientEmail).toLowerCase() !== String(batch.graphMailbox).toLowerCase())
       throw service.httpError(409, "A non-advisor recipient is not the connected mailbox.",

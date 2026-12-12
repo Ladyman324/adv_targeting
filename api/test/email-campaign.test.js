@@ -1,0 +1,69 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fields = require("../shared/email-fields");
+const core = require("../shared/email-core");
+const db = require("../shared/email-store");
+const service = require("../shared/email-service");
+const campaign = require("../shared/email-campaign");
+const suppress = require("../shared/email-suppress");
+
+test("sales fields repeat safely, with automatic name merges still intact",()=>{
+  const template={subject:"[[city]] trip",bodyText:"Hello {{first_name}}, [[city]]",
+    bodyRichHtml:"<p>Hello {{first_name}}, <b>[[city]]</b></p>"};
+  const mail=fields.resolve(template,{fieldValues:{city:"A & B"}},core);
+  assert.equal(mail.subject,"A & B trip");
+  assert.match(mail.bodyRichHtml,/A &amp; B/);
+  assert.match(mail.bodyText,/{{first_name}}/);
+  for(const city of ["","   ","[[city]]","{{sender_name}}","<div>","A\nB"])
+    assert.throws(()=>fields.resolve(template,{fieldValues:{city},shared:{subject:"Edited",bodyText:"Test"}},core),/Complete/);
+  assert.throws(()=>fields.guard({bodyText:"missed [[city]]"}),/bracketed/);
+});
+test("date, choice and optional values are validated independent of UI",()=>{
+  const template={subject:"Visit [[visit_date]]",bodyText:"[[topic]] [[extra]]",
+    fields:[{key:"topic",type:"choice",choices:"ACV|LCV"},{key:"extra",required:false}]};
+  const fill=(visit_date,topic="LCV")=>fields.resolve(template,{fieldValues:{visit_date,topic}},core);
+  const msg=fill("2099-03-21");
+  assert.equal(msg.subject,"Visit March 21, 2099");
+  assert.equal(msg.bodyText.trim(),"LCV");
+  assert.throws(()=>fill("2099-02-29"),/Check/);
+  assert.throws(()=>fill("2099-03-21","XXX"),/Choose/);
+  assert.throws(()=>fields.guard({},msg,"2099-03-22T15:00Z"),/after the visit/);
+});
+test("material reminders exclude sent, copied, changed, blocked and old editions, with a single winner across tabs",async t=>{
+  const records=[], parent={id:"a",templateId:"t",templateVersion:1,status:"completed",mode:"send",name:"Trial"};
+  const table={
+    createEntity:async x=>records.push({...x,etag:"v1"}),
+    upsertEntity:async x=>records.push(x),
+    listEntities:({queryOptions:q})=>records.filter(x=>q.filter.includes("'"+x.partitionKey+"'")),
+    updateEntity:async(x,mode,opts)=>{
+      const row=records.find(r=>r.rowKey===x.rowKey);
+      if(row.etag!==opts.etag) throw Error("lease conflict");
+      Object.assign(row,x,{etag:"v2"});return {etag:"v2"};
+    }
+  };
+  t.mock.method(db,"table",async()=>table);
+  t.mock.method(db,"getOptional",async(_,user,k)=>records.find(x=>x.partitionKey===user&&x.rowKey===k));
+  t.mock.method(db,"getBatch",async()=>parent);
+  t.mock.method(db,"getTemplate",async()=>({version:1}));
+  t.mock.method(db,"listMessages",async()=>[{recipientEmail:"sent",teammateCc:["copied"]}]);
+  t.mock.method(service,"checkRecipients",async()=>({excluded:[{email:"changed"}]}));
+  t.mock.method(suppress,"blockedAmong",async()=>new Set(["blocked"]));
+  t.mock.method(service,"previewMaterials",async(_,x)=>({rows:x.recipients.map(({email})=>({email,signature:email,
+    unavailable:email==="missing"?[1]:[],documents:[{familyId:"fund",periodKey:email==="old"?"2025":"2026"}]}))}));
+  const who={id:"test"}, people=["sent","copied","changed","blocked","missing","old","ready"].map(email=>({email}));
+  await campaign.hold(who.id,parent.id,{minimum:{fund:"2026"}},people);
+  const [task]=await campaign.notifications(who,[]);
+  assert.equal(task.group,"Ready");
+  assert.match(task.reasonLabel,/^1 ready/);
+  await campaign.preference(who.id,{action:"later",id:task.id});
+  assert.ok((await campaign.notifications(who,[]))[0].hiddenUntil>Date.now());
+  assert.deepEqual(await campaign.notifications({id:"other"},[]),[]);
+  const create=t.mock.method(service,"createBatch",async(_,input)=>input.recipients);
+  const input={batchId:parent.id,token:task.id};
+  await assert.rejects(campaign.resume(who,{...input,token:"old"}),/changed/);
+  assert.deepEqual(await campaign.resume(who,input),[{email:"ready"}]);
+  await assert.rejects(campaign.resume(who,input),/Already/);
+  assert.equal(create.mock.callCount(),1);
+  assert.deepEqual(await campaign.notifications(who,[]),[]);
+});

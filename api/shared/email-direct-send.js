@@ -222,6 +222,7 @@ async function start(who, input, kind, overrides = {}) {
   const prepared = kind === "reply"
     ? await preflightReply(who, input, deps)
     : await preflightFollowUp(who, input, deps);
+  require("./email-fields").guard({subject:input.subject,bodyText:input.text});
   const hash = intentHash(who.id, kind, input, prepared);
   const begun = await deps.opsStore.createOperation(who.id, {
     operationId: prepared.operationId, kind, intentHash: hash, advisorCrd: prepared.crd,

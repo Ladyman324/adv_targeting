@@ -265,9 +265,8 @@ test("preparation reviews exclusions before writing, rechecks changed results, a
     savedListExclusions: [{ name: "Saved contact", reasonCode: "stale" }],
     preparationInputs: () => inputs, button,
     notice: (message) => notices.push(message),
-    document: { getElementById: () => ({ hidden: false }), querySelector: () => ({ focus() {} }) },
+    document: { querySelectorAll:()=>[], getElementById: () => ({ hidden: false }), querySelector: () => ({ focus() {} }) },
     requestCapacityPlan: async () => {}, composerView: () => {},
-    saveMaterialHoldList: async () => "",
     api: async (op, input) => {
       calls.push([op, input]);
       if (outage) throw new Error("Storage unavailable");

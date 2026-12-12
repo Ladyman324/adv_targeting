@@ -138,13 +138,14 @@ module.exports = async function (context, req) {
        * work next" is a question about one person's day; a shared queue would
        * put the same advisor at the top of five screens at once.
        */
-      if (op === "queue_work") {
+      if (op === "queue_work" || op === "notifications") {
         const [queue, reviews, activityReviews] = await Promise.all([
           engagement.queue(who.id),
           require("../shared/contact-activity").phoneReviews(who).catch(() => []),
           require("../shared/contact-activity").syncReviews(who).catch(() => []),
         ]);
         const entries = [...activityReviews, ...reviews, ...queue.entries];
+        if(op==="notifications") return ok(context,{items:await require("../shared/email-campaign").notifications(who,entries)});
         return ok(context, { ...queue, entries, count: entries.length,
           counts: { ...queue.counts, phone_review: reviews.length, act_activity_review: activityReviews.length },
           reasons: [...queue.reasons, { key: "phone_review", label: "Review phone number" },
@@ -373,6 +374,8 @@ module.exports = async function (context, req) {
     if (op === "capacity_plan") return ok(context, await service.capacityPlan(who, body));
     if (op === "check_recipients") return ok(context, await service.checkRecipients(who, body));
     if (op === "preview_materials") return ok(context, await service.previewMaterials(who, body));
+    if (op === "notification_preference") return ok(context,await require("../shared/email-campaign").preference(who.id,body));
+    if (op === "prepare_remaining") return ok(context,await require("../shared/email-campaign").resume(who,body));
     if (op === "create_batch") return ok(context, await service.createBatch(who, body), 201);
     /* The bulk follow-up: a new batch derived from a campaign, holding only the
      * people who never answered it. 201 like any other batch creation, because

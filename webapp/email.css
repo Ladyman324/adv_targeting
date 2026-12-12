@@ -1023,3 +1023,85 @@
 .eh-breakdown{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .eh-breakdown button{margin:0;background:transparent;border:1px solid var(--hair);border-radius:7px;padding:4px 8px;font-size:12px}
 .eh-breakdown button:hover,.eh-breakdown button[aria-pressed=true]{border-color:var(--accent);background:#50d4bc16}
+
+/* Campaign workspace */
+.mail-steps,.mail-heading,.mail-next,.mail-search{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.mail-steps{padding:10px 18px;border-bottom:1px solid var(--hair);justify-content:center;background:var(--panel-2)}
+.mail-steps button{display:flex;align-items:center;gap:7px;background:none;border:0;color:var(--muted);font:600 13px system-ui;cursor:pointer;padding:4px 12px}
+.mail-steps button:disabled{cursor:default;opacity:1}
+.mail-steps b{border-radius:50%;width:24px;line-height:24px;background:var(--panel);border:1px solid var(--hair)}
+.mail-steps [aria-current]{color:var(--accent)}
+.mail-steps [aria-current] b{background:var(--accent);color:#102323}
+.email-setup.mail-compose{width:100%;max-width:none;padding:0;display:flex;flex-flow:column;height:100%;min-height:0;margin:0}
+.mail-columns{display:grid;grid-template-columns:minmax(390px,41%) minmax(0,1fr);min-height:0;flex:1}
+.mail-options,.mail-compose #emailSetupPreview{overflow:auto;min-width:0;padding:18px 20px;background:var(--panel);color:var(--ink);font-size:13px;max-height:none}
+.mail-options{background:var(--panel-2);border-right:1px solid var(--hair)}
+.mail-columns h3{margin:0 0 12px;font-size:16px}
+.mail-options fieldset{min-width:0}
+.mail-settings{border-top:1px solid var(--hair);margin:15px 0;padding:14px 0}
+.mail-settings summary,.message-fields summary{cursor:pointer;font-weight:600}
+.mail-settings small{display:block;font-weight:400;color:var(--muted);margin:4px 0 0 14px}
+.message-fields{margin:12px 0;border:1px solid var(--hair);background:var(--panel);border-radius:10px;padding:12px;font-size:13px}
+.message-fields fieldset{display:flex;flex-wrap:wrap;gap:10px;border:1px solid var(--hair);margin:10px 0}
+.message-fields input:not([type=checkbox]),.message-fields select,.mail-search input[type=search]{padding:8px;border-radius:6px;border:1px solid var(--hair);color:var(--ink);background:var(--panel)}
+.mail-prepare,.mail-next{padding:12px 20px;border-top:1px solid var(--hair);max-height:36vh;overflow:auto;text-align:right}
+.mail-prepare #emailPreparationReview{text-align:left}
+.mail-prepare .email-notice:empty{display:none}
+.mail-compose #emailSetupPreview .email-rich-editor{min-height:290px}
+.email-rich-editor span[data-token]{background:#def7f2;color:#105a51;border-radius:4px}
+.email-rich-editor span.needs-value{background:#fff1c7;color:#804604;cursor:pointer}
+.email-rich-toolbar button.mail-color{padding:3px;background:var(--swatch);border:2px solid #bbc7ce;border-radius:50%;min-width:18px;width:18px;height:18px;min-height:18px}
+.email-grid[data-stage]{grid-template-columns:280px minmax(0,1fr)}
+.email-grid[data-stage="0"]{grid-template-columns:1fr}
+.email-grid[data-stage="0"] .email-list,.email-grid[data-stage]:not([data-stage="0"]) .email-common,
+.email-grid[data-stage]:not([data-stage="1"]) .email-individual,
+.email-grid[data-stage]:not([data-stage="2"]) :is(.email-preview,.email-plan,.send-summary),
+.email-grid[data-stage] .email-list li[hidden],.mail-next[hidden],.email-footer[hidden],.mail-compose [hidden]{display:none!important}
+.email-grid[data-stage] .email-editor>section:before{display:none}
+.email-grid[data-stage] .email-editor>section{padding-left:0;border:0}
+.email-grid[data-stage] .email-editor{padding:18px 22px}
+.email-grid[data-stage] .email-list .email-jump{overflow:auto}
+.email-grid[data-stage] .email-list .email-jump summary{display:none}
+.email-grid[data-stage] .email-row-drop{opacity:.8}
+.mail-search{padding:10px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.mail-search input[type=search]{width:100%}
+.mail-files,.send-summary{font-size:13px;line-height:1.5;padding:12px 0;color:var(--muted)}
+.send-summary b,.send-summary h3{color:var(--ink)}
+.mail-signature:not(:empty){background:white;color:#20252a;padding:10px 14px;overflow:auto}
+@media(max-width:760px){
+  .email-setup.mail-compose,.mail-columns{display:block;height:auto}
+  .mail-options,.mail-compose #emailSetupPreview{padding:12px;overflow:visible}
+  .mail-steps{gap:4px;padding:8px 4px}
+  .mail-steps button{font-size:11px;padding:2px}
+  .mail-steps b{width:18px;line-height:18px}
+  .mail-prepare{max-height:none;overflow:visible}
+  .email-grid[data-stage] .email-list .email-jump{max-height:200px;flex:auto}
+}
+
+.mail-bell{position:relative;display:inline-flex!important;align-items:center;justify-content:center}
+.mail-bell #workCount{display:none!important}
+.mail-bell:not([data-count=""])[data-count]:after{content:attr(data-count);position:absolute;right:-5px;top:-6px;background:var(--accent);color:#0d1b22;font:bold 11px/18px sans-serif;min-width:18px;border-radius:10px}
+.mail-bell[data-urgent=true]:after{background:#ffb163!important}
+.campaign-inbox,.mail-brief{color:var(--ink);background:var(--panel);border:1px solid var(--hair);box-shadow:0 14px 54px #0005;font:13px/1.5 system-ui;border-radius:14px}
+.campaign-inbox{margin:12px 12px auto auto;width:min(440px,calc(100vw - 24px));box-sizing:border-box;padding:16px;max-height:92dvh}
+.campaign-inbox[open]{display:flex;flex-direction:column}
+.campaign-inbox::backdrop{background:#06101d70}
+.campaign-inbox header,.campaign-inbox footer,.campaign-inbox nav,.mail-brief{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.campaign-inbox h2{font-size:18px;margin:0}
+.campaign-inbox button,.mail-brief button{font:600 12px system-ui;padding:9px 6px;border:none;border-radius:6px;color:var(--muted);background:none;cursor:pointer}
+.campaign-inbox [aria-pressed=true],.campaign-inbox button:hover{background:var(--panel-2);color:var(--ink)}
+.campaign-inbox main{overflow:auto;padding:10px 0}
+.campaign-inbox article{border-top:1px solid var(--hair);padding:12px 0;overflow-wrap:anywhere}
+.campaign-inbox article>*{display:block}
+.campaign-inbox p{margin:2px 0;color:var(--muted)}
+.campaign-inbox small,.campaign-inbox article button:first-child,.mail-brief button{color:var(--accent)}
+.campaign-inbox small.Attention{color:var(--warn)}
+.mail-brief{position:fixed;top:62px;right:12px;padding:8px 14px;z-index:2100;max-width:90vw}
+
+.mail-next .ask-btn.primary{flex:0 0 auto;width:auto;min-width:155px}
+.mail-next span{text-align:left}
+.mail-next .email-notice{margin:0}
+.email-setup.mail-compose #emailSetupPreview{border:0;margin:0;border-radius:0}
+.mail-steps [aria-current] b{color:var(--panel)}
+.mail-settings #customDays[hidden]{display:none}
+.mail-prepare #emailCreateButton{width:auto;min-width:170px}

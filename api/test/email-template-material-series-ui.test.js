@@ -79,7 +79,7 @@ test("the composer preselects removable materials and previews wording before ge
   assert.match(email, /tag\.textContent = "recommended"/);
   assert.match(email, /box\.checked = isSuggested && !box\.disabled/);
   assert.match(email, /id="emailSetupPreview"/);
-  assert.match(email, /previewHtml\(chosen, SAMPLE\)/);
+  assert.match(email, /sharedEditor\(chosen\)/);
   assert.match(email, /You removed a recommended attachment/);
   assert.match(email, /id="emailTemplateReadiness"/);
   assert.match(email, /attachmentChips\(\(platform\) => platformAvailability\(f\.id, platform\)\)/);
@@ -90,34 +90,15 @@ test("mixed material periods require an explicit pre-generation choice and save 
   assert.match(email, /data-material-choice="newer"/);
   assert.match(email, /id="emailNewerOnly"/);
   assert.match(email, /api\("preview_materials", \{ recipients: eligible, materialFamilyIds: inputs.materialFamilyIds \}\)/);
-  assert.match(email, /saveMaterialHoldList\(held, review.eligible, inputs.sourceListName\)/);
+  assert.match(email, /const pending=review\.eligible\.filter/);
   assert.match(email, /expectedMaterialSignatures/);
   assert.match(service, /material_review_changed/);
   assert.match(handler, /op === "preview_materials"/);
 });
 
-test("held recipients are saved as a separate, address-preserving working list", async () => {
-  const start = email.indexOf("  function materialReviewKey(");
-  const end = email.indexOf("  function setupView()", start);
-  const saved = [];
-  const ctx = vm.createContext({
-    materialReviewSnapshot: "", materialHoldListId: "", sourceList: { name: "Edward Jones leaders" },
-    global: { crypto: { randomUUID: () => "test-id" }, Dial: { loadLists: async () => {} } },
-    fetch: async (_url, options) => {
-      const body = JSON.parse(options.body);
-      saved.push(body);
-      return { ok: true, json: async () => ({ items: body.items, dropped: 0 }) };
-    },
-    Date, JSON, Map, Set, Error,
-  });
-  vm.runInContext(email.slice(start, end), ctx);
-  const result = await vm.runInContext(`saveMaterialHoldList(
-    [{ contactId: "42", name: "Advisor", email: "advisor@example.com" }],
-    [{ contactId: "42", name: "Advisor", email: "advisor@example.com", firm: "Edward Jones" }])`, ctx);
-  assert.equal(result, "Awaiting material - Edward Jones leaders");
-  assert.equal(saved[0].id, "material-hold-test-id");
-  assert.deepEqual(saved[0].items, [{ crd: "42", name: "Advisor",
-    firm: "Edward Jones", email: "advisor@example.com" }]);
+test("waiting recipients stay with the batch and never create a salesperson list", () => {
+  assert.doesNotMatch(email,/saveMaterialHoldList|Awaiting material - /);
+  assert.match(service,/campaign\.hold\(who.id,batchId,input,waiting\)/);
 });
 
 test("the server freezes only the rep's selected material, not the template suggestion", () => {

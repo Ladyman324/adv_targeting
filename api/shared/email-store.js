@@ -9,7 +9,7 @@ const NAMES = {
   connections: "EmailConnections", auth: "EmailAuthStates",
   bounceSeen: "EmailBounceSeen", delivery: "EmailDeliveryEvents",
   batches: "EmailBatches", messages: "EmailMessages",
-  templates: "EmailTemplates", documents: "EmailDocuments",
+  campaigns: "EmailCampaignWork", templates: "EmailTemplates", documents: "EmailDocuments",
   suppressions: "EmailSuppressions", audit: "EmailAudit",
   policy: "EmailPolicy", ledger: "EmailSendLedger",
   // Reply sweep. `sweepState` holds one watermark per rep; `replySeen` makes an
@@ -137,6 +137,7 @@ function batchFromEntity(e) {
     sourceListSize: Number(e.sourceListSize) || 0, listLastSentUtc: e.listLastSentUtc || "",
     sourceRecipientName: e.sourceRecipientName || "",
     templateId: e.templateId, templateName: e.templateName, templateVersion: Number(e.templateVersion) || 1,
+    visitDate:e.visitDate || "", campaignId:e.campaignId || "", heldCount:Number(e.heldCount)||0,
     commonSubject: e.commonSubject || "", commonBodyText: e.commonBodyText || "",
     commonBodyRichHtml: e.commonBodyRichHtml || "",
     commonRevision: Number(e.commonRevision) || 1,
@@ -206,6 +207,7 @@ async function createBatch(who, batch) {
     sourceListSize: Number(batch.sourceListSize) || 0,
     sourceRecipientName: clean(batch.sourceRecipientName, 254),
     templateId: clean(batch.templateId, 80), templateName: clean(batch.templateName, 120), templateVersion: Number(batch.templateVersion) || 1,
+    visitDate:batch.visitDate || "", campaignId:batch.campaignId || "", heldCount:batch.heldCount || 0,
     commonSubject: clean(batch.commonSubject, 500), commonBodyText: clean(batch.commonBodyText, 50000),
     commonBodyRichHtml: clean(batch.commonBodyRichHtml, 30000),
     commonRevision: 1, attachmentIdsJson: json(batch.attachmentIds || []),
@@ -475,7 +477,7 @@ async function listTemplates() {
       bodyText: e.bodyText, bodyRichHtml: e.bodyRichHtml || "", defaultAttachmentIds: parse(e.defaultAttachmentIdsJson, []),
       requiredDocumentIds: parse(e.requiredDocumentIdsJson, []),
       requiredMaterialFamilyIds: parse(e.requiredMaterialFamilyIdsJson, []),
-      images: parse(e.imagesJson, []), documentNumber: e.documentNumber || "",
+      fields: parse(e.fieldsJson, []), images: parse(e.imagesJson, []), documentNumber: e.documentNumber || "",
       author: e.author || "", approvalDate: e.approvalDate || "",
       repNotes: e.repNotes || "", status: e.status || "approved",
       /* THREE STATES, NOT TWO.
@@ -569,6 +571,7 @@ async function putTemplate(who, input) {
     requiredDocumentIdsJson: json(normalizedRequirements.documentIds.map((x) => safeDocId(x))),
     requiredMaterialFamilyIdsJson: json(normalizedRequirements.familyIds.map((x) => safeDocId(x))),
     defaultAttachmentIdsJson: json(normalizedRequirements.documentIds),
+    fieldsJson: json(require("./email-fields").definitions({...input,subject,bodyText})),
     imagesJson: json(images),
     status: input.status === "retired" ? "retired" : "approved",
     approved: input.status !== "retired",
@@ -1678,6 +1681,7 @@ async function sentByConversation(userId, sinceUtc) {
 }
 
 module.exports = {
+  table, getOptional,
   getSweepState, putSweepState, replyAlreadySeen, markReplySeen,
   recordActivity, listActivity, listActivityForUser, activityOwner, sentByConversation,
   dirtyMarkerKey, getEngagementDirty, listEngagementDirtyPage, recentAdvisorMail,
