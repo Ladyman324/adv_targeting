@@ -325,6 +325,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await activeList.getByText("Office Visits", { exact:true }).waitFor();
       assert.equal(await page.locator("#list .badge.queued").count(), 0);
       await changeList.tap();
+      assert.match(await scrollList.locator("button").first().textContent(),/Office Visits/);
       await listPicker.getByRole("button",{name:/Atlanta Rotation/}).tap();
       await page.locator("#list > li").first().getByRole("img", { name:"In Atlanta Rotation" }).waitFor();
       const swipeRight = locator => locator.evaluate(li => {

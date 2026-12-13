@@ -109,6 +109,14 @@ async function saveIndividual(page) {
       await select(page, "emailCommonBody", "common phrase");
       await page.locator("#emailCommonBody").locator("..").getByRole("button", { name: "Bold", exact: true }).click();
       assert.equal(await page.locator("#emailApply").isEnabled(), true, "format-only common changes must enable Apply");
+      let closePrompt="";
+      page.once("dialog",async dialog=>{closePrompt=dialog.message();await dialog.dismiss();});
+      await page.evaluate(()=>{
+        history.replaceState(null,"",location.pathname);
+        dispatchEvent(new PopStateEvent("popstate"));
+      });
+      assert.match(closePrompt,/discard unapplied edits/i);
+      assert.equal(await page.locator("#emailApply").isVisible(),true);
       await page.locator("#emailApply").click();
       await page.waitForFunction(() => document.querySelector("#emailCommonBody")._richHtml.includes("font-weight"));
       assert.ok(requests.some(r => r.op === "update_common" && r.body.bodyRichHtml));
@@ -192,6 +200,10 @@ async function saveIndividual(page) {
         await page.keyboard.press("ArrowDown");
         assert.equal(await page.evaluate(()=>document.activeElement.id),"emailOneBodyEditor");
         assert.equal(await page.locator(".email-jump li.on [data-email=pick]").getAttribute("data-index"),"163");
+        await page.locator(".mail-next .inspect-count").first().click();
+        await page.locator(".recipient-group").waitFor();
+        assert.equal(await page.locator(".recipient-group li").count(),165);
+        await page.locator(".recipient-group button").click();
         console.log("PASS 165 recipients with inline charts and delayed read acknowledgements");
       }
       assert.equal(requests.filter(r => ["approve", "send", "direct_send"].includes(r.op)).length, 0);

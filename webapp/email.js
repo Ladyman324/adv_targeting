@@ -1180,9 +1180,9 @@
     const input=dialog.querySelector("input");
     function paint(){
       const q=input?.value.trim().toLowerCase();
-      const rows=people.filter(r=>!q||[r.name,r.email].join(" ").toLowerCase().includes(q));
+      const rows=people.filter(r=>!q||[r.name,r.email,r.company].join(" ").toLowerCase().includes(q));
       dialog.querySelector("ul").innerHTML=rows.map(r=>`<li>${esc(r.name||r.email||r.crd||"Contact")}
-        <small>${esc([r.name&&r.email,r.reason||r.unavailable?.map(item=>item.reason).filter(Boolean).join(", ")||r.reasonCode].filter(Boolean).join(" · "))}</small></li>`).join("");
+        <small>${esc([r.company,r.name&&r.email,r.reason||r.unavailable?.map(item=>item.reason).filter(Boolean).join(", ")||r.reasonCode].filter(Boolean).join(" · "))}</small></li>`).join("");
       dialog.querySelector("p").hidden=!!rows.length;
     }
     if(input)input.oninput=paint;
@@ -1579,6 +1579,7 @@
       deliveryPlan = null; deliveryPlanKey = ""; deliveryPlanError = "";
       fieldReviewId="";
       if(setup.classList?.contains("mail-desktop"))workspace={id:detail.batch.id,stage:1,query:"",edited:false,
+        older:(review.preview?.rows||[]).filter(r=>!newerOnly&&!r.unavailable.length&&olderEdition(r)).map(r=>r.email.toLowerCase()),
         excluded:review.blocked,waiting:held,source:inputs.sourceListName};
       await requestCapacityPlan();
       composerView();
@@ -3776,12 +3777,43 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     const title=b.sourceListName||workspace.source||b.name||"Selected recipients";
     const blocked=tally().blocked||0, ready=count-blocked, held=Number(b.heldCount??workspace.waiting?.length)||0;
     const excluded=(workspace.excluded||[]).length, suppressed=Number(b.suppressedCount)||0;
-    const counts=`<div class="paper-counts"><b>✓ ${ready} ready</b>
-      ${held?`<span>${held} held</span>`:""}${blocked?`<span>${blocked} blocked</span>`:""}
-      ${excluded+suppressed?`<span>${excluded+suppressed} excluded</span>`:""}${count+held+excluded+suppressed} total</div>`;
+    const current=[],previous=[],invalid=[],edited=[];
+    const older=new Set(workspace.older||[]);
+    for(const x of detail.messages){
+      const person={name:x.recipientName,email:x.recipientEmail,company:x.companyName,
+        reason:x.validation?.errors?.map(e=>e.message||e.code||String(e)).join(", ")};
+      if(x.validation?.errors?.length)invalid.push(person);
+      else if(older.has(String(person.email).toLowerCase()))previous.push(person);
+      else current.push(person);
+      if(x.bodyOverridden||x.subjectOverridden)edited.push(person);
+    }
+    function inspect(node,rows,label){
+      if(!rows.length)return;
+      const button=document.createElement("button");
+      button.type="button";
+      button.className="inspect-count";
+      button.setAttribute("aria-label","Review "+rows.length+" "+label);
+      button.append(...node.childNodes);
+      button.onclick=()=>recipientGroup(rows.length+" "+label,rows);
+      node.append(button);
+    }
     grid.classList.add("mail-desktop");
     document.getElementById("emailTitle").textContent="Prepare email";
-    if(workspace.stage!==2)next.insertAdjacentHTML("afterbegin",counts);
+    {
+      const totals=document.createElement("div");
+      totals.className="paper-counts";
+      for(const [label,rows,n] of [[previous.length?"current":"ready",current,current.length],
+        ["older",previous,previous.length],["held",workspace.waiting||[],held],["blocked",invalid,blocked],
+        ["excluded",workspace.excluded||[],excluded],["suppressed",[],suppressed]]){
+        if(!n)continue;
+        const part=document.createElement(rows===current?"b":"span");
+        part.textContent=n+" "+label;
+        if(n===rows.length)inspect(part,rows,label);
+        totals.append(part);
+      }
+      totals.append((count+held+excluded+suppressed)+" total");
+      (workspace.stage===2?footer:next).prepend(totals);
+    }
     if(workspace.stage===0){
       const common=grid.querySelector(".email-common");
       mailPaper(common,b.graphMailbox||catalog?.connection?.mailbox,title,"emailCommonSubject","emailCommonBody",
@@ -3843,6 +3875,10 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       <div class="paper-totals"><div><b>${ready}</b>Ready</div><div><b>${held}</b>Held</div><div><b>${own}</b>Edited</div>
       <div><b>${(b.attachmentSummary||[]).length}</b>Materials</div></div></div>
       <h3>Send through Advisor Map</h3>`;
+    const cells=review.querySelectorAll(".paper-totals div");
+    inspect(cells[0],current.concat(previous),"ready");
+    if(held===workspace.waiting?.length)inspect(cells[1],workspace.waiting,"held");
+    inspect(cells[2],edited,"edited");
     review.append(schedule,footer.querySelector(".email-other"));
     review.insertAdjacentHTML("beforeend",'<div class="paper-card"><strong>Before approval</strong><small>Check recipients, attachments and daily limits before approving.</small></div>');
     editor.prepend(editor.querySelector("#emailDeliveryPlan"));
@@ -3857,7 +3893,6 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       ${workspace.excluded.map(x=>`<p>${esc(x.name||x.email||x.crd)} · ${esc(x.reason||x.reasonCode||"Verify contact")}</p>`).join("")}</details>`);
     for(const n of sidebar.querySelectorAll(".email-suppressed"))summary.append(n);
     summary.insertAdjacentHTML("beforeend",'<button class="paper-link" type="button" data-stage="1">← Check individual messages</button>');
-    footer.insertAdjacentHTML("afterbegin",counts);
     const reason=footer.querySelector("#emailSendoff"), status=footer.querySelector(".email-footer-status");
     if(reason){
       const notice=status.querySelector("#emailNotice");
@@ -5975,10 +6010,20 @@ They stay on your call list and keep their history — this only takes them out 
     history.replaceState(null, "", emailUrl("", false)); openHistory();
   }, 0);
   else if (params.get("email") === "error") setTimeout(() => { shell().hidden = false; connectView(params.get("message") || "Microsoft connection failed."); }, 0);
-  global.addEventListener("popstate", () => {
+  global.addEventListener("popstate", async () => {
     const id = new URL(location.href).searchParams.get("emailBatch");
-    if (id) openBatchById(id, false);
-    else { shell().hidden = true; clearTimeout(pollTimer); clearInterval(tickTimer); }
+    const back=document.getElementById("emailComposerBack");
+    if(back&&!back.hidden){
+      const current=detail?.batch?.id;
+      if(id&&id===current)return;
+      await act(back.querySelector('[data-email="close"]'));
+      if(!back.hidden){
+        if(current)history.pushState({emailBatch:current},"",emailUrl(current,false));
+        return;
+      }
+      if(id)history.replaceState({emailBatch:id},"",emailUrl(id,false));
+    }
+    if(id)await openBatchById(id,false);
   });
 
   // Opens a management screen directly, with no batch and no recipients. The
@@ -6218,7 +6263,8 @@ They stay on your call list and keep their history — this only takes them out 
     let items=[],filter="All",busy=false,legacy=false,failed=false;
     const shown=x=>!x.hiddenUntil||x.hiddenUntil<=Date.now();
     const visible=()=>items.filter(shown);
-    const groups=["All","Attention","Ready","Due","Later"];
+    const groups=["All","Attention","Sync","Ready","Due","Later"];
+    const category=x=>["mailbox_sync_failed","mailbox_reconnect"].includes(x.reason)?"Sync":x.group;
     bell.classList.add("mail-bell");
     bell.innerHTML='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 6 3 6 3 8H2c0-2 3-2 3-8M10 21q2 2 4 0"/></svg>'+ (bell.id==="workBtn"?'<span id="workCount" hidden></span>':"");
     function count(){
@@ -6230,11 +6276,11 @@ They stay on your call list and keep their history — this only takes them out 
       bell.setAttribute("aria-label",bell.title);
     }
     function render(){
-      const subset=g=>items.filter(x=>g==="Later"?!shown(x):shown(x)&&(g==="All"||g===x.group));
+      const subset=g=>items.filter(x=>g==="Later"?!shown(x):shown(x)&&(g==="All"||g===category(x)));
       const rows=subset(filter);
       const top=panel.querySelector("main")?.scrollTop||0;
       panel.innerHTML=`<header><h2>Notifications</h2><button data-inbox="close" aria-label="Close">×</button></header>
-        <nav>${groups.map(g=>`<button data-inbox="filter" data-group="${g}" aria-pressed="${filter===g}">${g} ${subset(g).length}</button>`).join("")}</nav>
+        <nav>${groups.filter(g=>g!=="Sync"||subset(g).length||filter===g).map(g=>`<button data-inbox="filter" data-group="${g}" aria-pressed="${filter===g}">${g==="Sync"?"Sync issues":g} ${subset(g).length}</button>`).join("")}</nav>
         <main>${failed&&!rows.length?"Notifications unavailable. Try refreshing.":rows.length?"":filter==="All"?"You’re caught up.":"No "+filter.toLowerCase()+" items."}
         ${rows.map(x=>`<article data-id="${esc(x.id)}"><small class="${x.group}">${esc(x.reasonLabel||x.group)}</small>
           <strong>${esc(x.batchName||x.name||x.advisorName||x.advisorEmail||x.mailbox||x.label||"Review activity")}</strong>

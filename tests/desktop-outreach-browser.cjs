@@ -189,7 +189,19 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.locator("[data-roster-add]").click();
  assert.equal(await page.locator("#mapListScopeLabel").evaluate(n=>n.hidden),true);
  assert.equal(await page.evaluate(()=>detailsCurrent.roster.shown.length),1);
- console.log("NY team, building, preview, Back and filtered list scope verified");
+ await page.evaluate(()=>{
+   Dial.state.lists=[{id:"directory",name:"Test directory",count:2}];
+   Dial.readList=async id=>({id,items:[{crd:"2066775"},{crd:"2066775"}]});
+   listDetail=null;
+   mountListWorkspace();
+   listDirectory.loading=false;
+   paintListManager();
+ });
+ await waitFor(()=>page.locator("[data-list-book]").first().textContent());
+ assert.equal(await page.locator("[data-list-book]").first().textContent(),
+   await page.evaluate(()=>" · "+money(teamBook(["2066775"]).total)+" EIC assets"));
+ await page.evaluate(()=>closeListManager());
+ console.log("NY team, building, preview, deduplicated directory totals, Back and filtered list scope verified");
  }
  assert.deepEqual(errors,[]);
  console.log("Desktop summary, color modes, lists, timeline and call form verified");

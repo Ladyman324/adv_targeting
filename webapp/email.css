@@ -1626,3 +1626,8 @@
 .field-app .recipient-summary button{min-height:44px}
 .eh .eh-tools input:focus-visible,.recipient-summary button:focus-visible,.campaign-inbox button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-height:800px){.mail-desktop .mail-paper{min-height:320px}.mail-desktop .mail-paper .email-rich-editor{min-height:140px}.eh-open{padding-block:9px}}
+
+.campaign-inbox nav{flex-wrap:wrap}
+.mail-desktop button.inspect-count{display:block;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer;text-align:inherit}
+.mail-desktop button.inspect-count:hover,.mail-desktop button.inspect-count:focus-visible{text-decoration:underline;text-underline-offset:3px}
+.mail-next .paper-counts{flex-wrap:wrap}

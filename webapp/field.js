@@ -1365,6 +1365,11 @@ function viewPreference(key,choices) {
 function rememberView(key,value){
   try{localStorage.setItem("field.view."+key,value);}catch{}
 }
+let visitedFieldLists=[];
+function visitFieldList(id){
+  visitedFieldLists=[id,...visitedFieldLists.filter(x=>x!==id)].slice(0,8);
+}
+const fieldListPriority=id=>visitedFieldLists.indexOf(id)+1||100;
 let fieldListSort = viewPreference("lists",["recent","name","count"]);
 let directoryOffset=0;
 $("fieldSort").value=viewPreference("advisors",["distance","name"]);
@@ -1800,6 +1805,7 @@ async function selectFieldList(id){
   const saved = await Dial.readList(id);
   if (!listsOpen || request !== fieldListRequest) return;
   fieldList = saved;
+  visitFieldList(id);
   memberFilter = "all"; memberSort = "list";
   fieldMemberQuery = "";
   fieldListScroll = 0;
@@ -1893,7 +1899,7 @@ function renderFieldDirectoryRows(){
     entries.push({ id:a.id, name:a.name, type:"filter", subtitle:"Saved filter", count:a.count, at:a.updatedUtc });
   const q = fieldListQuery.trim().toLowerCase();
   const compare = {
-    recent:(a,b) => String(b.at || "").localeCompare(String(a.at || "")),
+    recent:(a,b) => fieldListPriority(a.id)-fieldListPriority(b.id)||String(b.at || "").localeCompare(String(a.at || "")),
     name:(a,b) => a.name.localeCompare(b.name,undefined,{sensitivity:"base"}),
     count:(a,b) => (b.count ?? -1) - (a.count ?? -1),
   }[fieldListSort];
@@ -3189,6 +3195,7 @@ function renderActiveListPicker(){
     const count = standing === kind ? S.items.length : flaggedField(kind).length;
     if (count || standing === kind) options.push({ id:"__" + kind, name:meta.label, count });
   }
+  options.sort((a,b)=>Number(b.id===selected)-Number(a.id===selected)||fieldListPriority(a.id)-fieldListPriority(b.id));
   const list = $("fieldListChoices");
   const markup = options.map(({ id, name, count }) => `<li><button type="button"
     data-field-list-choice="${esc(id)}"${id === selected ? ' aria-current="true"' : ""}>
@@ -3234,9 +3241,15 @@ $("fieldListPicker").addEventListener("click", async event => {
   if (value === "__new" && !name) return;
   activeListActionsOpen = listMenuOpen = false;
   try {
+    const smart=["__key","__dd","__scheduler"].includes(value);
+    const destination=smart?(Dial.state.lists.find(list=>standingKindOf(list.id)===value.slice(2))?.id||ROLE_LIST_IDS[value.slice(2)]):value;
+    if(!await Dial.confirmCallSwitch(destination))return;
+    const previous=Dial.state.listId;
     if (value === "__new") await Dial.createList(name);
-    else if (["__key","__dd","__scheduler"].includes(value)) await openFlagListField(value.slice(2));
+    else if (smart) await openFlagListField(value.slice(2));
     else await Dial.openList(value);
+    visitFieldList(previous);
+    visitFieldList(Dial.state.listId);
   } catch (error) {
     dialErr = error.message || "That list could not be opened.";
     setFinderStatus(dialErr);

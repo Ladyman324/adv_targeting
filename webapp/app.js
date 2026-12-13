@@ -3395,6 +3395,7 @@ function closeListManager(restoreFocus = true){
   if (!listsBack) return;
   captureListScroll();
   ++listSelectionRequest;
+  directoryObserver?.disconnect();
   listsBack.remove();
   listsBack = null;
   document.getElementById("listsBtn").setAttribute("aria-expanded", "false");
@@ -4131,9 +4132,37 @@ async function saveListImport(){
   }
 }
 
+// Only fetch membership for visible lists. Cache by the list summary object so a
+// refresh (including a same-count membership change) invalidates the total.
+const directoryBooks=new WeakMap();
+let directoryLoads=0;
+const directoryQueue=[];
+function showDirectoryBook(node,list,owner){
+  if(!list?.count||!ACT_ASSETS?.accounts)return;
+  directoryQueue.push({node,list,owner});
+  fillDirectoryBooks();
+}
+function fillDirectoryBooks(){
+  while(directoryLoads<2&&directoryQueue.length){
+    const {node,list,owner}=directoryQueue.shift();
+    if(!node.isConnected)continue;
+    let book=directoryBooks.get(list);
+    if(!book){
+      book=Promise.resolve(list.items?list:Dial.readList(list.id,owner))
+        .then(saved=>teamBook(saved.items.map(item=>String(item.crd)))?.total);
+      directoryBooks.set(list,book);
+    }
+    directoryLoads++;
+    book.then(total=>{
+      if(node.isConnected&&total>0)node.textContent=" · "+money(total)+" EIC assets";
+    }).catch(()=>directoryBooks.delete(list)).finally(()=>{directoryLoads--;fillDirectoryBooks();});
+  }
+}
+let directoryObserver;
 function paintListDirectoryRows(){
   const host = listsBack?.querySelector(".list-directory-rows");
   if (!host) return;
+  directoryObserver?.disconnect();
   const entries = currentWorkspaceLists().filter(list => !standingKindOf(list.id)).map(list => ({
     id:list.id, name:list.name, type:"list", action:"edit-open",
     subtitle:`${list.count.toLocaleString()} ${list.count === 1 ? "contact" : "contacts"}`,
@@ -4165,13 +4194,26 @@ function paintListDirectoryRows(){
       return `<li class="lists-row">
         <button type="button" class="list-open" data-lists="${entry.action}" data-id="${esc(entry.id)}"${browsed ? ' aria-current="true"' : ""}>
           <span class="list-entry-title"><b>${esc(entry.name)}</b>${listUsageBadges(entry.type, entry.id)}</span>
-          <small>${labels[entry.type]}${entry.subtitle ? ` · ${esc(entry.subtitle)}` : ""}</small>${runPreview(entry)}
+          <small>${labels[entry.type]}${entry.subtitle ? ` · ${esc(entry.subtitle)}` : ""}${entry.type==="list"?'<span data-list-book></span>':""}</small>${runPreview(entry)}
         </button></li>`;
     }).join("")}</ul>` : listDirectory.loading ? "" : `<p class="lists-none">${search
       ? "No lists match your search." : "No lists in this view."}</p>`);
   const status = listsBack.querySelector("[data-list-directory-status]");
   if (status) status.textContent = listDirectory.loading ? "Loading lists…" : "";
   host.scrollTop = listDirectory.scroll;
+  host.onscroll=()=>{if(host.isConnected)listDirectory.scroll=host.scrollTop;};
+  if(!listDirectory.loading&&ACT_ASSETS?.accounts&&window.IntersectionObserver){
+    const lookup=new Map(currentWorkspaceLists().map(l=>[String(l.id),l]));
+    const owner=listWorkspace?.owner?.id;
+    directoryObserver=new IntersectionObserver((entries,observer)=>{
+      for(const {target,isIntersecting} of entries){
+        if(!isIntersecting||!target.isConnected)continue;
+        observer.unobserve(target);
+        showDirectoryBook(target,lookup.get(target.closest("[data-id]").dataset.id),owner);
+      }
+    },{root:host});
+    host.querySelectorAll("[data-list-book]").forEach(n=>directoryObserver.observe(n));
+  }
 }
 
 function paintListManager(){
@@ -6930,7 +6972,12 @@ function syncQuickButtons(){
     button.textContent=included?"✓":"+";
   }
   for (const bar of document.querySelectorAll(".quick-bar")){
-    if (!bar.contains(document.activeElement)) bar.outerHTML=quickBar(bar.dataset.label);
+    if(bar.contains(document.activeElement))continue;
+    const markup=quickBar(bar.dataset.label);
+    if(bar._lastMarkup===markup)continue;
+    const fragment=document.createRange().createContextualFragment(markup);
+    fragment.firstElementChild._lastMarkup=markup;
+    bar.replaceWith(fragment);
   }
 }
 document.addEventListener("change",async event=>{
