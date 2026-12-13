@@ -48,7 +48,7 @@
   let deliveryPlanSequence = 0;
   let settingsInternalRecipients = null;
   global.addEventListener("beforeunload", (event) => {
-    if (!approvalPending && !approvalPreparing && !approvalSubmitting) return;
+    if (!approvalPending && !approvalPreparing && !approvalSubmitting && !hasUnfinishedEdits()) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -281,7 +281,7 @@
       <p class="email-plan-summary">${locked
         ? `${sent} of ${total} sent · ${scheduled} scheduled`
         : `${total} recipient${total === 1 ? "" : "s"} · ${units} count toward daily capacity`}</p>
-      ${(plan.days || []).length ? `<p class="paper-finish">Estimated finish · ${esc(planDayLabel(plan.days.at(-1)))}</p><ol class="email-plan-days">${plan.days.map((day) => {
+      ${(plan.days || []).length ? `<p class="paper-finish">Estimated finish · ${esc(dateFromPlanDay(plan.days.at(-1))?shortEasternDate(dateFromPlanDay(plan.days.at(-1))):planDayLabel(plan.days.at(-1)))}</p><ol class="email-plan-days">${plan.days.map((day) => {
         const messages = Number(day.messageCount) || 0, units = Number(day.units) || 0;
         return `<li><span>${esc(planDayLabel(day))}</span><i aria-hidden="true" style="--used:${Math.min(100,100*units/Math.max(1,capacityNumbers().limit))}%"></i><b>${messages} email${messages === 1 ? "" : "s"} · ${units} capacity</b></li>`;
       }).join("")}</ol>` : ""}
@@ -345,13 +345,15 @@
         <p id="emailApprovalIntro" class="email-approval-lead"><b>Nothing happens until you press the final button below.</b> ${timing}</p>
         <dl class="email-approval-facts">
           <div><dt>Recipients</dt><dd>${intent.recipientCount}</dd></div>
+          ${intent.held?`<div class="warn"><dt>Held separately</dt><dd>${intent.held} awaiting materials. ${intent.mode==="send"?"After this batch completes, look for a Ready alert to review them.":"Drafts do not trigger automatic material reminders."}</dd></div>`:""}
+          ${days.length&&dateFromPlanDay(days.at(-1))?`<div><dt>Last planned day</dt><dd>${esc(shortEasternDate(dateFromPlanDay(days.at(-1))))}</dd></div>`:""}
           ${intent.mode === "send" ? `<div><dt>Daily capacity</dt><dd>${Number(plan.externalUnits) || 0} total</dd></div>` : ""}
           <div><dt>Attachments</dt><dd>${intent.attachments.length ? intent.attachments.map((a) =>
             `${esc(a.name)} (${bytes(a.size)})`).join("<br>") : "None"}</dd></div>
           ${intent.unopened ? `<div class="warn"><dt>Not opened by you</dt><dd>${intent.unopened}</dd></div>` : ""}
         </dl>
         ${intent.mode === "send" && days.length ? `<div class="email-approval-plan"><h3>Exact delivery plan</h3>
-          <ol>${days.map((day) => `<li><span>${esc(planDayLabel(day))}</span><i aria-hidden="true" style="--used:${Math.min(100,100*units/Math.max(1,capacityNumbers().limit))}%"></i><b>${Number(day.messageCount) || 0} email${
+          <ol>${days.map((day) => `<li><span>${esc(planDayLabel(day))}</span><i aria-hidden="true" style="--used:${Math.min(100,100*(Number(day.units)||0)/Math.max(1,capacityNumbers().limit))}%"></i><b>${Number(day.messageCount) || 0} email${
             Number(day.messageCount) === 1 ? "" : "s"} · ${Number(day.units) || 0} capacity</b></li>`).join("")}</ol></div>` : ""}
         ${intent.needsCode ? `<label class="email-passcode"><p><b>Approval passcode required</b><br>
           This batch exceeds the ${Number(catalog.limits.passcodeOver)}-recipient threshold.</p>
@@ -371,7 +373,8 @@
       followUp: !!batch.parentBatchId,
       batchId: batch.id, mode, recipientCount: batch.recipientCount,
       attachmentIds: [...batch.attachmentIds],
-      attachments: [...batch.attachmentSummary],
+      attachments: [...(batch.attachmentSummary||[])],
+      held: Number(batch.heldCount)||0,
       scheduledForUtc: timing.date ? timing.date.toISOString() : "",
       dailyStartTime: selectedDailyStartTime(),
       plan: mode === "send" ? JSON.parse(JSON.stringify(deliveryPlan)) : null,
@@ -428,6 +431,12 @@
       closeApprovalReview();
       deliveryPlan = storedCapacityPlan(detail.batch) || deliveryPlan;
       composerView();
+      if(["drafting","scheduled","sending"].includes(detail.batch.status)){
+        const text=intent.mode==="drafts"?"Approved for Outlook drafts. Nothing will send automatically.":
+          detail.batch.status==="scheduled"?"Scheduled. Check Email history for progress.":"Approved. Track sending progress in Email history.";
+        const head=shell().querySelector(".email-head .eyebrow");
+        head.setAttribute("role","status");head.textContent=text;
+      }
     } catch (error) {
       approvalSubmitting = false;
       button.disabled = false;
@@ -687,6 +696,13 @@
     for (const row of directRows()) watchDirect(row);
   }
 
+  let emailOpener=null, returnToHistory=null, returnToLists=null;
+  function hasUnfinishedEdits(){
+    const back=document.getElementById("emailComposerBack");
+    return !!back && !back.hidden && (saving || preparationWriting || commonDirty() ||
+      (dirty && !!back.querySelector("#emailOneBody")) || !!back.querySelector(".mail-compose[data-edited]"));
+  }
+
   function shell() {
     let back = document.getElementById("emailComposerBack");
     if (!back) {
@@ -699,6 +715,10 @@
           <button type="button" class="rclose" data-email="close" aria-label="Close">&times;</button></header>
         <div id="emailBody" class="email-body"></div></section>`;
       document.body.appendChild(back);
+    }
+    if(back.hidden){
+      back.querySelector(".email-head .eyebrow").textContent="Microsoft 365";
+      if(document.activeElement!==document.body)emailOpener=document.activeElement;
     }
     return back;
   }
@@ -1104,6 +1124,9 @@
 
   function scheduleRecipientReview(setup){
     const action=setup.querySelector("#emailCreateButton");
+    setup.addEventListener("input",e=>{
+      if(e.target.closest("#emailSetupPreview,#senderFields"))setup.dataset.edited="true";
+    });
     let timer, sequence=0;
     const schedule=event=>{
       if(event?.target.closest("#emailPreparationReview"))return;
@@ -1147,6 +1170,28 @@
     schedule();
   }
 
+  function recipientGroup(title,people) {
+    const dialog=document.createElement("dialog");
+    dialog.className="edition-popover recipient-group";
+    dialog.setAttribute("aria-label",title);
+    dialog.innerHTML=`<header><strong>${esc(title)}</strong><button type="button">Done</button></header>
+      ${people.length>8?'<input type="search" aria-label="Search recipients" placeholder="Search names or addresses">':""}
+      <ul></ul><p hidden>No matches. Try a name or email address.</p>`;
+    const input=dialog.querySelector("input");
+    function paint(){
+      const q=input?.value.trim().toLowerCase();
+      const rows=people.filter(r=>!q||[r.name,r.email].join(" ").toLowerCase().includes(q));
+      dialog.querySelector("ul").innerHTML=rows.map(r=>`<li>${esc(r.name||r.email||r.crd||"Contact")}
+        <small>${esc([r.name&&r.email,r.reason||r.unavailable?.map(item=>item.reason).filter(Boolean).join(", ")||r.reasonCode].filter(Boolean).join(" · "))}</small></li>`).join("");
+      dialog.querySelector("p").hidden=!!rows.length;
+    }
+    if(input)input.oninput=paint;
+    dialog.querySelector("button").onclick=()=>dialog.close();
+    dialog.onclose=()=>dialog.remove();
+    document.body.append(dialog);
+    paint();dialog.showModal();
+  }
+
   function compactReview(panel,ready,held,review,automatic,includedOlder){
     const decision=panel.querySelector(".edition-decision");
     decision?.remove();
@@ -1163,13 +1208,30 @@
       actions.before(decision);
       if(held.length&&ready.length)panel.querySelector(":scope > .email-fine")?.remove();
     }
-    panel.insertAdjacentHTML("afterbegin",`<button type="button" class="paper-counts" aria-controls="reviewBreakdown" title="Review recipients">
-      <b>✓ ${ready.length} ready</b>${held.length?`<span>${held.length} held</span>`:""}${review.blocked.length?`<span>${review.blocked.length} excluded</span>`:""}${review.selected} total ›</button>`);
-    const toggle=panel.firstElementChild;
-    if(review.preview?.rows?.length&&includedOlder>0){
-      toggle.firstElementChild.textContent=(ready.length-includedOlder)+" current";
-      toggle.firstElementChild.insertAdjacentHTML("afterend",`<span>${includedOlder} older</span>`);
+    const previous=includedOlder?(review.preview?.rows||[]).filter(row=>!row.unavailable.length&&olderEdition(row)):[];
+    const olderAddresses=new Set(previous.map(row=>row.email.toLowerCase()));
+    const strip=document.createElement("div");
+    strip.className="recipient-summary";
+    panel.prepend(strip);
+    function addGroup(label,rows,kind="hold"){
+      if(!rows.length)return;
+      const button=document.createElement("button");
+      button.type="button";
+      button.className=kind;
+      button.textContent=rows.length+" "+label;
+      button.onclick=()=>recipientGroup(button.textContent,rows);
+      strip.append(button);
     }
+    addGroup(includedOlder?"current":"ready",ready.filter(r=>!olderAddresses.has(r.email.toLowerCase())),"ready");
+    addGroup("older",previous);
+    addGroup("held",held);
+    addGroup("excluded",review.blocked);
+    const toggle=document.createElement("button");
+    toggle.type="button";
+    toggle.className="paper-counts";
+    toggle.setAttribute("aria-controls","reviewBreakdown");
+    toggle.textContent=review.selected+" total ›";
+    strip.append(toggle);
     const expand=open=>{
       details.hidden=!open;
       toggle.setAttribute("aria-expanded",String(open));
@@ -1208,7 +1270,8 @@
       <button type="button" class="paper-review" aria-label="Review selected contacts">Review ›</button>`;
     if(canChange)summary.querySelector(".paper-source").onclick=async()=>{
       if(preparationBusy||!confirm("Discard these unsaved changes and choose another list?"))return;
-      shell().querySelector('[data-email="close"]').click();
+      delete setup.dataset.edited;
+      await act(shell().querySelector('[data-email="close"]'));
       if(!shell().hidden)return;
       await global.openListManager();
       document.querySelector('[data-lists="edit-back"]')?.click();
@@ -1393,7 +1456,7 @@
       if (!readyEmails.has(row.email.toLowerCase())) continue;
       for (const doc of row.documents) {
         const name = doc.name || materialNames.get(doc.familyId) || doc.familyId;
-        const label = [name, channelLabel(row.channel), doc.periodKey].filter(Boolean).join(" ? ");
+        const label = [name, channelLabel(row.channel), doc.periodKey].filter(Boolean).join(" · ");
         versions.set(label, (versions.get(label) || 0) + 1);
       }
     }
@@ -1419,8 +1482,8 @@
           <div>${row.unavailable.map((item) => esc(item.reason || materialNames.get(item.familyId) || item.familyId)).join("<br>")}</div>
           </li>`).join("")}</ul></details>` : ""}
       ${older.length ? `<details><summary>${older.length} matched to an older approved edition</summary>
-        <ul>${older.map((row) => `<li>${esc(row.name || row.email)} ? ${esc(channelLabel(row.channel))}
-          ? ${esc(row.documents.map((doc) => doc.periodKey).filter(Boolean).join(", "))}</li>`).join("")}</ul></details>` : ""}
+        <ul>${older.map((row) => `<li>${esc(row.name || row.email)} · ${esc(channelLabel(row.channel))}
+          · ${esc(row.documents.map((doc) => doc.periodKey).filter(Boolean).join(", "))}</li>`).join("")}</ul></details>` : ""}
       ${older.length||unavailable.length ? `<div class="edition-decision">
         ${older.length?`<label class="email-check"><input type="checkbox" id="emailNewerOnly"${newerOnly?"":" checked"}>
           <span>Include ${older.length} ${older.length===1?"recipient":"recipients"} with older approved materials</span></label>`:""}
@@ -1430,9 +1493,9 @@
       </div>`:""}
       ${domains.size ? `<details><summary>Ready recipients by email domain</summary>
         <ul>${[...domains.entries()].sort(([a], [b]) => a.localeCompare(b))
-          .map(([domain, count]) => `<li>${esc(domain)} ? ${count}</li>`).join("")}</ul></details>` : ""}
+          .map(([domain, count]) => `<li>${esc(domain)} · ${count}</li>`).join("")}</ul></details>` : ""}
       ${versions.size ? `<details><summary>Approved attachment versions</summary>
-        <ul>${[...versions.entries()].map(([label, count]) => `<li>${esc(label)} ? ${count}</li>`).join("")}</ul></details>` : ""}
+        <ul>${[...versions.entries()].map(([label, count]) => `<li>${esc(label)} · ${count}</li>`).join("")}</ul></details>` : ""}
       ${!ready.length && unavailable.length ? '<p>Change the selected attachments to include more contacts.</p>' : ""}
       <div class="email-material-review-actions">
         ${ready.length ? `<button type="button" class="ask-btn primary" data-email="prepare-reviewed">Prepare ${ready.length} email${ready.length === 1 ? "" : "s"}</button>` : ""}
@@ -3281,13 +3344,14 @@ ${t.bodyText}`);
     }, { passive: true });
   }
 
+  let editVersion=0;
   function wireAutoSave() {
     for (const id of ["emailOneSubject", "emailOneBody"]) {
       const el = document.getElementById(id);
       if (!el) continue;
-      el.addEventListener("input", () => markDirty(true));
+      el.addEventListener("input", () => {editVersion++;markDirty(true);});
       el.addEventListener("blur", (e) => {
-        if (dirty && !e.relatedTarget?.closest(".paper-cc, #personalizeTeammates, .paper-team")) saveOne();
+        if (dirty && !e.relatedTarget?.closest('.paper-cc, #personalizeTeammates, .paper-team, [data-email="close"]')) saveOne();
       });
     }
     markDirty(false);
@@ -3298,15 +3362,24 @@ ${t.bodyText}`);
   async function saveOne(repaint = true) {
     if (saving) return false;
     if (!dirty || !detail) return true;
+    if(global.navigator?.onLine===false){
+      notice("Offline. Your edits are still here. Reconnect to save.",true);
+      return false;
+    }
     const m = detail.messages[cursor];
     const subject = document.getElementById("emailOneSubject");
     const body = document.getElementById("emailOneBody");
     if (!subject || !body) return true;
     saving = true; markDirty(true);
     try {
-      detail = await api("update_message", { batchId: detail.batch.id, messageId: m.id,
+      const version=editVersion, batchId=detail.batch.id;
+      const saved = await api("update_message", { batchId, messageId: m.id,
         subject: subject.value, bodyText: body.value, bodyRichHtml: richValue("emailOneBody"), reviewed: true });
-      saving = false; dirty = false;
+      saving = false;
+      if(!subject.isConnected||detail?.batch?.id!==batchId)return false;
+      if(version!==editVersion){markDirty(true);return false;}
+      detail=saved;
+      markDirty(false);
       if (repaint) composerView();
       return true;
     } catch (e) {
@@ -4036,7 +4109,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
             <div><p class="eyebrow">Step 2 &middot; edit one &middot; ${cursor + 1} of ${detail.messages.length}</p>
             <h3>${esc(m.recipientName || m.recipientEmail)}</h3>
             <p class="email-fine">${esc(identityLabel(m))}</p></div>
-            ${locked ? "" : `<span id="emailSaveState" class="email-savestate good">Saved</span>`}</div>
+            ${locked ? "" : `<span id="emailSaveState" role="status" class="email-savestate good">Saved</span>`}</div>
           ${m.subjectOverridden || m.bodyOverridden ? `<p class="email-override">
             <b>This email keeps its own wording.</b> Changes to the shared message are
             not applied to it.${locked ? "" : ` <button type="button" class="email-small ghost"
@@ -4222,17 +4295,21 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     clearTimeout(pollTimer);
     if (!detail || ["editing", "invalid", "drafts_ready", "completed", "partial_failure", "canceled", "action_required"].includes(detail.batch.status)) return;
     pollTimer = setTimeout(async () => {
+      const expected=detail;
+      if(!expected||shell().hidden)return;
       try {
-        const result = await api(`batch&id=${encodeURIComponent(detail.batch.id)}`, null, "GET");
-        if (reviewOpen) return;
+        const result = await api(`batch&id=${encodeURIComponent(expected.batch.id)}`, null, "GET");
+        if (reviewOpen || detail!==expected || shell().hidden || !document.querySelector("#emailBody .email-grid")) return;
         detail = result; composerView();
       }
       catch { schedulePoll(); }
     }, 3000);
   }
 
-  async function open(selected) {
+  async function open(selected, {onClose=null}={}) {
     if (preparationWriting) return;
+    returnToLists=onClose;
+    returnToHistory=null;
     sourceList = selected && selected.sourceList || null;
     materialReviewSnapshot = "";
     excluded = new Set(); openDomain = null;
@@ -4719,7 +4796,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       count("review") || count("failed") ? "Check Outlook status before retrying uncertain messages." :
       count("bounce") ? "Review bounced addresses before contacting these recipients again." : "");
     panel.innerHTML=`<div class="eh-actions">
-      <button type="button" class="eh-primary" data-email="open-batch" data-id="${esc(b.id)}">${discard?"Continue draft":DONE.includes(b.status)?"Open batch":"Manage batch"}</button>
+      <button type="button" class="eh-primary" data-email="open-batch" data-id="${esc(b.id)}">${discard?"Continue editing":b.status==="scheduled"?"Review schedule":b.status==="paused"?"Review paused batch":DONE.includes(b.status)?"View messages":"Manage batch"}</button>
       ${DONE.includes(b.status) && (count("review")+count("remaining")+count("failed")+count("draft"))?'<button type="button" data-check>Check status &amp; retry</button>':""}
       ${canFollow||b.followUpBatchId||b.parentBatchId?`<button type="button" data-email="follow-up-open" data-id="${esc(b.parentBatchId||b.id)}">${b.followUpBatchId||b.parentBatchId?"Follow-up options":"Follow up with non-responders"}</button>`:""}
 
@@ -4825,6 +4902,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
   async function openHistory() {
     batchPreviewCache.clear();
     clearTimeout(pollTimer); clearInterval(tickTimer);
+    returnToHistory=null;
     const back = shell(); back.hidden = false;
     document.getElementById("emailTitle").textContent = "Email history";
     document.getElementById("emailBody").innerHTML = '<p role="status" class="email-loading">Loading email history…</p>';
@@ -4909,12 +4987,30 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     if (action === "approval-confirm") return submitApproval(button);
     if (action === "close") {
       if (reviewBusy) return;
-      if (approvalPreparing || approvalSubmitting)
+      if (approvalPending || approvalPreparing || approvalSubmitting)
         return notice("Please wait for the approval check to finish.", true);
+      if(saving)return notice("Saving your edits. Close once Saved appears.");
+      if(dirty && !await saveOne(false))return;
+      if(hasUnfinishedEdits()&&!confirm("Close and discard unapplied edits? Saved messages will remain in History."))return;
       closeApprovalReview();
       shell().hidden = true;
       clearTimeout(pollTimer); clearInterval(tickTimer); clearTimeout(deliveryPlanTimer);
-      forceDetail = false; cleanEmailUrl(); return;
+      forceDetail = false; cleanEmailUrl();
+      const restoreLists=returnToLists;
+      returnToLists=null;
+      if(returnToHistory){
+        const restore=returnToHistory;
+        returnToHistory=null;
+        await openHistory();
+        const row=[...document.querySelectorAll(".eh-open")].find(n=>n.dataset.batch===restore.id);
+        if(row){
+          row.closest(".eh-children")?.setAttribute("open","");
+          row.focus({preventScroll:true});
+          row.closest(".eh-body").scrollTop=restore.top;
+        }
+      }else if(restoreLists)await restoreLists();
+      else emailOpener?.focus?.({preventScroll:true});
+      return;
     }
     if (reviewBusy) return;
     if (action === "review-safety" || action === "retry") { reviewSelected.clear(); reviewView(); return; }
@@ -5362,7 +5458,11 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         button.textContent = label;
       }
     }
-    if (action === "history") { cleanEmailUrl(); return openHistory(); }
+    if (action === "history") {
+      if(saving||dirty&&!await saveOne(false))return;
+      if(hasUnfinishedEdits()&&!confirm("Discard unapplied edits and open History?"))return;
+      cleanEmailUrl();return openHistory();
+    }
     if (action === "history-retry") return loadFieldHistory(button.closest("[data-field-email-history]"));
     if (action === "history-toggle-discarded") {
       historyShowDiscarded = !historyShowDiscarded;
@@ -5675,6 +5775,7 @@ They stay on your call list and keep their history — this only takes them out 
     // The server op remains, reachable as ?op=validate, for diagnosing a batch
     // that looks stuck without having to approve it to find out why.
     if (action === "approve-drafts" || action === "approve-send") {
+      if(saving||dirty)return notice("Save the edited message before approving this batch.",true);
       // Unapplied common edits are the one way to send text nobody meant to
       // send: the box shows the new wording, the messages carry the old, and
       // the preview agrees with the messages. Refused rather than warned about,
@@ -5736,6 +5837,8 @@ They stay on your call list and keep their history — this only takes them out 
       catch (e) { notice(e.message, true); } return;
     }
     if (action === "open-batch") {
+      const body=button.closest(".eh-body");
+      if(body)returnToHistory={id:button.dataset.id,top:body.scrollTop};
       await openBatchById(button.dataset.id, true);
     }
   }
@@ -6129,16 +6232,19 @@ They stay on your call list and keep their history — this only takes them out 
     function render(){
       const subset=g=>items.filter(x=>g==="Later"?!shown(x):shown(x)&&(g==="All"||g===x.group));
       const rows=subset(filter);
+      const top=panel.querySelector("main")?.scrollTop||0;
       panel.innerHTML=`<header><h2>Notifications</h2><button data-inbox="close" aria-label="Close">×</button></header>
         <nav>${groups.map(g=>`<button data-inbox="filter" data-group="${g}" aria-pressed="${filter===g}">${g} ${subset(g).length}</button>`).join("")}</nav>
-        <main>${failed?"Notifications unavailable. Try refreshing.":rows.length?"":"Nothing here right now."}
+        <main>${failed&&!rows.length?"Notifications unavailable. Try refreshing.":rows.length?"":filter==="All"?"You’re caught up.":"No "+filter.toLowerCase()+" items."}
         ${rows.map(x=>`<article data-id="${esc(x.id)}"><small class="${x.group}">${esc(x.reasonLabel||x.group)}</small>
           <strong>${esc(x.batchName||x.name||x.advisorName||x.advisorEmail||x.mailbox||x.label||"Review activity")}</strong>
           ${x.detail?`<p>${esc(x.detail)}</p>`:""}${x.dueAt?`<p>Due ${esc(new Date(x.dueAt).toLocaleDateString())}</p>`:""}
           <div>${filter==="Later"?'<button data-inbox="restore">Restore</button>':`
             <button data-inbox="review">${x.reason==="mailbox_reconnect"?"Reconnect Microsoft 365":x.reason==="mailbox_sync_failed"?"Check status":x.group==="Ready"?"Prepare remaining":x.group==="Due"?"Review non-responders":"Review"}</button>
-            <button data-inbox="later">Tomorrow</button><button data-inbox="dismiss">Dismiss</button>`}</div></article>`).join("")}</main>
+            <button data-inbox="later">Tomorrow</button>${x.group==="Attention"?"":'<button data-inbox="dismiss">Dismiss</button>'}`}</div></article>`).join("")}</main>
         <footer><button data-inbox="legacy">All work items</button><button data-inbox="refresh">Refresh</button></footer><p role="status"></p>`;
+      panel.querySelector("main").scrollTop=top;
+      if(failed)panel.querySelector('[role="status"]').textContent="Showing the last available items. Check your connection and refresh.";
     }
     function show(){
       document.querySelector(".mail-brief")?.remove();
@@ -6147,6 +6253,8 @@ They stay on your call list and keep their history — this only takes them out 
     async function refresh(brief=false){
       if(busy)return;
       busy=true;
+      const existing=panel.querySelector('[role="status"]');
+      if(existing)existing.textContent="Checking notifications…";
       try{
         const data=await api("notifications",null,"GET");
         items=data.items.sort((a,b)=>groups.indexOf(a.group)-groups.indexOf(b.group));
@@ -6173,12 +6281,21 @@ They stay on your call list and keep their history — this only takes them out 
       const action=btn.dataset.inbox;
       if(action==="close")return panel.close();
       if(action==="refresh")return refresh();
-      if(action==="filter"){filter=btn.dataset.group;return render();}
+      if(action==="filter"){
+        filter=btn.dataset.group;render();
+        panel.querySelector("main").scrollTop=0;
+        panel.querySelector('[aria-pressed="true"]').focus({preventScroll:true});return;
+      }
       const x=items.find(i=>i.id===btn.closest("article")?.dataset.id);
       if(action==="review"&&x?.reason==="mailbox_reconnect"){
         panel.close();return openMailboxConnection();
       }
-      if(action==="review"&&x?.reason==="mailbox_sync_failed")return refresh();
+      if(action==="review"&&x?.reason==="mailbox_sync_failed"){
+        await refresh();
+        const info=panel.querySelector('[role="status"]');
+        if(!failed)info.textContent=items.some(item=>item.id===x.id)?"Reply tracking still needs attention. Check your Microsoft connection in Settings → Email.":"This mailbox alert has cleared.";
+        return;
+      }
       if(action==="legacy" || (action==="review"&&!x?.batchId)){
         panel.close();legacy=true;try{bell.click();}finally{legacy=false;}return;
       }
@@ -6203,6 +6320,7 @@ They stay on your call list and keep their history — this only takes them out 
       }catch(err){panel.querySelector('[role="status"]').textContent=err.message;btn.disabled=false;}
       finally{busy=false;}
     };
+    global.addEventListener("online",()=>refresh());
     setTimeout(()=>refresh(true),2200);
     setInterval(()=>{if(!document.hidden&&!panel.open)refresh();},300000);
     document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});

@@ -151,9 +151,20 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await waitFor(()=>page.evaluate(()=>!!window.lastAdded));
  assert.deepEqual(await page.evaluate(()=>window.lastAdded),["target","2066775"]);
  assert.equal(await plus.textContent(),"✓");
+ assert.equal(await plus.getAttribute("aria-pressed"),"true");
+ assert.match(await plus.getAttribute("aria-label"),/Remove from Office prospects/);
  await page.locator(".quick-notice button").click();
  await waitFor(()=>page.evaluate(()=>!!window.lastRemoved));
  assert.deepEqual(await page.evaluate(()=>window.lastRemoved),["target","2066775"]);
+ await page.evaluate(()=>{
+   Dial.state.lists.push(...Array.from({length:8},(_,i)=>({id:"t"+i,name:"Team "+i,count:i})));
+   syncQuickButtons();
+ });
+ await drawer.locator("[data-find-list]").click();
+ await page.getByRole("searchbox",{name:"Find a list"}).fill("team 5");
+ assert.equal(await page.locator(".target-picker [data-target-id]").count(),1);
+ await page.locator(".target-picker [data-target-id]").click();
+ await waitFor(()=>page.evaluate(()=>quickList()?.id==="t5"));
  assert.deepEqual(await page.evaluate(()=>[Dial.state.listId,Dial.state.cursor]),["queue",4]);
  for(const sort of ["team","firm","assets","touch","oldest","name"]){
    await drawer.locator("[data-directory-order]").selectOption(sort);

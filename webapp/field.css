@@ -1442,3 +1442,11 @@ body:not([data-field-section="advisors"]):is([data-field-section="lists"],[data-
 #work .work-heading{display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:2;background:var(--panel);padding:6px 0}
 #work .work-heading h2{margin:0}
 #work .work-heading #workClose{position:static;width:44px;height:44px}
+
+#fieldChoiceSearch:not([hidden]){display:block;flex:none;box-sizing:border-box;margin:8px 12px;min-height:44px;padding:8px 12px;border-radius:9px;color:var(--ink);background:var(--panel-2);border:1px solid var(--hair);font:16px system-ui}
+#fieldConnection{position:fixed;z-index:15000;left:8px;right:8px;bottom:var(--field-nav-top);padding:6px 12px;border-radius:10px;background:var(--panel);box-shadow:0 2px 12px #0006;border:1px solid var(--hair);font:500 13px/1.4 system-ui;display:flex;align-items:center;justify-content:space-between;gap:8px}
+#fieldConnection button{min-height:44px}
+#fieldHistory[aria-busy=true] #fieldHistoryContext b::after{content:" …";color:var(--accent)}
+#historyStale{color:var(--muted);font-size:13px}
+.field-tab-screen .field-history-copy small,.field-tab-screen .field-directory-row small{color:color-mix(in srgb,var(--muted) 85%,var(--ink))}
+:is(.field-tab-screen,#fieldListPicker,#session) :is(button,a,summary,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}

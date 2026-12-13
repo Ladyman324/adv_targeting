@@ -1252,6 +1252,12 @@
       state.pending.left -= 1;
       if (state.pending.left > 0) { emit(); return; }
       const p = state.pending;
+      if(!state.auto.on || current()?.crd!==p.crd || !routeStatus(current()).ok ||
+          (typeof document!=="undefined" && document.hidden) ||
+          (typeof navigator!=="undefined" && navigator.onLine===false)){
+        cancelAuto();
+        return;
+      }
       clearInterval(p.timer);
       state.pending = null;
       emit();

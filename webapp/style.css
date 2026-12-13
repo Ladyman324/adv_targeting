@@ -2339,3 +2339,34 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .import-results .ask-btn{height:auto;text-align:left;padding:9px;overflow-wrap:anywhere}
 .import-mapping .ask-btn{margin:0}
 .list-import-file{overflow-wrap:anywhere}
+
+/* Consistent list, location and queue controls. */
+#advancedCount,.list-usage [data-list-active],[data-member-assets]{color:var(--accent)}
+.filter-head .mini,.active-filters button,.frow .fdetails,.frow .fexclude{min-height:24px;display:inline-flex;align-items:center}
+.frow .fb{opacity:.5}
+.frow:hover,.lists-row:focus-within,.roster-body .rrow:focus-within{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.quick-add[aria-pressed=true]{font-size:14px;border-color:var(--hair);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.quick-bar{display:flex;align-items:center;gap:6px}
+.quick-bar label{min-width:0;flex:1}
+.quick-bar select{min-width:0}
+.quick-bar [data-find-list]{padding:6px;color:var(--accent)}
+.lists-workspace:not(.list-member-workspace)>.quick-bar{position:static;border:0;padding:0}
+.target-picker{width:min(370px,92vw);max-height:70dvh;box-sizing:border-box;padding:14px;background:var(--panel);color:var(--ink);border:1px solid var(--hair);border-radius:12px}
+.target-picker::backdrop{background:#030b1399}
+.target-picker form{display:flex;gap:8px}
+.target-picker input{min-width:0;flex:1;padding:9px 12px;border-radius:8px;background:var(--panel-2);border:1px solid var(--hair);color:inherit;font:inherit}
+.target-picker>div{max-height:48dvh;overflow:auto}
+.target-picker button{border:0;background:none;color:var(--accent);font:600 13px system-ui;cursor:pointer}
+.target-picker [data-target-id]{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;width:100%;text-align:left;border-bottom:1px solid var(--hair);color:var(--ink);overflow-wrap:anywhere}
+.target-picker [data-target-id]:hover{background:var(--panel-2)}
+.target-picker small{color:var(--muted)}
+.lists-workspace .lists-row .list-open b,.firm-overview .roster-name{font-size:13px;font-weight:600}
+.lists-workspace .list-open small,.firm-overview .rrow .rm{font-size:12px;line-height:1.4}
+.lists-workspace .list-open small,.lists-workspace .member-place,.firm-overview .rrow .rm{color:color-mix(in srgb,var(--muted) 86%,var(--ink))}
+.lists-workspace .list-selection-actions{border-color:color-mix(in srgb,var(--accent) 50%,var(--hair))}
+:is(.target-picker,.lists-workspace,#dialer,.firm-overview,.filter-state,#firms) :is(input,button,summary,select,a):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media(max-height:750px){
+ .list-member-workspace .list-toolbar{margin-block:2px}
+ .list-member-workspace .list-scroll{min-height:100px}
+ .list-member-workspace .member-filter-panel{max-height:24vh;overflow:auto}
+}

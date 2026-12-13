@@ -15,6 +15,7 @@ with sync_playwright() as p:
  page.set_content('<aside id="dialer"></aside><div class="list-drawer" id="lists"></div>')
  for file in ['style.css','email.css']:page.add_style_tag(path=str(web/file))
  page.add_script_tag(content="""
+ const ACT_ASSETS={accounts:{}},teamBook=ids=>({total:ids.length*1000}),money=n=>'$'+n;
  const listsBack=document.querySelector('#lists'),listWorkspace=null,listImport=null,esc=String,
  listUsageBadges=()=>'',runPreview=()=>'',directorySortOptions=()=>'',historyControls=()=>'',quickBar=()=>'',memberPreview=()=>{},
  contactFor=()=>null,ActAddresses={isContactKey:()=>false},matchesOutreach=()=>true,advisorSignals=()=>'',memberQuickActions=()=>'<span>Call Email</span>',quickButton=()=>'<button>+</button>',
@@ -26,6 +27,7 @@ with sync_playwright() as p:
  const act=b.dataset.lists,detail=listDetail;
  """+part('    if (act === "activity-view"','    if (act === "edit-back"')+'});paintListEdit();')
  assert not errors,errors
+ assert "$80000" in page.inner_text("[data-member-assets]")
  for width in [1600,1366,1280,1024,390]:
   page.set_viewport_size(dict(width=width,height=900))
   page.evaluate('document.querySelector(".list-scroll").scrollTop=650')

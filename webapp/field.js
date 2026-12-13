@@ -1355,7 +1355,19 @@ let listsOpen = false;             // the full list-management sheet
 let fieldList = null;
 let fieldListQuery = "";
 let fieldListType = "all";
-let fieldListSort = "recent";
+function viewPreference(key,choices) {
+  try{
+    const value=localStorage.getItem("field.view."+key);
+    if(choices.includes(value))return value;
+  }catch{}
+  return choices[0];
+}
+function rememberView(key,value){
+  try{localStorage.setItem("field.view."+key,value);}catch{}
+}
+let fieldListSort = viewPreference("lists",["recent","name","count"]);
+let directoryOffset=0;
+$("fieldSort").value=viewPreference("advisors",["distance","name"]);
 let fieldListOutreach = {};
 let fieldListOutreachRequest = 0;
 let fieldMemberQuery = "";
@@ -1373,12 +1385,17 @@ const fieldBatchStatus = {
   paused:"Paused", canceled:"Discarded", action_required:"Needs attention",
 };
 let fieldHistoryEvents = [];
-let fieldHistoryDays = 30;
+let fieldHistoryDays = Number(viewPreference("days",["30","7","90"]));
 let fieldHistoryEmailUnavailable = false;
 let fieldHistoryActivityUnavailable = false;
 let fieldHistoryStatus = "";
 
 function selectFieldSection(section) {
+  if(section!==fieldSection && Dial.state.pending)Dial.cancelAuto();
+  if(listsOpen){
+    if(fieldList)fieldListScroll=$("lists").scrollTop;
+    else directoryOffset=$("lists").scrollTop;
+  }
   closeRoster();
   fieldSection = section;
   listsOpen = section === "lists";
@@ -1440,6 +1457,8 @@ async function openHistoryAdvisor(button) {
 
 function drawFieldHistory() {
   const host = $("fieldHistoryEvents");
+  $("historyStale")?.remove();
+  if(historyStale)host.insertAdjacentHTML("beforebegin",'<p role="status" id="historyStale">Showing last loaded activity. <button class="field-tab-link" id="fieldHistoryRetry">Retry</button></p>');
   host.batchRows=new Map();
   host.refreshBatches=loadFieldActivity;
   const today = new Date();
@@ -1532,21 +1551,34 @@ function drawFieldHistory() {
   }
 }
 
+let historyRequest=0,historyStale=false;
 async function loadFieldActivity() {
-  fieldHistoryStatus = "Loading activity…";
-  drawFieldHistory();
+  const token=++historyRequest;
+  const screen=$("fieldHistory");
+  screen.setAttribute("aria-busy","true");
+  if(!fieldHistoryEvents.length){
+    fieldHistoryStatus = "Loading activity…";
+    drawFieldHistory();
+  }
   try {
     const response = await fetch("/api/log?field_history=1&batch_emails=1", { cache:"no-store" });
     if (!response.ok) throw new Error("Activity unavailable");
     const data = await response.json();
+    if(token!==historyRequest)return;
+    historyStale=false;
     fieldHistoryEvents = (data.events || []).sort((a,b) => Date.parse(b.at) - Date.parse(a.at));
     fieldHistoryEmailUnavailable = !!data.emailUnavailable;
     fieldHistoryActivityUnavailable = !!data.activityUnavailable;
     fieldHistoryStatus = "";
   } catch {
-    fieldHistoryStatus = "Couldn’t load activity.";
+    if(token!==historyRequest)return;
+    historyStale=fieldHistoryEvents.length>0;
+    fieldHistoryStatus = historyStale?"":"Couldn’t load activity. Check your connection.";
   }
+  screen.setAttribute("aria-busy","false");
+  const top=screen.scrollTop;
   drawFieldHistory();
+  screen.scrollTop=top;
 }
 
 function openFieldHistory() {
@@ -1935,6 +1967,7 @@ document.addEventListener("change", event => {
   }
   if (event.target.id !== "fieldListSort") return;
   fieldListSort = event.target.value;
+  rememberView("lists",fieldListSort);
   renderFieldDirectoryRows();
 });
 
@@ -2449,7 +2482,8 @@ async function openLists(){
   // Refreshed rather than trusted. The counts in Dial.state.lists were last
   // fetched at some point in the past, and a screen whose whole job is to say
   // how big each list is has to be believable.
-  $("listsTitle")?.focus();
+  $("listsTitle")?.focus({preventScroll:true});
+  $("lists").scrollTop=fieldList?fieldListScroll:directoryOffset;
   try { await Dial.loadLists(); } catch (error) { reportFieldListError(error); }
   renderFieldDirectoryRows();
   // Summary fetch is triggered by opening this sheet, never by field startup.
@@ -2467,6 +2501,7 @@ async function handleFieldListAction(button){
     : fieldList;
   button.disabled = true;
   try {
+    if (!fieldList)directoryOffset=$("lists").scrollTop;
     if (action === "view") return await selectFieldList(id);
     if (action === "activate" && list) return await activateFieldList(list.smart || list.id, !!list.smart);
     if (action === "new") {
@@ -3164,11 +3199,22 @@ function renderActiveListPicker(){
     list.innerHTML = markup;
     list.dataset.markup = markup;
   }
+  $("fieldChoiceSearch").hidden=options.length<=7;
+  filterListChoices();
 }
+function filterListChoices(){
+  const search=$("fieldChoiceSearch");
+  const q=search.hidden?"":search.value.trim().toLowerCase();
+  for(const btn of $("fieldListChoices").querySelectorAll("[data-field-list-choice]"))
+    btn.parentElement.hidden=!!q && btn.dataset.fieldListChoice!=="__new" && !btn.querySelector("span").textContent.toLowerCase().includes(q);
+}
+$("fieldChoiceSearch").oninput=filterListChoices;
 
 $("fieldListChange").addEventListener("click", () => {
+  $("fieldChoiceSearch").value="";
   renderActiveListPicker();
   $("fieldListPicker").showModal();
+  $("fieldListChoices").scrollTop=0;
 });
 $("fieldListPicker").addEventListener("click", async event => {
   const picker = event.currentTarget;
@@ -3198,6 +3244,7 @@ $("fieldListPicker").addEventListener("click", async event => {
   renderDial();
 });
 
+let nextQueueRow=null;
 function renderDial(){
   const S = Dial.state;
 
@@ -3377,7 +3424,11 @@ function renderDial(){
     oldBadges.innerHTML = advisorBadges(reuse._row,true);
     return;
   }
-  resolveFieldRow(cur).catch(() => null).then(row => {
+  const currentRow=nextQueueRow?.item===cur ? nextQueueRow.value : resolveFieldRow(cur);
+  if(nxt && nextQueueRow?.item!==nxt && !ActAddresses.isContactKey(nxt.crd) && navigator.onLine!==false)
+    nextQueueRow={item:nxt,value:resolveFieldRow(nxt).catch(()=>null)};
+  if(!nxt)nextQueueRow=null;
+  currentRow.catch(() => null).then(row => {
     if (!info.isConnected) return;
     info._row = row || memberSnapshotRow(cur);
     oldBadges.innerHTML = advisorBadges(info._row,true);
@@ -3400,7 +3451,8 @@ function armFieldAutoDial(){
   const nxt = Dial.current();
   if (!nxt) return;
   Dial.armAuto(nxt, () => {
-    if (String(Dial.current()?.crd) !== String(nxt.crd) || document.querySelector(".field-queue-form dialog[open]")) return;
+    if (String(Dial.current()?.crd) !== String(nxt.crd) || fieldSection!=="advisors" || sessCollapsed ||
+        document.querySelector('dialog[open],#emailComposerBack:not([hidden])')) return;
     $("session").querySelector("[data-sess-call]")?.click();
   });
 }
@@ -3449,6 +3501,11 @@ function openQueueConnected() {
 let queueActivityAttempt;
 async function recordOutcome(disposition, note = "", keepForm = false, activityId = "") {
   const cur = Dial.current();
+  if(navigator.onLine===false){
+    const reason="Offline. Reconnect to save this outcome.";
+    if(keepForm)throw Error(reason);
+    return connectionStatus(reason);
+  }
   if (!cur || sessSaving || !Dial.confirmGrave(disposition, cur)) return;
   sessSaving = true;
   Dial.cancelAuto();
@@ -3467,10 +3524,10 @@ async function recordOutcome(disposition, note = "", keepForm = false, activityI
     // The outcome already records progress for this cycle. Moving the local
     // cursor must not replace a saved list or race with changes on another device.
     if (!res.removedCurrent) await Dial.advance({ persist:false });
-    if (disposition !== "skipped") armFieldAutoDial();
+    if (["connected","voicemail","attempted"].includes(disposition)) armFieldAutoDial();
   } catch (error) {
     if (!saved && keepForm) throw error;
-    dialErr = saved ? "Outcome saved. The queue could not advance." : error.message;
+    dialErr = saved ? "Outcome saved. Pause and resume the queue to continue. Don’t log this call again." : error.message;
   } finally {
     sessSaving = false;
     renderDial();
@@ -4076,6 +4133,7 @@ document.addEventListener("click", (e) => {
   const days = e.target.closest("[data-field-history-days]");
   if (days) {
     fieldHistoryDays = Number(days.dataset.fieldHistoryDays);
+    rememberView("days",fieldHistoryDays);
     $("fieldHistoryDatePicker").close();
     drawFieldHistory();
     return;
@@ -4119,7 +4177,8 @@ document.addEventListener("click", (e) => {
       fieldList = null;
       fieldListsError = "";
       renderLists();
-      $("fieldListsSearch")?.focus();
+      $("lists").scrollTop=directoryOffset;
+      $("fieldListsSearch")?.focus({preventScroll:true});
     }
     else if (action === "add") openFieldAddPeople(fieldList, ledit);
     else if (action === "drop" && confirm("Remove this contact from the list?")) {
@@ -4478,7 +4537,7 @@ locationMenu.addEventListener("keydown", event => {
   locationMenu.open = false;
   locationMenu.querySelector("summary").focus();
 });
-$("fieldSort").addEventListener("change", () => { limit = PAGE; render(ROWS); });
+$("fieldSort").addEventListener("change", () => { rememberView("advisors",$("fieldSort").value);limit = PAGE; render(ROWS); });
 // Same action as "Near me", offered at the point the rep discovers they need
 // it. searchRadius() re-runs the live search afterwards, so the firm they typed
 // is still on screen when the tiles land.
@@ -4576,6 +4635,22 @@ async function restoreWhere(){
   return true;
 }
 
+function connectionStatus(message){
+  let banner=$("fieldConnection");
+  if(!message){banner?.remove();return;}
+  Dial.cancelAuto();
+  if(!banner){
+    banner=document.createElement("div");
+    banner.id="fieldConnection";
+    banner.setAttribute("role","status");
+    document.body.append(banner);
+  }
+  banner.innerHTML=esc(message)+' <button class="field-tab-link">Retry</button>';
+  banner.querySelector("button").onclick=resumeField;
+}
+window.addEventListener("offline",()=>connectionStatus("Offline. Keep unsaved notes open."));
+window.addEventListener("online",resumeField);
+
 function showSessionLapsed(){
   const el = $("dialProblem");
   el.hidden = false;
@@ -4585,12 +4660,16 @@ function showSessionLapsed(){
 
 // `visibilitychange` rather than `focus`: iOS fires it reliably when the app
 // comes back from the background, which `focus` does not.
-document.addEventListener("visibilitychange", async () => {
+document.addEventListener("visibilitychange", resumeField);
+async function resumeField(){
   if (document.visibilityState !== "visible") { Dial.cancelAuto(); return; }
   try {
     const r = await fetch("/api/health", { credentials: "same-origin" });
     const type = r.headers.get("Content-Type") || "";
-    if (!r.ok || !type.includes("json")) { showSessionLapsed(); return; }
+    if(r.status===401||r.status===403||r.ok&&!type.includes("json")){connectionStatus("");showSessionLapsed();return;}
+    if(!r.ok)throw Error();
+    connectionStatus("");
+    if(fieldSection==="history")loadFieldActivity();
     // Alive: pick up anything that changed on another device while away.
     await Dial.fetchFlags();
     await Dial.refreshQueue();
@@ -4601,9 +4680,9 @@ document.addEventListener("visibilitychange", async () => {
     loadWork().catch(() => {});
     renderDial();
   } catch {
-    showSessionLapsed();
+    connectionStatus("Connection interrupted. Keep unsaved notes open.");
   }
-});
+}
 
 document.addEventListener("click", (e) => {
   if (e.target.closest("#reloadNow")) location.reload();

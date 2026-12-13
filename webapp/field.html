@@ -21,9 +21,9 @@
   form-action 'none';
   object-src 'none'">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="field.css?v=eb4d7a88a2">
-<link rel="stylesheet" href="contact-activity.css?v=eb4d7a88a2">
-  <link rel="stylesheet" href="email.css?v=eb4d7a88a2">
+<link rel="stylesheet" href="field.css?v=1efdfe2b4f">
+<link rel="stylesheet" href="contact-activity.css?v=1efdfe2b4f">
+  <link rel="stylesheet" href="email.css?v=1efdfe2b4f">
 </head>
 <body class="field-app">
 
@@ -106,6 +106,7 @@
   <header><h2 id="fieldListPickerTitle">Change active list</h2>
     <form method="dialog"><button type="submit" aria-label="Close list picker" autofocus>&times;</button></form>
   </header>
+  <input id="fieldChoiceSearch" type="search" aria-label="Find an active list" placeholder="Find a list" autocomplete="off" hidden>
   <ul id="fieldListChoices"></ul>
 </dialog>
 
@@ -177,14 +178,14 @@
   <div id="workInner"></div>
 </div>
 
-<script src="dial.js?v=eb4d7a88a2"></script>
-<script src="training.js?v=eb4d7a88a2"></script>
-<script src="asset-product-filters.js?v=eb4d7a88a2"></script>
-<script src="office-index.js?v=eb4d7a88a2"></script>
-<script src="contact-activity.js?v=eb4d7a88a2"></script>
-  <script src="act-addresses.js?v=eb4d7a88a2"></script>
-<script src="field.js?v=eb4d7a88a2"></script>
-<script src="email.js?v=eb4d7a88a2"></script>
+<script src="dial.js?v=1efdfe2b4f"></script>
+<script src="training.js?v=1efdfe2b4f"></script>
+<script src="asset-product-filters.js?v=1efdfe2b4f"></script>
+<script src="office-index.js?v=1efdfe2b4f"></script>
+<script src="contact-activity.js?v=1efdfe2b4f"></script>
+  <script src="act-addresses.js?v=1efdfe2b4f"></script>
+<script src="field.js?v=1efdfe2b4f"></script>
+<script src="email.js?v=1efdfe2b4f"></script>
 <!-- The service-worker registration moved into field.js. Keeping it inline
      would have required either 'unsafe-inline' or a hash in the CSP above,
      and 'unsafe-inline' is not a thing to spend on eight lines. -->

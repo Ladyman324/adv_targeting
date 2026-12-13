@@ -147,7 +147,8 @@ test("teammate hints carry CRDs, tier, and source for server authorization", () 
 test("controlled actions log only eligible routes and disclose identity evidence", () => {
   const field = source("field.js");
   const email = source("email.js");
-  assert.match(field, /const controlledEmail = r\[COL\.email\][\s\S]{0,120}Dial\.tierCanEmail/);
+  assert.match(field, /const controlledEmail = r\.actContact \? r\.actContact\.emailApproved : r\[COL\.email\]\s*&& Dial\.tierCanEmail/);
+  assert.match(field, /r\.actContact && !controlledEmail\) \? "" : controlledEmail/);
   assert.match(field, /controlledEmail[\s\S]{0,350}data-mail=[\s\S]{0,350}href="mailto:/);
   assert.match(field, /app suppression controls do not apply/);
   assert.match(email, /function identityLabel\(message\)/);

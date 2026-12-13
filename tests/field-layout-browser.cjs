@@ -262,6 +262,10 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await historyPage.getByText("No email batches in the last 7 days",{exact:true}).waitFor();
       await historyPage.getByRole("button",{name:"Emails 0",exact:true}).waitFor();
       assert.equal(await page.locator("#emailComposerBack").isVisible(),false);
+      await page.evaluate(()=>window.dispatchEvent(new Event("offline")));
+      await page.locator("#fieldConnection").getByText(/Retry/).waitFor();
+      await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+      await page.locator("#fieldConnection").waitFor({state:"hidden"});
       await listsTab.tap();
       assert.equal(await page.getByRole("searchbox",{name:"Search lists"}).inputValue(),"Atlanta");
       await nav.getByRole("link",{name:"Advisors",exact:true}).tap();
@@ -308,6 +312,10 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.ok(pickerBox.y >= 0 && pickerBox.y + pickerBox.height <= navBox.y);
       const scrollList = listPicker.locator("#fieldListChoices");
       assert.ok(await scrollList.evaluate(el => el.scrollHeight > el.clientHeight));
+      const pickerSearch=listPicker.getByRole("searchbox");
+      await pickerSearch.fill("office visits");
+      assert.equal(await scrollList.locator("li:visible").count(),2);
+      await pickerSearch.fill("");
       await listPicker.getByRole("button",{name:"+ New list",exact:true}).scrollIntoViewIfNeeded();
       assert.ok(await scrollList.evaluate(el => el.scrollTop > 0));
       await page.keyboard.press("Escape");

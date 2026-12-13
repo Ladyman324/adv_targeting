@@ -57,7 +57,7 @@ const materialAvailability = require("../api/shared/email-materials")
           {id:"b",batchId:"b",group:"Ready",batchName:"Ready list",reasonLabel:"Two ready"}]}});
         if (op === "notification_preference") return route.fulfill({json:{ok:true}});
         if (op === "catalog") return route.fulfill({ json: { signatureHtml:"<strong>Sample sender</strong>",templates: [template], documents, materialAvailability,
-          connection: { connected: true, mailbox: "rep@example.test", profile: {} }, limits: {}, policy: {}, isAdmin: true } });
+          connection: { connected: true, mailbox: "rep@example.test", profile: {} }, limits: {dailyExternalLimit:50}, policy: {directSendAvailable:true}, isAdmin: true } });
         if (op === "daily_caps") return route.fulfill({ json: {
           defaultLimit: 50, maxLimit: 300, defaultIntervalSeconds: 10, maxIntervalSeconds: 300,
           reps: Array.from({ length: 16 }, (_, i) => ({ userId: String(i), mailbox: "rep" + i + "@example.test",
@@ -84,7 +84,7 @@ const materialAvailability = require("../api/shared/email-materials")
             state: "editing", reviewed: true, attachments: [], validation: { errors: [], warnings: [] } }));
           batch = { batch: { id: "test-batch", name: "Preview", status: "editing",
             recipientCount: messages.length, externalCount: messages.length, commonSubject: "Example",
-            commonBodyText: "Hello", attachmentIds: [], commonRevision: 1 }, messages, approvedText: template };
+            commonBodyText: "Hello", heldCount:input.held?.length, attachmentIds: [], attachmentSummary:[], commonRevision: 1 }, messages, approvedText: template };
           if(messages[4])messages[4].teammatesAvailable=[{name:"Batch Mate",email:messages[1].recipientEmail},
             ...Array.from({length:20},(_,i)=>({name:"Person "+i,email:"mate"+i+"@example.test"}))];
           messages[0].teammatesAvailable=[{name:"Dana Adams",email:"dana@example.test"},{name:"Lee Patel",email:"lee@example.test"}];
@@ -98,7 +98,7 @@ const materialAvailability = require("../api/shared/email-materials")
           batch.batch.recipientCount=batch.messages.length;
           return route.fulfill({json:batch});
         }
-        if (op === "capacity_plan") return route.fulfill({ json: { deliveryPlan: { fit: true, days: [] } } });
+        if (op === "capacity_plan") return route.fulfill({ json: { deliveryPlan: { fit:true,hash:"fixture",externalUnits:5,days:[{day:"2027-02-03",units:5,messageCount:5}] } } });
         if (op === "lint_template") return route.fulfill({ json: { ok: true, errors: [], warnings: [] } });
         throw new Error("Unexpected operation " + op);
       });
@@ -184,7 +184,12 @@ const materialAvailability = require("../api/shared/email-materials")
       assert.match(await page.locator(".email-material-row .email-attachment-chip").nth(2).getAttribute("title"),/2026-Q1/);
       await review.getByRole("button",{name:/Personalize 5 emails/}).waitFor();
       assert.equal(await review.locator(".paper-breakdown").isVisible(),false);
-      assert.match(await review.locator(".paper-counts").innerText(),/4 held/);
+      await review.locator(".recipient-summary").getByText("4 held").click();
+      assert.equal(await page.locator(".recipient-group li").count(),4);
+      await page.locator(".recipient-group button").click();
+      await review.locator(".recipient-summary").getByText("1 older").click();
+      assert.equal(await page.locator(".recipient-group li").count(),1);
+      await page.locator(".recipient-group button").click();
       assert.equal(await page.locator("#sharedBodyEditor [data-token]").first().innerText(),"{First name}");
       if(field){
         assert.ok((await page.getByLabel("Choose template").boundingBox()).height>=44);
@@ -230,7 +235,13 @@ const materialAvailability = require("../api/shared/email-materials")
         assert.equal(await page.locator('[data-email="approve-send"]').isVisible(),false);
         await page.locator(".field-step").click();
         await page.locator(".email-preview").waitFor();
-        await page.locator('[data-email="approve-send"]').waitFor();
+        await page.locator('[data-email="approve-send"]').click();
+        const approval=page.locator("#emailApprovalBack");
+        await approval.getByText("Last planned day").waitFor();
+        await approval.getByText("Held separately").waitFor();
+        assert.equal(await approval.locator(".email-approval-plan i").evaluate(el=>el.style.getPropertyValue("--used")),"10%");
+        await approval.locator('[data-email="approval-cancel"]').first().click();
+        assert.equal(calls.some(row=>row.op==="approve"),false);
         await page.locator(".field-step").click();
         await page.locator(".field-recipient").waitFor();
         assert.deepEqual(errors,[]);

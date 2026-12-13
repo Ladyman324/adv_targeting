@@ -182,7 +182,8 @@ let firmColor = {};                 // selected firm CRD -> highlight colour
 const SELECTS_DEFAULT = true;
 let selectsOnly = SELECTS_DEFAULT;  // persists across scope changes
 let aumSel = new Set();              // empty = Any; otherwise union of AUM bands
-let firmSort = "advisors";          // firm-list order: advisors | relevant AUM
+let firmSort = "advisors";
+try { if(localStorage.getItem("map.firmOrder")==="relevant")firmSort="relevant"; }catch{}          // firm-list order: advisors | relevant AUM
 let ownerOnly = false;              // Advanced: only firm owners and officers
 let rankedOnly = false;             // Advanced: only advisors on a published ranking
 let roleSel = new Set();            // Key Person / Research / Scheduler; union when multiple
@@ -1950,6 +1951,7 @@ document.addEventListener("click", e => {
  * ========================================================================= */
 const DIAL_NOTE_KEY = "advisorMap.dialNote.v1";
 let dialMenuOpen = false;
+let dialSaving=false,dialAttempt=null;
 function dialGroups(items) {
   const groups = {all:items, remaining:[], worked:[], missed:[]};
   for (const item of items) {
@@ -2263,6 +2265,7 @@ function renderDialer(){
 
   const bar = document.getElementById("dialerBar");
   const cur = Dial.current();
+  const noteActive=document.activeElement?.id==="dialNote"?document.activeElement:null;
   const p = Dial.progress();
   const finished = n > 0 && p.left === 0;
   bar.innerHTML = S.problem
@@ -2326,7 +2329,7 @@ function renderDialer(){
   sess.hidden = !cur;
   if (!cur) return;
 
-  const nxt = S.items[S.items.findIndex((it, i) => i > S.cursor && !Dial.isDone(it.crd))];
+  const nxt = S.items[S.items.findIndex((it, i) => i > S.cursor && !Dial.isDone(it.crd) && !Dial.isDnc(it.crd))];
   const kind = dialKindLabel(cur.phoneKind);
   // Preserved across re-renders: a rep typing a note while the panel repaints
   // for an unrelated reason must not lose it.
@@ -2370,7 +2373,7 @@ function renderDialer(){
     <div class="dial-products" role="group" aria-label="Products discussed"><span>Products</span>
       ${dialProducts.map(([code,title])=>`<button type="button" data-dial="product" title="${title}" aria-pressed="${selectedDialProducts(cur).includes(code)}">${code}</button>`).join("")}
     </div>
-    <textarea id="dialNote" class="dial-note" rows="2" maxlength="4000"
+    <textarea id="dialNote" data-advisor="${esc(cur.crd)}" aria-label="Call note" class="dial-note" rows="2" maxlength="4000"
       placeholder="Notes — saved with the outcome">${esc(note)}</textarea>
     <div class="dial-outcomes">
       <button type="button" data-dial="outcome" data-outcome="connected">Connected · Save</button>
@@ -2403,6 +2406,14 @@ function renderDialer(){
         <button type="button" data-dial="auto-cancel">Cancel</button></p>` : ""}
     ${dialError ? `<p class="dial-err">${esc(dialError)}</p>` : ""}`;
 
+  if(noteActive && noteActive.dataset.advisor===String(cur.crd) && !dialSaving){
+    const nextNote=sess.querySelector("#dialNote");nextNote.focus({preventScroll:true});
+    nextNote.setSelectionRange(noteActive.selectionStart,noteActive.selectionEnd);
+  }
+  if(dialSaving){
+    sess.querySelectorAll("textarea, button").forEach(node=>node.disabled=true);
+    sess.querySelector(".dial-next").textContent="Saving outcome…";
+  }
   if (dialHistory.crd !== cur.crd) loadDialHistory(cur.crd);
 }
 
@@ -2426,7 +2437,7 @@ function loadDialHistory(crd){
     const last = events[0];
     dialHistory.text = `<b>${events.length}</b> previous `
       + `${events.length === 1 ? "contact" : "contacts"} logged · last `
-      + `${esc(String(last.at || "").slice(0, 10))} by ${esc(last.who || "someone")}`
+      + `${esc(shortDate(last.at))} by ${esc(last.who || "someone")}`
       + (last.disposition ? ` (${esc(Dial.outcomeLabel(last.disposition))})` : "");
     const el = document.getElementById("dialHist");
     if (el) el.innerHTML = dialHistory.text;
@@ -2439,6 +2450,8 @@ function armAutoDial(){
   const nxt = Dial.current();
   if (!nxt) return;
   Dial.armAuto(nxt, () => {
+    if (Dial.current()?.crd!==nxt.crd || dialSaving || listsBack || setBack ||
+        document.querySelector('dialog[open],#emailComposerBack:not([hidden])')) return;
     const a = document.querySelector('#dialerSession [data-dial="dialled"]');
     if (a) a.click();
   });
@@ -2448,17 +2461,26 @@ function armAutoDial(){
 // Nothing advances until the server has the record.
 async function recordDialOutcome(disposition){
   const cur = Dial.current();
-  if (!cur) return;
+  if (!cur || dialSaving) return;
+  if (navigator.onLine===false)return showNotice("Offline. Your note is still here. Reconnect before saving.");
   if (!Dial.confirmGrave(disposition, cur)) return;
   const noteEl = document.getElementById("dialNote");
   const products=selectedDialProducts(cur);
   const note = [noteEl?.value.trim(), products.length ? "Products discussed: "+products.join(", ") : ""].filter(Boolean).join("\n");
   if (note.length > 4000) return showNotice("Shorten the note to make room for the products discussed.");
-  document.querySelectorAll('#dialerSession [data-dial="outcome"]')
-    .forEach(b => { b.disabled = true; });
+  const listId=Dial.state.listId;
+  const key=JSON.stringify([listId,cur.crd,disposition,note,dialPurpose]);
+  if(dialAttempt?.key!==key)dialAttempt={key,id:crypto.randomUUID()};
+  let logged=false;
+  dialSaving=true;
+  if(Dial.state.pending)Dial.cancelAuto();
+  renderDialer();
   try {
     const res = await Dial.log({ ...cur, disposition, note, purpose: dialPurpose,
-                                 kind: "outcome", listRun: Dial.currentListRun() });
+                                 kind: "outcome", listRun: Dial.currentListRun(),
+                                 activityId:disposition==="skipped"?"":dialAttempt.id });
+    logged=true;
+    dialAttempt=null;
     // Not an error -- the outcome IS saved -- but the rep must not be left
     // believing the CRM has it when it does not. Empty in the ordinary case.
     dialError = Dial.actNotice(res.act);
@@ -2470,15 +2492,18 @@ async function recordDialOutcome(disposition){
     //   do-not-call  removed them, so the cursor is on the next one already
     //   call back    moved them to the end, same effect
     //   anything else  they stay put, so the cursor has to move
+    if(listId!==Dial.state.listId || (!res.removedCurrent && cur.crd!==Dial.current()?.crd))return;
     if (Dial.REQUEUE.has(disposition)) await Dial.requeue(cur.crd);
     else if (!res.removedCurrent) await Dial.advance();
     dialHistory = { crd: "", text: "" };
     if (["connected","voicemail","attempted"].includes(disposition)) armAutoDial();
   } catch (err) {
-    dialError = /saved/i.test(err.message) ? err.message
-                                           : `${err.message} Nothing was saved.`;
+    dialError = logged ? "Saved. Pause and resume the queue to continue. Don’t log this call again." :
+      err.message+" Check activity before retrying.";
+  } finally {
+    dialSaving=false;
+    renderDialer();
   }
-  renderDialer();
 }
 
 /* ---- bulk add ------------------------------------------------------------
@@ -3151,7 +3176,11 @@ function mountMemberPreview(host,id,name,action){
   const own=teamBook([id]);
   if (own || assets.length) assets.push(contactProductRow("Individual",own||{},own?.total,
     own ? own.accounts+" accounts"+(bookFor(id)?.t==="high"?" · Inferred economic link":""):"No recorded accounts"));
+  const phone=act?.phone || (c?.t!=="review" && (c?.wd||c?.w)),email=act?.email || (c?.t!=="review" && c?.e);
+  const lines=[["call","phone",phone],["email","email",email]].filter(x=>x[2]);
   host.innerHTML=`${action}
+    ${lines.length?`<div class="desk-contact-lines">${lines.map(([icon,label,value])=>
+      `<div><svg aria-hidden="true"><use href="#icon-action-${icon}"/></svg><span data-copy-value>${esc(value)}</span>${deskCopy(label)}</div>`).join("")}</div>`:""}
     ${team?.n ? "<p>"+esc(team.n)+"</p>" : ""}
     ${ContactActivityView.assets(assets,money,true)}${ContactActivityView.slot}`;
   ContactActivityView.mount(host.querySelector("[data-contact-activity]"),{crd:id,name,inline:true,historyOnly:true,
@@ -3194,14 +3223,17 @@ function listUsage(type, id){
 
 function listUsageBadges(type, id){
   const { onMap, inQueue } = listUsage(type, id);
-  return `<span class="list-usage" data-list-usage="${esc(id)}" data-list-type="${type}"${onMap || inQueue ? "" : " hidden"}>
-    <span data-list-on-map${onMap ? "" : " hidden"}>On map</span><span data-list-in-queue${inQueue ? "" : " hidden"}>Call queue</span></span>`;
+  const active=!listWorkspace&&type==="list"&&id===quickList()?.id;
+  return `<span class="list-usage" data-list-usage="${esc(id)}" data-list-type="${type}"${onMap || inQueue || active ? "" : " hidden"}>
+    <span data-list-active${active?"":" hidden"}>✓ Active</span><span data-list-on-map${onMap ? "" : " hidden"}>On map</span><span data-list-in-queue${inQueue ? "" : " hidden"}>Call queue</span></span>`;
 }
 
 function refreshListUsageBadges(){
   for (const badges of listsBack?.querySelectorAll("[data-list-usage]") || []) {
     const { onMap, inQueue } = listUsage(badges.dataset.listType, badges.dataset.listUsage);
-    badges.hidden = !onMap && !inQueue;
+    const active=!listWorkspace&&badges.dataset.listType==="list"&&badges.dataset.listUsage===quickList()?.id;
+    badges.hidden = !onMap && !inQueue && !active;
+    badges.querySelector("[data-list-active]").hidden=!active;
     badges.querySelector("[data-list-on-map]").hidden = !onMap;
     badges.querySelector("[data-list-in-queue]").hidden = !inQueue;
   }
@@ -3245,8 +3277,9 @@ async function emailSavedList(saved, owner, currentAct){
     excluded:excludedContacts.length, excludedContacts };
   if (saved.id) recipients.sourceList = { id:saved.id, name:saved.name,
     ...(owner ? { ownerId:owner.id, ownerEmail:owner.email } : { size:saved.count ?? saved.items.length }) };
+  const restoreLists=listsBack ? openListManager : null;
   closeListManager();
-  await EmailComposer.open(recipients);
+  await EmailComposer.open(recipients,{onClose:restoreLists});
 }
 
 document.addEventListener("change", async event => {
@@ -3405,6 +3438,11 @@ function paintListMemberRows(){
     rows.sort((a,b)=>direction*(scores.get(a)-scores.get(b)));
   }
   listDetail.shown=rows;
+  const totals=listsBack.querySelector("[data-member-assets]");
+  if(totals){
+    const book=ACT_ASSETS?.accounts && teamBook(rows.map(r=>String(r.crd)));
+    totals.textContent=book?.total ? " · "+money(book.total)+" EIC assets"+(items.length!==rows.length?" shown":""):"";
+  }
   const filterCount=Object.values(filters).filter(Boolean).length+(listDetail.outreach?.kind && listDetail.outreach.kind!=="all"?1:0);
   const summary=listsBack.querySelector(".member-filters summary");
   summary.textContent=filterCount?"Filters ("+filterCount+")":"Filters";
@@ -3435,7 +3473,12 @@ function paintListMemberRows(){
         <span class="member-place">${esc([it.city,it.state].filter(Boolean).join(", "))}</span>
       </button>${listDetail.activityView ? listDatesMarkup(it.crd) : ""}${listDetail.reordering && listDetail.order==="saved" && rows.length===items.length ? `<div class="member-tools">${[-1,1].map(step=>`<button class="ask-btn" data-lists="reorder" data-step="${step}" data-id="${esc(it.crd)}" aria-label="Move ${esc(it.name)} ${step<0?"up":"down"}">${step<0?"↑":"↓"}</button>`).join("")}</div>` : listWorkspace?.owner?"":`<div class="member-tools">${memberQuickActions(it,null)}${quickButton(it.crd)}</div>`}
       </li>`).join("")}</ul>`
-    : `<p class="lists-none">${items.length ? "No members match your search." : "This list has no members yet."}</p>`;
+    : `<p class="lists-none">${items.length ? 'No matching members. <button type="button" class="mini" data-clear-search>Clear search and filters</button>' : "No members yet. Use + on an advisor to add to the active list."}</p>`;
+  const reset=body.querySelector("[data-clear-search]");
+  if(reset)reset.onclick=()=>{
+    listDetail.query="";listDetail.attributes={};listDetail.outreach={kind:"all"};listDetail.scroll=0;
+    paintListEdit();focusListDialog("#listMemberSearch");
+  };
   memberPreview(listDetail);
   body.scrollTop = listDetail.scroll;
   paintListSelection();
@@ -3448,6 +3491,7 @@ function paintListSelection(){
   status.textContent = count ? `${count.toLocaleString()} selected` : "";
   const boxes = [...listsBack.querySelectorAll("[data-list-member-select]")];
   const shownSelected = boxes.filter(box => box.checked).length;
+  if(count>shownSelected)status.textContent+=` · ${count-shownSelected} outside view`;
   const selectShown = listsBack.querySelector("#listSelectShown");
   selectShown.disabled = !boxes.length;
   selectShown.checked = boxes.length > 0 && shownSelected === boxes.length;
@@ -3492,7 +3536,7 @@ function paintListEdit(){
     <div class="list-member-title">
       <div>
         <h3 id="listsWorkspaceTitle" tabindex="-1">${esc(d.name)}</h3>
-        <p class="list-meta">${owner ? `${esc(owner.email)} · ` : ""}${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}${d.smart ? " · Smart view" : ""}</p>
+        <p class="list-meta">${owner ? `${esc(owner.email)} · ` : ""}${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}${d.smart ? " · Smart view" : ""}<span data-member-assets title="Shared accounts counted once"></span></p>
         ${listUsageBadges(d.smart ? "smart" : "list", d.smart || d.id)}
         <span data-runs>${d.smart?"":runPreview({type:"list",id:d.id})}</span>
       </div>
@@ -3573,6 +3617,7 @@ async function selectSavedList(id){
       if (listsBack && listDetail===detail) {captureListScroll();paintListMemberRows();}
     }).catch(()=>{});
   }
+  if(!owner)rememberList(saved.id);
   listDirectory.selected = { type:"list", id:saved.id };
   audiencePreview = null;
   paintListEdit();
@@ -3581,6 +3626,7 @@ async function selectSavedList(id){
 
 function updateListDetail(saved){
   if (listDetail?.id !== saved.id) return;
+  if(!listWorkspace&&quickTarget?.id===saved.id)quickTarget.members=new Set(saved.items.map(row=>String(row.crd)));
   captureListScroll();
   const present = new Set(saved.items.map(item => String(item.crd)));
   const selected = new Set([...listDetail.selected].filter(id => present.has(id)));
@@ -4105,6 +4151,9 @@ function paintListDirectoryRows(){
   const search = listDirectory.query.toLowerCase().trim();
   const rows = entries.filter(entry => (listDirectory.type === "all" || entry.type === listDirectory.type)
     && entry.name.toLowerCase().includes(search));
+  const activeId=quickList()?.id;
+  if(!listWorkspace)rows.sort((a,b)=>Number(b.id===activeId)-Number(a.id===activeId)||
+    (recentLists.indexOf(a.id)+1||100)-(recentLists.indexOf(b.id)+1||100));
   const labels = { list:"List", filter:"Saved filter", smart:"Smart view" };
   host.innerHTML = (listDirectory.problem ? `<p class="lists-none" role="alert">${esc(listDirectory.problem)}
     <button type="button" class="ask-btn" data-lists="retry">Retry</button></p>` : "")
@@ -4146,6 +4195,7 @@ function paintListManager(){
           .map(([type,label]) => `<option value="${type}"${type === listDirectory.type ? " selected" : ""}>${label}</option>`).join("")}
       </select>`}
     </div>
+    ${listWorkspace?"":quickBar()}
     <p class="list-load-status" data-list-directory-status role="status"></p>
     <div class="list-scroll list-directory-rows"></div>
   </div>`;
@@ -4341,6 +4391,11 @@ document.addEventListener("click", async e => {
       const saved = await Dial.updateSavedList(detail, { items, cursor }, owner?.id);
       if (listDetail === detail) updateListDetail(saved);
       if (owner && listWorkspace) await refreshDelegatedLists(listWorkspace);
+      if(!owner && saved.etag)quickNotice("Removed "+removed.size+" from "+detail.name,async()=>{
+        if(saved.id===Dial.state.listId && Dial.queueInProgress())throw Error("The call queue is in progress. Reopen Lists to check membership.");
+        reflectMembership(await Dial.updateSavedList(saved,{items:detail.items,cursor:detail.cursor}));
+        syncQuickButtons();
+      },"Removal undone");
       return;
     }
     if (act === "filter-map" && (l || detail?.smart))
@@ -5286,14 +5341,21 @@ function openSettings(){
   const request = ++settingsCatalogRequest;
   setBack = document.createElement("div");
   setBack.className = "ask-back";
+  setBack._opener=document.activeElement;
+  setBack._offsets=new Map();
   document.body.appendChild(setBack);
-  const onKey = (e) => { if (e.key === "Escape") closeSettings(); };
+  const onKey = (e) => {
+    if(e.key==="Escape" && !document.querySelector("dialog[open],#emailComposerBack:not([hidden])")){
+      e.stopImmediatePropagation();closeSettings();
+    }
+  };
   document.addEventListener("keydown", onKey);
   setBack._onKey = onKey;
   setBack.addEventListener("click", (e) => { if (e.target === setBack) closeSettings(); });
   settingsCatalogState = "loading";
   settingsCatalogError = "";
   paintSettings();
+  setBack.querySelector("[data-set=close]").focus({preventScroll:true});
   Dial.loadSettings().then(() => { if (setBack && request === settingsCatalogRequest) paintSettings(); });
   Dial.readListDelegates().then(value => {
     if (!setBack || request !== settingsCatalogRequest) return;
@@ -5324,8 +5386,10 @@ function closeSettings(){
   if (!setBack) return;
   settingsCatalogRequest += 1;
   document.removeEventListener("keydown", setBack._onKey);
+  const opener=setBack._opener;
   setBack.remove();
-  setBack = null;
+  setBack=null;
+  if(opener?.isConnected)opener.focus({preventScroll:true});
 }
 
 function settingsIcon(name){
@@ -5357,7 +5421,9 @@ function paintSettings(){
   const opts = scopeSel ? [...scopeSel.options] : [];
   const pages = ["General", "Email", "Signature", ...(ADMIN ? ["Admin"] : [])];
   const selected = setBack.dataset.page || "General";
-  const lastScroll = setBack.querySelector(".settings-page:not([hidden])")?.scrollTop || 0;
+  const active=setBack.contains(document.activeElement)?document.activeElement:null;
+  const focusKey=active?.dataset.page||active?.dataset.set||active?.id;
+  for(const section of setBack.querySelectorAll(".settings-page:not([hidden])"))setBack._offsets.set(section.id,section.scrollTop);
   setBack.innerHTML =
     `<div class="ask lists ask-scroll map-settings" role="dialog" aria-modal="true" aria-label="Settings">
       <header><h3>Settings</h3><p class="set-saved" id="setSaved" role="status"></p>
@@ -5455,13 +5521,29 @@ function paintSettings(){
 
     + `</section></div>`;
   function showPage(page) {
+    const previous=setBack.querySelector(".settings-page:not([hidden])");
+    if(previous && previous.id!=="settings"+page && previous.scrollHeight>previous.clientHeight)
+      setBack._offsets.set(previous.id,previous.scrollTop);
     setBack.dataset.page = page;
     for (const section of setBack.querySelectorAll(".settings-page")) section.hidden = section.id !== "settings" + page;
     for (const button of setBack.querySelectorAll("nav button")) button.setAttribute("aria-pressed", String(button.dataset.page === page));
+    const current=setBack.querySelector(".settings-page:not([hidden])");
+    current.scrollTop=setBack._offsets.get(current.id)||0;
   }
-  for (const button of setBack.querySelectorAll("nav button")) button.onclick = () => showPage(button.dataset.page);
+  for (const button of setBack.querySelectorAll("nav button")){
+    button.onclick = () => showPage(button.dataset.page);
+    button.onkeydown=e=>{
+      if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+      e.preventDefault();
+      const i=pages.indexOf(button.dataset.page);
+      const next=e.key==="Home"?0:e.key==="End"?pages.length-1:(i+(e.key==="ArrowRight"?1:-1)+pages.length)%pages.length;
+      showPage(pages[next]);
+      setBack.querySelector("nav button[aria-pressed=true]").focus({preventScroll:true});
+    };
+  }
   showPage(pages.includes(selected) ? selected : "General");
-  setBack.querySelector(".settings-page:not([hidden])").scrollTop = lastScroll;
+  if(focusKey)[...setBack.querySelectorAll("button,input,select")].find(el=>
+    (el.dataset.page||el.dataset.set||el.id)===focusKey)?.focus({preventScroll:true});
   if (window.EmailComposer) EmailComposer.mountSignatureSettings(setBack.querySelector("[data-signature-settings]"));
 }
 
@@ -6784,8 +6866,13 @@ let FIRM_ADVISOR_SHOWN = FIRM_ADVISOR_PAGE;
 // A quick-add target is independent of the list being browsed or called.
 // Keep explicit choices in this tab. Never call Dial.openList to change the target.
 let quickTarget=null, quickBusy=false;
+let recentLists=[];
+function rememberList(id){
+  recentLists=[id,...recentLists.filter(x=>x!==id)].slice(0,8);
+}
 function quickLists(){
-  return (Dial.state.lists||[]).filter(l=>!standingKindOf(l.id));
+  return (Dial.state.lists||[]).filter(l=>!standingKindOf(l.id)).sort((a,b)=>
+    (recentLists.indexOf(a.id)+1||100)-(recentLists.indexOf(b.id)+1||100));
 }
 function quickList(){
   const id=quickTarget?.id || Dial.state.listId;
@@ -6796,24 +6883,48 @@ function quickContains(id){
 }
 function quickButton(id){
   const list=quickList(), inList=list && quickContains(id);
-  const label=list ? (inList?"Already in ":"Add to ")+list.name : "Choose an active list";
+  const label=list ? (inList?"Remove from ":"Add to ")+list.name : "Choose an active list";
   return `<button type="button" class="quick-add" data-quick-id="${esc(id)}" title="${esc(label)}" aria-label="${esc(label)}"
-    ${inList || quickBusy?"disabled":""}>${inList?"✓":"+"}</button>`;
+    ${quickBusy?"disabled":""} aria-pressed="${!!inList}">${inList?"✓":"+"}</button>`;
 }
 function quickBar(label="Active list"){
   const list=quickList();
   return `<div class="quick-bar" data-label="${esc(label)}"><label>${esc(label)}<select data-quick-list aria-label="Active list for quick adds" title="Choose where + adds contacts without changing the call queue">
     ${!list?'<option value="">Choose list…</option>':""}
     ${quickLists().map(l=>`<option value="${esc(l.id)}" ${l===list?"selected":""}>${esc(l.name)} · ${Number(l.count)||0}</option>`).join("")}
-    </select></label></div>`;
+    </select></label>${quickLists().length>7?'<button type="button" class="mini" data-find-list>Find</button>':""}</div>`;
 }
+document.addEventListener("click",event=>{
+  const trigger=event.target.closest("[data-find-list]");
+  if(!trigger)return;
+  const select=trigger.parentElement.querySelector("select");
+  const dialog=document.createElement("dialog");
+  dialog.className="target-picker";
+  dialog.setAttribute("aria-label","Choose active list");
+  dialog.innerHTML='<form method="dialog"><input autofocus type="search" placeholder="Find a list" aria-label="Find a list"><button value="">Close</button></form><div></div>';
+  const input=dialog.querySelector("input"),results=dialog.lastElementChild;
+  function filter(){
+    const matches=quickLists().filter(l=>l.name.toLowerCase().includes(input.value.trim().toLowerCase()));
+    results.innerHTML=matches.map(l=>`<button type="button" data-target-id="${esc(l.id)}">${esc(l.name)} <small>${Number(l.count)||0}</small></button>`).join("")||"<p>No matching lists.</p>";
+  }
+  input.oninput=filter;
+  results.onclick=e=>{
+    const id=e.target.closest("[data-target-id]")?.dataset.targetId;
+    if(!id)return;
+    dialog.close();select.value=id;select.dispatchEvent(new Event("change",{bubbles:true}));
+  };
+  dialog.onclose=()=>dialog.remove();
+  document.body.append(dialog);filter();dialog.showModal();
+});
 function syncQuickButtons(){
   if (quickTarget && !quickLists().some(l=>l.id===quickTarget.id)) quickTarget=null;
   const list=quickList();
+  refreshListUsageBadges();
   for (const button of document.querySelectorAll("[data-quick-id]")){
     const included=!!list && quickContains(button.dataset.quickId);
-    const label=list ? (included?"Already in ":"Add to ")+list.name : "Choose an active list";
-    button.disabled=quickBusy||included;
+    const label=list ? (included?"Remove from ":"Add to ")+list.name : "Choose an active list";
+    button.disabled=quickBusy;
+    button.setAttribute("aria-pressed",String(included));
     button.title=label;
     button.setAttribute("aria-label",label);
     button.textContent=included?"✓":"+";
@@ -6832,6 +6943,7 @@ document.addEventListener("change",async event=>{
   try {
     const saved=await Dial.readList(id);
     quickTarget={id,members:new Set(saved.items.map(item=>String(item.crd)))};
+    rememberList(id);
   } catch (err){ showNotice(err.message||"Could not open list."); }
   finally {
     quickBusy=false;
@@ -6840,7 +6952,15 @@ document.addEventListener("change",async event=>{
     syncQuickButtons();
   }
 });
-function quickNotice(text,undo){
+function reflectMembership(saved){
+  if(!saved?.items)return;
+  if(quickTarget?.id===saved.id)quickTarget.members=new Set(saved.items.map(row=>String(row.crd)));
+  if(!listWorkspace){
+    if(listDetail?.id===saved.id)updateListDetail(saved);
+    else if(listsBack&&!listDetail)paintListDirectoryRows();
+  }
+}
+function quickNotice(text,undo,success="Addition undone"){
   const previous=document.querySelector(".quick-notice");
   previous?.remove();
   const box=document.createElement("div");
@@ -6854,7 +6974,7 @@ function quickNotice(text,undo){
     button.onclick=async()=>{
       button.disabled=true;
       clearTimeout(timer);
-      try { await undo(); quickNotice("Addition undone"); }
+      try { await undo(); quickNotice(success); }
       catch(err){ quickNotice(err.message||"Could not undo. Check the list."); }
     };
     box.append(button);
@@ -6874,17 +6994,37 @@ document.addEventListener("click",async event=>{
     else openMapListAction({name:"Contacts",items:[{crd:id}]});
     return;
   }
-  if (quickContains(id)) return;
+  const remove=quickContains(id);
+  if(remove && list.id===Dial.state.listId && Dial.queueInProgress())
+    return quickNotice("Pause and manage this call queue from Lists before removing a member.");
+  if(remove && !confirm("Remove this advisor from “"+list.name+"”?"))return;
   quickBusy=true;
   syncQuickButtons();
   try {
+    if(remove){
+      const before=await Dial.readList(list.id);
+      if(!before.items.some(row=>String(row.crd)===id))throw Error("Membership changed. Choose this list again to refresh.");
+      const removedIndex=before.items.findIndex(row=>String(row.crd)===id);
+      if(!before.etag || list.id===Dial.state.listId && Dial.queueInProgress())throw Error("The list changed. Reopen Lists before removing this contact.");
+      const after=await Dial.updateSavedList(before,{items:before.items.filter((_,i)=>i!==removedIndex),
+        cursor:Math.max(0,(before.cursor||0)-Number(removedIndex<before.cursor))});
+      reflectMembership(after);
+      quickNotice("Removed from "+list.name,async()=>{
+        if(!after.etag||!after.items)throw Error("Reopen Lists to check this change.");
+        if(list.id===Dial.state.listId && Dial.queueInProgress())throw Error("The call queue is in progress. Use Lists to add this contact.");
+        reflectMembership(await Dial.updateSavedList(after,{items:before.items,cursor:before.cursor}));
+        syncQuickButtons();
+      },"Removal undone");
+      return;
+    }
     const {items:[item]}=await loadActionContacts([id]);
     if (!item?.identityApproved) throw Error("Confirm this contact’s identity before adding it.");
     const saved=await Dial.addToList(list.id,item);
+    reflectMembership(saved);
     if (quickTarget?.id===list.id) quickTarget.members.add(id);
     if (saved.added===true){
       quickNotice("Added to "+list.name,async()=>{
-        await Dial.removeFromList(list.id,id);
+        reflectMembership(await Dial.removeFromList(list.id,id));
         if (quickTarget?.id===list.id) quickTarget.members.delete(id);
         syncQuickButtons();
       });
@@ -8948,7 +9088,11 @@ function renderFirms(q){
     : `Showing all ${list.length.toLocaleString()} matching firm${list.length === 1 ? "" : "s"}`;
   box.innerHTML = "";
   if (!list.length){
-    box.innerHTML = `<p class="hint">No firms in this view.</p>`;
+    box.innerHTML = q ? '<p class="hint">No firms match this search. <button class="mini" type="button">Clear search</button></p>' :
+      '<p class="hint">No firms in view. Zoom out or clear a filter.</p>';
+    if(q)box.querySelector("button").onclick=()=>{
+      const search=document.getElementById("search");search.value="";search.focus();renderFirms("");
+    };
     return;
   }
   list.slice(0, limit).forEach(f => {
@@ -9387,9 +9531,11 @@ selectsBox.closest(".switch").classList.toggle("on", selectsOnly);
 syncTargetingUI();
 
 // ---- firm-list sort (advisors / relevant AUM) ----
+for(const b of document.querySelectorAll("#firmSort [data-sort]"))b.setAttribute("aria-pressed",String(b.dataset.sort===firmSort));
 document.getElementById("firmSort").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   firmSort = b.dataset.sort;
+  try { localStorage.setItem("map.firmOrder",firmSort); }catch{}
   [...e.currentTarget.children].forEach(x => x.setAttribute("aria-pressed", x === b));
   refreshPanel();
 });
@@ -9573,10 +9719,12 @@ function refreshActiveFilters(){
     if (ownerOnly) add("Owners/officers", "owner");
     // Distinct advisors, not pins -- an advisor filed at two offices is two
     // pins, and two numbers labelled the same thing must not disagree.
+    let distinctCount;
     const distinct = () => {
+      if(distinctCount)return distinctCount;
       const ids = new Set();
       for (const f of ALL) if (passesFilters(f.properties)) ids.add(f.properties.id);
-      return ids.size.toLocaleString();
+      return distinctCount=ids.size.toLocaleString();
     };
     if (contactableOnly) add(`Email/phone · ${distinct()}`, "contactable");
     if (assetsOnly) add(`EIC assets: ${AssetProductFilters.label([...assetProducts])} (${distinct()})`, "assets");
@@ -9584,9 +9732,7 @@ function refreshActiveFilters(){
       // Distinct advisors, not pins. Counting rows here reported 35 against an
       // Advisors KPI of 33, because an advisor filed at two offices is two
       // pins; two numbers labelled the same thing must not disagree.
-      const ids = new Set();
-      for (const f of ALL) if (passesFilters(f.properties)) ids.add(f.properties.id);
-      add(`Ranked · ${ids.size.toLocaleString()}`, "ranked");
+      add(`Ranked · ${distinct()}`, "ranked");
     }
   }
   if (excludedFirms.size)
@@ -9596,6 +9742,8 @@ function refreshActiveFilters(){
   for (const node of document.querySelectorAll("[data-filter-count]")){
     const n=tally[node.dataset.filterCount]; node.textContent=n?" ("+n+")":"";
   }
+  const advanced=items.filter(i=>!["firms","advisor","lasso","list","list-selected","excluded"].includes(i.key)).length;
+  document.getElementById("advancedCount").textContent=advanced?" ("+advanced+")":"";
   const wrap = document.getElementById("activeFilters");
   wrap.innerHTML = items.length
     ? items.map(item => `<button class="filter-chip" data-clear-filter="${item.key}">${esc(item.label)}</button>`).join("")
@@ -10796,6 +10944,8 @@ locationBody.addEventListener("click",async event=>{
     const p=detailsCurrent.feature.properties;
     return openMapListAction({name:p.n,items:[{crd:String(p.id),name:p.n}]});
   }
+});
+document.addEventListener("click",async event=>{
   const copy=event.target.closest(".desk-copy");
   if (!copy) return;
   const value=copy.parentElement.querySelector("[data-copy-value]").textContent.trim();

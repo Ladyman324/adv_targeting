@@ -1615,3 +1615,14 @@
 .batch-menu[open]>summary,.batch-menu>summary:hover{color:var(--accent)}
 .batch-menu>button{position:absolute;right:2px;top:100%;width:max-content;min-height:44px;background:var(--panel,#18222b);border:1px solid var(--hair);color:var(--ink);font:500 13px system-ui;border-radius:8px;padding:8px 14px;box-shadow:0 4px 12px #0005;cursor:pointer}
 .batch-menu>button:hover{color:var(--accent)}
+
+.recipient-summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.recipient-summary button:is(.ready,.hold){font:600 12px system-ui;border:1px solid var(--hair);border-radius:7px;padding:6px 9px;color:var(--accent);background:color-mix(in srgb,currentColor 8%,transparent);cursor:pointer}
+.recipient-summary button.hold{color:var(--warn,#ffc674)}
+.recipient-summary button:hover{border-color:currentColor}
+.recipient-summary .paper-counts{min-height:30px;color:var(--ink)}
+.recipient-group input{width:100%;background:var(--panel-2);color:var(--ink);padding:9px;border:1px solid var(--hair);border-radius:7px}
+.recipient-group li{overflow-wrap:anywhere;font:13px/1.45 system-ui}
+.field-app .recipient-summary button{min-height:44px}
+.eh .eh-tools input:focus-visible,.recipient-summary button:focus-visible,.campaign-inbox button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-height:800px){.mail-desktop .mail-paper{min-height:320px}.mail-desktop .mail-paper .email-rich-editor{min-height:140px}.eh-open{padding-block:9px}}
