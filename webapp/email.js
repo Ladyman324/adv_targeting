@@ -1103,7 +1103,6 @@
   }
 
   function scheduleRecipientReview(setup){
-    const panel=setup.querySelector("#emailPreparationReview");
     const action=setup.querySelector("#emailCreateButton");
     let timer, sequence=0;
     const schedule=event=>{
@@ -1117,17 +1116,28 @@
       const id=++sequence;
 
       timer=setTimeout(async()=>{
-        if(!setup.isConnected||shell().hidden||preparationBusy||preparationReview||action.disabled)return;
-        if([...setup.querySelectorAll("[data-field],#customDays")].some(x=>!x.checkValidity()||(x.required&&!x.value.trim())))return;
+        if(!setup.isConnected||shell().hidden||preparationBusy||preparationReview)return;
+        const incomplete=[...setup.querySelectorAll("[data-field],#customDays")].some(x=>!x.checkValidity()||(x.required&&!x.value.trim()));
         const inputs=preparationInputs();
-        if(!inputs.recipients.length)return;
+        if(!inputs.recipients.length){
+          paintPlatformCounts({eligible:[],blocked:savedListExclusions});
+          return;
+        }
+        if(action.disabled)return;
+        if(incomplete&&!inputs.materialFamilyIds.length&&!inputs.attachmentIds.length)return;
         const current=()=>id===sequence&&setup.isConnected&&!shell().hidden&&!preparationBusy&&!preparationReview&&
           JSON.stringify(inputs)===JSON.stringify(preparationInputs());
         try{
           const review=await checkPreparation(inputs);
-          if(current())showPreparationReview(review,setup.dataset.waitCurrent==="true",true);
+          if(!current())return;
+          if(incomplete)paintPlatformCounts(review);
+          else showPreparationReview(review,setup.dataset.waitCurrent==="true",true);
         }catch(error){
-          if(current())notice("Couldn’t verify recipients. Select Review recipients to retry. "+error.message,true);
+          if(current()){
+            const summary=setup.querySelector(".platform-summary");
+            if(summary)summary.textContent="Counts unavailable. Review recipients to retry.";
+            notice("Couldn’t verify recipients. Select Review recipients to retry. "+error.message,true);
+          }
         }
       },400);
     };
@@ -1317,7 +1327,9 @@
     };
     inputs.forEach(el=>el.addEventListener("input",refresh));
     subject.patternValue=()=>pattern;
-    if(!document.body.classList.contains("field-app")){
+    if(document.body.classList.contains("field-app")){
+      if(catalog.signatureHtml)host.insertAdjacentHTML("beforeend",'<div class="mail-signature">'+catalog.signatureHtml+'</div>');
+    }else{
       host.querySelectorAll(":scope > p:not(.email-fine)").forEach(line=>line.remove());
       mailPaper(host,catalog.connection.mailbox,(sourceList?.name||"Selected recipients")+" ("+(keptRecipients().length+savedListExclusions.length)+" selected)","sharedSubject","sharedBody",[],catalog.signatureHtml||"");
       if(host.closest(".mail-desktop"))host.closest(".mail-desktop").dispatchEvent(new Event("refresh-files"));
@@ -1343,7 +1355,10 @@
     const eligible = inputs.recipients.filter((row) => !ids.has(String(row.contactId || row.crd || "")));
     const preview = eligible.length && inputs.materialFamilyIds.length
       ? await api("preview_materials", { recipients: eligible, materialFamilyIds: inputs.materialFamilyIds }) : null;
-    return { key: JSON.stringify(inputs), selected: inputs.recipients.length + savedListExclusions.length,
+    // Standalone PDFs need routing for display only. Keep them out of variant signatures.
+    const standaloneRows=!preview&&eligible.length&&inputs.attachmentIds?.length
+      ? (await api("preview_materials",{recipients:eligible,materialFamilyIds:[]})).rows : null;
+    return { key: JSON.stringify(inputs), standaloneRows, selected: inputs.recipients.length + savedListExclusions.length,
       blocked: [...savedListExclusions, ...blocked], eligible, preview };
   }
 
@@ -1360,6 +1375,7 @@
 
   function showPreparationReview(review, newerOnly = false, automatic = false) {
     preparationReview = review;
+    paintPlatformCounts(review);
     const panel = document.getElementById("emailPreparationReview");
     const { held, ready } = preparationSelection(review, newerOnly);
     const older = (review.preview?.rows || []).filter((row) => !row.unavailable.length
@@ -1536,14 +1552,73 @@
       const details=selected ? selected.flatMap(item=>[item.name+" · "+attachmentStatusLabels[item.status],
         ...item.documents.map(d=>attachmentVersion(d,platform)),...missingRoutes(item.unavailable)])
         : missingRoutes(unavailable);
-      const description=[channelLabel(platform)+" · "+attachmentStatusLabels[status],...details,
-        ...documents.map(d=>attachmentVersion(d,platform))].join("\n");
+      details.push(...documents.map(d=>attachmentVersion(d,platform)));
+      const description=[channelLabel(platform)+" · "+attachmentStatusLabels[status],...details].join("\n");
       return `<button type="button" class="email-attachment-chip" data-status="${status}" title="${esc(description)}"
-        aria-haspopup="dialog" aria-label="${esc(description)}">${statusIcon(status)}${selected?platformLabels[i]:""}</button>`;
+        ${selected?`data-platform="${platform}" data-default-status="${status}" data-editions="${esc(details.join("\n"))}" data-fixed="${esc(documents.map(d=>attachmentVersion(d,platform)).join("\n"))}"`:""}
+        aria-haspopup="dialog" aria-label="${esc(description)}">${statusIcon(status)}${selected?platformLabels[i]+'<span class="platform-count">…</span>':""}</button>`;
     }).join("")}</div>`;
   }
   function missingRoutes(routes){
     return (routes||[]).map(route=>"No approved version"+(route?" for "+route.toUpperCase():""));
+  }
+
+  // Keep the actual route rows on their buttons, outside the batch payload.
+  const platformRecipients=new WeakMap();
+  const editionGroups=["current","older","unavailable"];
+  const countLabels={current:"current",older:"older",unavailable:"unavailable"};
+  function paintPlatformCounts(review){
+    const host=document.getElementById("emailTemplateReadiness");
+    if(!host||host.hidden)return;
+    const summary=host.querySelector(".platform-summary");
+    if(!summary)return;
+    const rows=review.preview?.rows||review.standaloneRows||[];
+    if(rows.length!==review.eligible.length||rows.some(row=>!attachmentPlatforms.includes(row.channel))){
+      summary.textContent="Platform counts unavailable. Review recipients below.";
+      return;
+    }
+    const totals={current:0,older:0,unavailable:0};
+    const grouped=new Map(attachmentPlatforms.map(p=>[p,{current:[],older:[],unavailable:[]}]));
+    const legacyOlder=host.dataset.legacyOlder==="true";
+    for(const row of rows){
+      const status=row.unavailable.length?"unavailable":olderEdition(row)||legacyOlder?"older":"current";
+      grouped.get(row.channel)[status].push(row);
+      totals[status]++;
+    }
+    for(const button of host.querySelectorAll(".email-attachment-chip")){
+      const platform=button.dataset.platform;
+      const groups=grouped.get(platform);
+      const active=editionGroups.filter(status=>groups[status].length);
+      const count=active.reduce((sum,status)=>sum+groups[status].length,0);
+      const status=active.length>1?"partial":active[0]||button.dataset.defaultStatus;
+      const description=active.map(key=>groups[key].length+" "+countLabels[key]).join(" · ")||"No selected recipients";
+      button.dataset.status=status;
+      button.classList.toggle("no-recipients",!count);
+      button.querySelector("svg").outerHTML=statusIcon(status);
+      button.querySelector(".platform-count").textContent=count;
+      const editions=count?[...new Set(active.flatMap(key=>groups[key].flatMap(row=>
+        row.documents.map(doc=>attachmentVersion(doc,platform)))))].join("\n"):button.dataset.editions;
+      button.title=[channelLabel(platform)+" · "+description,editions,count?button.dataset.fixed:""].filter(Boolean).join("\n");
+      button.setAttribute("aria-label",button.title);
+      platformRecipients.set(button,groups);
+    }
+    summary.textContent=editionGroups.map(key=>totals[key]+" "+countLabels[key])
+      .concat(review.blocked.length?[review.blocked.length+" excluded"]:[]).join(" · ");
+  }
+
+  function recipientBreakdown(groups){
+    if(!groups)return "";
+    return editionGroups.map(key=>{
+      const rows=groups[key];
+      if(!rows.length)return "";
+      return `<section data-status="${key}"><h4>${attachmentStatusLabels[key]} · ${rows.length}</h4>
+        <ul>${rows.map(row=>{
+          const notes=[...row.documents.map(doc=>attachmentVersion(doc,row.channel)),
+            ...row.unavailable.map(item=>item.reason||"No approved version")];
+          return `<li><strong>${esc(row.name||row.email)}</strong>${row.name?`<small>${esc(row.email)}</small>`:""}
+            ${notes.map(text=>`<small>${esc(text)}</small>`).join("")}</li>`;
+        }).join("")}</ul></section>`;
+    }).join("");
   }
 
   function showEdition(event){
@@ -1552,10 +1627,14 @@
     const dialog=document.createElement("dialog");
     dialog.className="edition-popover";
     dialog.setAttribute("aria-labelledby","editionHeading");
-    const [heading,...lines]=button.title.split("\n");
+    const groups=platformRecipients.get(button);
+    const [heading,...details]=button.title.split("\n");
+    const lines=groups&&!button.classList.contains("no-recipients")
+      ? button.dataset.fixed.split("\n").filter(Boolean) : details;
     const family=button.closest(".email-material-row")?.querySelector("label b")?.textContent;
     dialog.innerHTML=`<header><strong id="editionHeading">${esc(heading)}</strong><button type="button">Done</button></header>
       ${family?"<b>"+esc(family)+"</b>":""}${lines.map(line=>"<p>"+esc(line)+"</p>").join("")}`;
+    if(groups)dialog.insertAdjacentHTML("beforeend",recipientBreakdown(groups));
     dialog.querySelector("button").onclick=()=>dialog.close();
     dialog.onclose=()=>dialog.remove();
     dialog.onclick=e=>{if(e.target===dialog){
@@ -1606,7 +1685,9 @@
     };
     const open = host.querySelector("details")?.open;
     host.hidden = false;
+    host.dataset.legacyOlder=String(legacy.some(doc=>materialStatus(doc)==="stale"));
     host.innerHTML = attachmentChips(byPlatform)
+      + '<div class="platform-summary" role="status">Checking recipients…</div>'
       + `<details class="paper-versions"${open ? " open" : ""}><summary>Selected attachment versions and dates</summary>
         ${attachmentPlatforms.map((platform) => `<div class="email-attachment-edition">
           <b>${esc(channelLabel(platform))}</b><ul>
@@ -3738,7 +3819,12 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
   let workspace={};
   function messageWorkspace(b,m,locked,listScroll){
     const root=document.getElementById("emailBody"), grid=root.querySelector(".email-grid");
-    if(locked || !grid || document.body.classList.contains("field-app")) return;
+    if(locked || !grid) return;
+    if(document.body.classList.contains("field-app")){
+      if(!b.parentBatchId && m.signatureHtml)grid.querySelector(".email-individual").insertAdjacentHTML("beforeend",
+        '<div class="mail-signature">'+previewWithImages(m.signatureHtml,m.inlineImages,b.templateId,b.id,m.id)+'</div>');
+      return;
+    }
     if(workspace.id!==b.id) workspace={id:b.id,stage:1,query:"",edited:false};
     grid.dataset.stage=workspace.stage;
     grid.insertAdjacentHTML("beforebegin",stages(workspace.stage,true));
@@ -4457,12 +4543,25 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
   }
 
   // The history directory reads saved snapshots. Only the existing batch flow can retry or send.
+  function historyAction(b) {
+    const sent=Number(b.sentCount)||0;
+    if (!sent && ["editing","invalid"].includes(b.status) && !b.mode && !b.approvedUtc) return "Discard batch";
+    if (!sent && ["scheduled","schedule_held"].includes(b.status)) return "Cancel and discard";
+    if (["paused","sending","drafting"].includes(b.status) && sent<Number(b.recipientCount)) return "Cancel remaining recipients";
+    return "";
+  }
+  function batchMenu(b) {
+    const label=historyAction(b);
+    if(!label)return "";
+    return `<details class="batch-menu"><summary aria-label="Batch options for ${esc(b.name||b.sourceListName||"email batch")}">⋯</summary>
+      <button type="button" data-email="history-discard" data-id="${esc(b.id)}">${label}</button></details>`;
+  }
   function historyStatus(b) {
     const sent=Number(b.sentCount)||0, total=Number(b.recipientCount)||0;
     const stopped=sent>0 && sent<total && ["completed","partial_failure","canceled"].includes(b.status);
     if (stopped) return ["Partially sent","attention"];
     if (b.status==="completed" && total>0 && sent===total) return ["Fully sent","sent"];
-    if (b.status==="canceled" && !sent && !b.approvedUtc && !b.mode) return ["Discarded","discarded"];
+    if (b.status==="canceled" && !sent && (b.discardedUtc || (!b.approvedUtc && !b.mode))) return ["Discarded","discarded"];
     return ({
       editing:["Draft","draft"],invalid:["Needs review","attention"],drafts_ready:["Outlook drafts","draft"],
       canceled:["Canceled","stopped"],scheduled:["Scheduled","scheduled"],sending:["Sending","active"],
@@ -4522,7 +4621,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
           <small>${!sent && ["draft","scheduled","discarded"].includes(tone)?total+" recipients":sent+" of "+total+(["completed","partial_failure"].includes(b.status)?" sent":" submitted")}${b.hardBounceCount?" · "+Number(b.hardBounceCount)+" hard bounce"+(b.hardBounceCount===1?"":"s"):""}</small>
           ${sent && sent<total?`<progress value="${sent}" max="${total}"></progress>`:""}</span>
         <time title="Created">${esc(historyDate(b.createdUtc))}</time><span class="eh-arrow">›</span></button>
-        <div class="eh-inspect" hidden></div></article>`;
+        <div class="eh-inspect" hidden></div>${batchMenu(b)}</article>`;
     }
     function draw(){
       const f=historyFilter, query=f.query.toLowerCase().trim();
@@ -4535,7 +4634,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       function matches(b,k){
         const tone=historyStatus(b)[1];
         if(k==="all") return tone!=="discarded";
-        if(k==="due") return !!dueFor(b) && dueFor(b)<=Date.now();
+        if(k==="due") return tone!=="discarded" && !!dueFor(b) && dueFor(b)<=Date.now();
         if(k==="follow") return tone!=="discarded" && !!(b.parentBatchId||b.followUpBatchId||b.followUpDays||b.followUpSentUtc);
         if(k==="attention") return tone==="attention" || Number(b.hardBounceCount)>0;
         return tone===k || (k==="draft" && b.status==="invalid");
@@ -4623,7 +4722,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       <button type="button" class="eh-primary" data-email="open-batch" data-id="${esc(b.id)}">${discard?"Continue draft":DONE.includes(b.status)?"Open batch":"Manage batch"}</button>
       ${DONE.includes(b.status) && (count("review")+count("remaining")+count("failed")+count("draft"))?'<button type="button" data-check>Check status &amp; retry</button>':""}
       ${canFollow||b.followUpBatchId||b.parentBatchId?`<button type="button" data-email="follow-up-open" data-id="${esc(b.parentBatchId||b.id)}">${b.followUpBatchId||b.parentBatchId?"Follow-up options":"Follow up with non-responders"}</button>`:""}
-      ${discard?`<button type="button" data-email="history-discard" data-id="${esc(b.id)}">Discard draft</button>`:""}
+
       </div><p class="eh-guidance">${esc(guidance)}</p>
       <div class="eh-breakdown">${Object.keys(groups).filter(k=>k!=="all" && count(k)).map(k=>
         `<button type="button" class="eh-state ${k}" data-group="${k}">${count(k)} ${groups[k]}</button>`).join("")}</div>
@@ -4655,7 +4754,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       node.innerHTML=`<p>${esc(m.subject||"No saved subject")}</p>
         <small>${m.sentUtc?"Sent "+esc(shortEasternDateTime(new Date(m.sentUtc)))+" · ":""}Attachments · ${esc(docs(m)||"None recorded")}</small>
         <p class="eh-guidance">${esc([m.failureMessage,m.retryEligibility?.reason].filter(Boolean).join(" "))}</p>
-        <div class="eh-text">${esc(m.bodyText||"Saved text unavailable.")}</div>`;
+        <div class="eh-text email-rendered">${m.bodyHtml?previewWithImages(m.bodyHtml,m.inlineImages,b.templateId,b.id,m.id):esc(m.bodyText||"Saved text unavailable.").replace(/\n/g,"<br>")}${!b.parentBatchId&&m.signatureHtml?previewWithImages(m.signatureHtml,m.inlineImages,b.templateId,b.id,m.id):""}</div>`;
     },true);
     panel.querySelector(".eh-breakdown").onclick=e=>{
       const group=e.target.closest("[data-group]");
@@ -4687,7 +4786,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     const field = target.hasAttribute("data-field-email-history");
     const byId = new Map(historyBatches.map((b) => [b.id, b]));
     const discardedOnly = target.dataset.fieldEmailHistory === "discarded";
-    const visible = historyBatches.filter(b => discardedOnly ? b.status === "canceled" : historyShowDiscarded || b.status !== "canceled");
+    const visible = historyBatches.filter(b => discardedOnly ? historyStatus(b)[1]==="discarded" : historyShowDiscarded || historyStatus(b)[1]!=="discarded");
     const children = new Map();
     for (const b of visible) if (b.parentBatchId && byId.has(b.parentBatchId)) {
       const group = children.get(b.parentBatchId) || [];
@@ -4829,6 +4928,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     if (["dom-toggle", "dom-open", "dom-all", "dom-none", "person-toggle"].includes(action)) {
       const tplEl = document.getElementById("emailTemplate");
       const keepTemplate = tplEl ? tplEl.value : "";
+      const currentOnly=document.querySelector(".mail-compose")?.dataset.waitCurrent;
       const keepDocs = [...document.querySelectorAll("#emailDocs input:checked")].map((x) => x.value);
       const keepFamilies = [...document.querySelectorAll(".email-family:checked")].map((x) => x.value);
       const keepCopy = document.getElementById("ccColleague")?.value;
@@ -4867,6 +4967,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       const sharedNodes=["emailSetupPreview","senderFields"].map(id=>document.getElementById(id));
       const custom=document.getElementById("customDays")?.value;
       setupView();
+      if(currentOnly)document.querySelector(".mail-compose").dataset.waitCurrent=currentOnly;
       if (scroller) scroller.scrollTop = wasAt;
       const tplBack = document.getElementById("emailTemplate");
       if (tplBack && keepTemplate) {
@@ -5269,17 +5370,28 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       return;
     }
     if (action === "history-discard") {
-      const batch = historyBatches.find((b) => b.id === button.dataset.id);
-      if (!batch || !["editing", "invalid"].includes(batch.status) || batch.mode) return;
-      if (!confirm(`Discard the unapproved draft batch "${batch.name || "Email batch"}"? Nothing will be sent. The record remains under Show discarded.`)) return;
+      const fieldRow=button.closest("#fieldHistoryEvents");
+      const batch = fieldRow ? fieldRow.batchRows?.get(button.dataset.id) : historyBatches.find(b=>b.id===button.dataset.id);
+      if(!batch || !historyAction(batch))return;
+      const schedule=["scheduled","schedule_held"].includes(batch.status);
+      const draft=["editing","invalid"].includes(batch.status);
+      button.closest("details.batch-menu")?.removeAttribute("open");
+      const warning=draft||schedule?"Nothing will be sent. You can still inspect this batch under Discarded.":
+        "Submitted emails cannot be recalled. Outlook drafts may still exist. Check Drafts and Sent Items before sending separately.";
+      const name=batch.name||batch.sourceListName||"Email batch";
+      const question=draft?'Discard batch "'+name+'"?':schedule?'Cancel and discard "'+name+'"?':'Cancel remaining recipients for "'+name+'"?';
+      if(!confirm(question+" "+warning))return;
       button.disabled = true;
       const fieldHistory = button.closest("[data-field-email-history]");
       try {
-        await api("discard_draft", { batchId: batch.id });
+        if(draft)await api("discard_draft", { batchId: batch.id });
+        else await api("cancel",{batchId:batch.id,discardScheduled:schedule});
         batchPreviewCache.delete(batch.id);
+        if(fieldRow)return fieldRow.refreshBatches();
         await (fieldHistory ? loadFieldHistory(fieldHistory) : openHistory());
       } catch (e) {
         button.disabled = false;
+        if(fieldRow)return alert(e.message);
         if (fieldHistory) {
           const status = document.createElement("p");
           status.className = "email-error";
@@ -5720,6 +5832,7 @@ They stay on your call list and keep their history — this only takes them out 
     const openOther = document.querySelector(".email-other[open]");
     if (openOther && !openOther.contains(event.target)) openOther.open = false;
 
+    for(const menu of document.querySelectorAll(".batch-menu[open]"))if(!menu.contains(event.target))menu.open=false;
     const direct = event.target.closest("[data-email]");
     if (direct) {
       /* preventDefault CANCELS A CHECKBOX.
@@ -6095,7 +6208,7 @@ They stay on your call list and keep their history — this only takes them out 
     document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
   }
   setTimeout(installNotifications,0);
-  global.EmailComposer = { open, openHistory, loadFieldHistory, openAdmin, openFollowUp, openMailboxConnection,
+  global.EmailComposer = { batchMenu, open, openHistory, loadFieldHistory, openAdmin, openFollowUp, openMailboxConnection,
                            openBatch: (id) => openBatchById(id, true), isAdmin, loadSettingsData,
                            internalRecipients, documents, mountSignatureSettings };
   global.DirectSendOps = { accept: acceptDirect, watch: watchDirect,

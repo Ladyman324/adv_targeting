@@ -56,7 +56,7 @@ const materialAvailability = require("../api/shared/email-materials")
           {id:"a",batchId:"a",group:"Due",batchName:"Reminder",reasonLabel:"Follow-up due"},
           {id:"b",batchId:"b",group:"Ready",batchName:"Ready list",reasonLabel:"Two ready"}]}});
         if (op === "notification_preference") return route.fulfill({json:{ok:true}});
-        if (op === "catalog") return route.fulfill({ json: { templates: [template], documents, materialAvailability,
+        if (op === "catalog") return route.fulfill({ json: { signatureHtml:"<strong>Sample sender</strong>",templates: [template], documents, materialAvailability,
           connection: { connected: true, mailbox: "rep@example.test", profile: {} }, limits: {}, policy: {}, isAdmin: true } });
         if (op === "daily_caps") return route.fulfill({ json: {
           defaultLimit: 50, maxLimit: 300, defaultIntervalSeconds: 10, maxIntervalSeconds: 300,
@@ -71,7 +71,7 @@ const materialAvailability = require("../api/shared/email-materials")
           return route.fulfill({ json: { checkedCount: 9, eligibleCount: 9, excluded: [] } });
         if (op === "preview_materials") {
           const rows = input.recipients.map((r, i) => ({
-            contactId: r.contactId, email: r.email, name: r.name, channel: "generic", signature: "material-" + i,
+            contactId: r.contactId, email: r.email, name: r.name, channel: ["rj","rj","rj","ubs","mswm","rj"][i]||"generic", signature: "material-" + i,
             documents: i < missing ? [] : [{ ...doc, periodKey: i === missing ? "2026-Q1" : "2026-Q2" }],
             unavailable: i < missing ? [{ familyId: "commentary", reason: "Commentary is unavailable for this platform." }] : [],
             older: i === missing,
@@ -80,7 +80,7 @@ const materialAvailability = require("../api/shared/email-materials")
         }
         if (op === "create_batch") {
           const messages = input.recipients.map((r, i) => ({ id: String(i), recipientName: r.name,
-            recipientEmail: r.email, subject: "Visit Nashville", bodyText: "Hello in Nashville", bodyHtml: "<p>Hello</p>",
+            recipientEmail: r.email, subject: "Visit Nashville", bodyText: "Hello in Nashville", bodyHtml: "<p>Hello</p>", signatureHtml:"<strong>Saved sender</strong>",
             state: "editing", reviewed: true, attachments: [], validation: { errors: [], warnings: [] } }));
           batch = { batch: { id: "test-batch", name: "Preview", status: "editing",
             recipientCount: messages.length, externalCount: messages.length, commonSubject: "Example",
@@ -134,7 +134,25 @@ const materialAvailability = require("../api/shared/email-materials")
       const reviewButton = page.getByRole("button", { name: "Review recipients" });
       await pick();
       await reviewButton.click();
-      assert.equal(calls.some(c=>c.op==="check_recipients"),false);
+      await page.locator(".platform-summary").getByText(/4 current · 1 older · 4 unavailable · 1 excluded/).waitFor();
+      assert.equal(await review.isVisible(),false);
+      assert.deepEqual(await page.locator(".platform-count").allTextContents(),["3","0","1","4","1"]);
+      const mixed=page.locator('.email-attachment-chip[data-platform="rj"]');
+      assert.equal(await mixed.getAttribute("data-status"),"partial");
+      await mixed.click();
+      const breakdown=page.locator(".edition-popover");
+      await breakdown.getByText("Unavailable · 3",{exact:true}).waitFor();
+      await breakdown.getByText("Current · 1",{exact:true}).waitFor();
+      assert.equal(await breakdown.locator("li").count(),4);
+      await breakdown.getByText("Advisor 6",{exact:true}).waitFor();
+      await breakdown.getByRole("button",{name:"Done"}).click();
+      const changeDomain=()=>page.locator('[data-email="dom-toggle"][data-domain="7.example.test"]').evaluate(el=>el.click());
+      await page.locator(".mail-signature:visible").getByText("Sample sender").first().waitFor();
+      await changeDomain();
+      await page.locator(".platform-summary").getByText(/3 current · 1 older · 4 unavailable/).waitFor();
+      assert.deepEqual(await page.locator(".platform-count").allTextContents(),["2","0","1","4","1"]);
+      await changeDomain();
+      await page.locator(".platform-summary").getByText(/4 current · 1 older · 4 unavailable/).waitFor();
       await page.locator("[data-field=city]").fill("Nashville");
       assert.equal(await page.locator("#sharedSubject").inputValue(),"Visit Nashville");
       assert.match(await page.locator("#sharedBodyEditor").innerText(),/Nashville/);
@@ -157,7 +175,7 @@ const materialAvailability = require("../api/shared/email-materials")
       for(const status of [chips.nth(2),matrix.locator(".email-attachment-chip").nth(2)]){
         await status.click();
         const dialog=page.getByRole("dialog",{name:/Morgan Stanley/});
-        await dialog.getByText(/2026-Q1/).waitFor();
+        await dialog.getByText(/2026-Q1/).first().waitFor();
         await dialog.getByRole("button",{name:"Done"}).click();
       }
       assert.equal(await matrix.locator("input").isChecked(),selected);
@@ -192,6 +210,7 @@ const materialAvailability = require("../api/shared/email-materials")
         assert.equal(created.waitForCurrent,true);
         assert.equal(created.held.length,5);
         assert.equal(created.recipients.length,4);
+        await page.locator(".email-individual .mail-signature").getByText("Saved sender").waitFor();
         await page.locator("#emailOneBodyEditor").evaluate(el=>el.style.minHeight="1600px");
         await sticky(".email-pager");
         const pager=page.locator(".email-pager");
@@ -243,6 +262,7 @@ const materialAvailability = require("../api/shared/email-materials")
       // A change to attachments invalidates the selection while keeping the user's choices.
       const material = page.locator(".email-family");
       await material.uncheck();
+      assert.equal(await page.locator(".platform-count").count(),0);
       await review.waitFor({ state: "hidden" });
       await material.check();
       missing = 4;
@@ -250,6 +270,7 @@ const materialAvailability = require("../api/shared/email-materials")
       await review.getByLabel(/Include 1 recipient with older/).check();
       await review.getByRole("button", { name: /Personalize 5 emails/ }).click();
       await page.getByText("4 waiting for materials.",{exact:false}).waitFor();
+      await page.locator(".email-individual .mail-signature").getByText("Saved sender").waitFor();
       const writeOps = calls.filter((item) => ["save_list", "create_batch"].includes(item.op));
       assert.deepEqual(writeOps.map((item) => item.op), ["create_batch"]);
       assert.equal(writeOps[0].input.fieldValues.city,"Nashville");

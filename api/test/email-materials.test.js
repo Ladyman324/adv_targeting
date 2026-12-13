@@ -274,6 +274,7 @@ test("material preflight identifies mixed periods and missing platform variants"
   assert.equal(result.olderCount, 1);
   assert.equal(result.unavailableCount, 1);
   assert.equal(result.rows[1].older, true);
+  assert.equal(result.rows[2].channel, "rj");
   assert.equal(result.rows[2].unavailable[0].familyId, "commentary");
   const single = await svc.previewMaterials({ id: "u" }, { recipients: [
     { crd: "2", name: "UBS", email: "two@ubs.com" }

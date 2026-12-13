@@ -310,7 +310,7 @@
         const value = key ? book[key] : sum;
         if (!(value > 0)) return '<td class="ca-assets-empty">—</td>';
         return `<td>${total ? `<button type="button" class="ca-assets-total-hint" data-card-icon-label
-          aria-label="${amount(value)} · ${escape(detail)}" title="${escape(detail)}">${amount(value)} <span aria-hidden="true">ⓘ</span></button>` : amount(value)}</td>`;
+          aria-label="${amount(value)} · ${escape(detail)}" title="${escape(detail)}">${amount(value)}</button>` : amount(value)}</td>`;
       }).join("")}</tr>`;
     return `<table class="ca-assets ca-assets-inline" aria-label="EIC assets">
       <thead><tr><th scope="col">EIC Assets</th>${columns.map(row =>

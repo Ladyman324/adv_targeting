@@ -1585,3 +1585,33 @@
 .field-app .field-recipient>small{display:flex;align-items:center;max-width:100%}
 .field-app [data-field-email] .email-jump{flex:none}
 .field-app [data-field-email] .email-jump ol{max-height:38dvh;overflow:auto}
+
+/* Recipient totals belong only to the combined template indicators. */
+.mail-compose #emailTemplateReadiness .email-attachment-chip{
+  display:grid;grid-template-columns:auto auto;justify-content:center;align-content:center;
+  gap:2px 3px;min-height:46px;font-variant-numeric:tabular-nums
+}
+.mail-compose #emailTemplateReadiness .email-attachment-chip.no-recipients{color:var(--muted)}
+.platform-count{grid-column:1/-1;font:600 14px/1.2 system-ui;font-variant-numeric:tabular-nums}
+.platform-summary{text-align:center;font:12px/1.5 system-ui;color:var(--ink);margin-top:4px}
+.field-app .platform-summary{font-size:11px}
+.edition-popover header{position:sticky;top:-12px;background:var(--panel);z-index:1}
+.edition-popover h4{font:600 13px system-ui;color:var(--accent);margin:14px 0 3px}
+.edition-popover ul{list-style:none;padding:0;margin:0}
+.edition-popover li{padding:8px 0;border-top:1px solid var(--hair)}
+.edition-popover li small{display:block;font-size:12px;color:var(--muted)}
+.edition-popover [data-status=older] h4{color:var(--muted)}
+.edition-popover [data-status=unavailable] h4{color:var(--warn)}
+
+.eh-people .eh-text.email-rendered{color:#20252a;white-space:normal;min-height:0;overflow:auto;border-radius:8px}
+.mail-signature{flex-shrink:0}
+.field-app .mail-signature:not(:empty){margin-top:8px;border-radius:8px}
+.eh-row,.field-batch-row{position:relative}
+.eh-row:has(>.batch-menu)>.eh-open,.field-batch-row:has(>.batch-menu)>.field-history-batch{padding-right:46px}
+.batch-menu{position:absolute;right:0;top:7px;z-index:1}
+.batch-menu[open]{z-index:3}
+.batch-menu>summary{display:grid;place-items:center;list-style:none;width:40px;height:40px;color:var(--muted);cursor:pointer;font:600 20px system-ui}
+.batch-menu>summary::-webkit-details-marker{display:none}
+.batch-menu[open]>summary,.batch-menu>summary:hover{color:var(--accent)}
+.batch-menu>button{position:absolute;right:2px;top:100%;width:max-content;min-height:44px;background:var(--panel,#18222b);border:1px solid var(--hair);color:var(--ink);font:500 13px system-ui;border-radius:8px;padding:8px 14px;box-shadow:0 4px 12px #0005;cursor:pointer}
+.batch-menu>button:hover{color:var(--accent)}

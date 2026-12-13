@@ -668,6 +668,7 @@ function creationFixture({ conflict = false, failMessage = false } = {}) {
       if (failMessage) throw Object.assign(new Error("write failed"), { statusCode: 503 });
       messages.get(id).push({ ...row, state: "editing", etag: "m1" });
     },
+    patchMessage: async (_u,id,mid,patch)=>Object.assign(messages.get(id).find(m=>m.id===mid),patch),
     patchBatch: async (_u, id, patch, etag) => {
       calls.push(["patch_batch", id, { ...patch }, etag]);
       if (conflict && id === "B1" && patch.followUpBatchId)
@@ -846,6 +847,20 @@ test("discarding an unapproved follow-up preserves the original and allows a rep
   const next = await f.svc.createFollowUp(WHO, { batchId: "B1", text: "Replacement." });
   assert.notEqual(next.batch.id, first.batch.id);
   assert.equal(next.batch.status, "editing");
+});
+
+test("scheduled discard only hides untouched scheduled messages", async () => {
+  const f=creationFixture();
+  const batch=f.batches.get("B1");
+  Object.assign(batch,{status:"scheduled",sentCount:0,followUpDays:14});
+  const cancel=()=>f.svc.control(WHO,{batchId:"B1",action:"cancel",discardScheduled:true});
+  await assert.rejects(cancel,/activity changed/);
+  const message=f.messages.get("B1")[0];
+  Object.assign(message,{state:"scheduled_pending",graphMessageId:"",submittedUtc:"",sentUtc:""});
+  await cancel();
+  assert.ok(f.batches.get("B1").discardedUtc);
+  assert.equal(f.batches.get("B1").followUpDays,0);
+  assert.equal(message.state,"canceled");
 });
 
 test("draft discard refuses approved or Outlook-created follow-ups", async () => {

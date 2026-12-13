@@ -93,6 +93,8 @@ module.exports = async function (context, req) {
               return batches.map(batch => ({
               kind:"email", batchId:batch.id, name:batch.name || batch.sourceListName || "Email batch",
               at:batch.listLastSentUtc || batch.createdUtc, status:batch.status,
+              discarded:!!batch.discardedUtc || (batch.status==="canceled" && !batch.mode && !batch.approvedUtc && !batch.sentCount),
+              unapproved:!batch.mode && !batch.approvedUtc,
               sent:batch.sentCount, recipients:batch.recipientCount, sourceListName:batch.sourceListName,
               followUp: fieldFollowUp(batch, byId),
             })); })

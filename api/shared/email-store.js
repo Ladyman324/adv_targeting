@@ -195,7 +195,7 @@ function batchFromEntity(e) {
     scheduleNotificationReconcileUntilUtc: e.scheduleNotificationReconcileUntilUtc || "",
     scheduleNotificationCompletedUtc: e.scheduleNotificationCompletedUtc || "",
     scheduleNotificationSentUtc: e.scheduleNotificationSentUtc || "",
-    pausedUtc: e.pausedUtc || "", canceledUtc: e.canceledUtc || "",
+    pausedUtc: e.pausedUtc || "", canceledUtc: e.canceledUtc || "", discardedUtc: e.discardedUtc || "",
     createdUtc: e.createdUtc, updatedUtc: e.updatedUtc, etag: e.etag };
 }
 
@@ -257,7 +257,7 @@ async function patchBatch(userId, batchId, patch, etag) {
     "scheduleNotificationId", "scheduleNotificationGraphId", "scheduleNotificationCreatedUtc",
     "scheduleNotificationSubmittedUtc", "scheduleNotificationReconcileUntilUtc",
     "scheduleNotificationCompletedUtc",
-    "scheduleNotificationSentUtc", "pausedUtc", "canceledUtc",
+    "scheduleNotificationSentUtc", "pausedUtc", "canceledUtc", "discardedUtc",
     "parentBatchId", "followUpSentUtc", "followUpBatchId", "recipientRegistryHash",
     "capacityReservationId", "capacityPlanHash", "capacityTimeZone"];
   for (const k of strings) if (k in patch) entity[k] = clean(patch[k], k.includes("Body") ? 50000 : 500);

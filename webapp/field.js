@@ -1440,6 +1440,8 @@ async function openHistoryAdvisor(button) {
 
 function drawFieldHistory() {
   const host = $("fieldHistoryEvents");
+  host.batchRows=new Map();
+  host.refreshBatches=loadFieldActivity;
   const today = new Date();
   today.setHours(0,0,0,0);
   const yesterday = new Date(today);
@@ -1458,12 +1460,12 @@ function drawFieldHistory() {
     const recipients = Number(row.recipients) || 0;
     const delivery = sent > 0 && sent < recipients ? "partial"
       : row.status === "completed" && recipients > 0 && sent >= recipients ? "full" : "";
-    const batchState = fieldBatchStatus[row.status] || "Email batch";
+    const batchState = row.status==="canceled" && !row.discarded ? "Canceled" : fieldBatchStatus[row.status] || "Email batch";
     const followUp = row.followUp;
     const followLabel = followUp?.status === "sent" ? (followUp.count ? "Follow-up sent to " + followUp.count : "Follow-up sent")
       : { review:"Follow-up in review", scheduled:"Follow-up scheduled", canceled:"Follow-up canceled" }[followUp?.status];
     const batchStatus = delivery === "partial" ? "Partially sent" : delivery === "full" ? "Fully sent" : batchState;
-    if (!type || !Number.isFinite(+date) || date < since || (row.status === "canceled" && !fieldHistoryShowDiscarded) ||
+    if (!type || !Number.isFinite(+date) || date < since || (row.discarded && !sent && !fieldHistoryShowDiscarded) ||
         (query && ![row.name,row.sourceListName,followLabel,type,row.note,row.label,row.batchId ? batchStatus : "", row.batchId ? batchState : ""].some(value => String(value || "").toLowerCase().includes(query)))) continue;
     counts.all++;
     counts[row.kind]++;
@@ -1473,7 +1475,9 @@ function drawFieldHistory() {
     if (!groups.has(heading)) groups.set(heading,[]);
     const icon = row.kind === "call" ? FIELD_PHONE_ICON : row.kind === "email" ? FIELD_MAIL_ICON : fieldCalendarIcon;
     if (row.batchId) {
-      groups.get(heading).push(`<li class="lists-row"><button type="button" class="field-history-batch"
+      const batch={...row,id:row.batchId,sentCount:sent,recipientCount:recipients,mode:row.unapproved?"":"approved"};
+      host.batchRows.set(row.batchId,batch);
+      groups.get(heading).push(`<li class="lists-row field-batch-row"><button type="button" class="field-history-batch"
         data-email="open-batch" data-id="${esc(row.batchId)}">
         <span class="field-history-icon is-mail">${icon}</span>
         <span class="field-history-copy"><b>${esc(row.name)}</b>
@@ -1484,7 +1488,7 @@ function drawFieldHistory() {
               ? ` &middot; ${esc(batchState)}` : ""}</small>
             ${followLabel ? `<span class="field-batch-status" data-delivery="${followUp.status === "sent" ? "full" : ""}">${followUp.status === "sent" ? "&#10003; " : ""}${esc(followLabel)}</span>` : ""}
           </span></span>
-        <time datetime="${esc(row.at)}">${esc(stamp)}</time></button></li>`);
+        <time datetime="${esc(row.at)}">${esc(stamp)}</time></button>${window.EmailComposer?.batchMenu?.(batch)||""}</li>`);
       continue;
     }
     const sync = row.status === "needs-review" ? "Needs attention" : row.status === "pending" ? "ACT! sync pending" : "";

@@ -461,6 +461,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.deepEqual(await table.locator("thead th").allTextContents().then(v => v.map(t => t.trim())),
         ["EIC Assets","Individual","Team"]);
       assert.equal(await table.locator("tbody tr").count(),3);
+      assert.ok(!(await table.innerText()).includes("ⓘ"));
       await table.getByRole("button",{name:/\$3\.5M.*2 accounts/}).tap();
       await page.locator(".ca-icon-tip").getByText(/2 accounts across 2 members/).waitFor();
       await page.keyboard.press("Escape");

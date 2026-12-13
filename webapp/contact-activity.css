@@ -499,7 +499,6 @@
 .ca-assets-inline .ca-sum:not(:first-child) > *{border-top:1px solid var(--hair)}
 .ca-assets-inline .ca-sum td:not(.ca-assets-empty){color:var(--accent);font-size:15px}
 .ca-assets-inline .ca-assets-total-hint{padding:0;border:0;background:none;color:inherit;font:inherit;font-weight:650;cursor:pointer}
-.ca-assets-total-hint span{font-size:10px;color:var(--muted)}
 .ca-assets-inline .ca-assets-empty{color:var(--muted)}
 @media (prefers-color-scheme:dark){
   .ca-assets-inline{background:#1a232b; color:#fff; --muted:#8fa1ab}

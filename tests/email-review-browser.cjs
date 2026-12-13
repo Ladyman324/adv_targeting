@@ -14,8 +14,8 @@ const childId = "22222222-2222-4222-8222-222222222222";
       const page = await context.newPage(), errors = [], requests = [];
       const data = { batch: { id: batchId, name: "Local safety test", status: "partial_failure", mode: "send", recipientCount: 2 },
         messages: [1, 2].map(i => ({ id: "m" + i, recipientName: "Example " + i, recipientEmail: `example${i}@example.test`,
-          state: "failed", retryEligibility: { reason: "Check Outlook status first." } })) };
-      let child;
+          bodyHtml:"<p>Saved wording</p>",signatureHtml:"<strong>Example signature</strong>",state: "failed", retryEligibility: { reason: "Check Outlook status first." } })) };
+      let child,discarded=false;
       page.on("pageerror", e => errors.push(e.message));
       await page.route("**/*", async route => {
         const url = new URL(route.request().url());
@@ -27,6 +27,7 @@ const childId = "22222222-2222-4222-8222-222222222222";
         if (url.pathname !== "/api/email") throw new Error("Unexpected path " + url.pathname);
         const op = url.searchParams.get("op"), body = route.request().postDataJSON();
         requests.push({ op, body });
+        if(op==="discard_draft"){assert.equal(body.batchId,"draft");discarded=true;return route.fulfill({json:{}});}
         if (op==="batches") {
           const saved={createdUtc:new Date().toISOString(),mode:"send",commonSubject:"Quarterly market commentary",recipientCount:2};
           return route.fulfill({json:{batches:[
@@ -35,6 +36,7 @@ const childId = "22222222-2222-4222-8222-222222222222";
             {...saved,id:"paused",status:"paused",sourceListName:"Paused campaign"},
             {...saved,id:"finished",status:"completed",sentCount:2,sourceListName:"Merrill Lynch",hardBounceCount:1},
             {...saved,id:"outlook",status:"drafts_ready",mode:"draft",sourceListName:"Advisory team"},
+            {...saved,id:"draft",mode:"",status:discarded?"canceled":"editing",sourceListName:"Unsent"},
             {...saved,id:"discarded",mode:"",status:"canceled",sourceListName:"Discarded draft"}
           ]}});
         }
@@ -75,6 +77,18 @@ const childId = "22222222-2222-4222-8222-222222222222";
       await page.goto("https://email-test.invalid/");
       if (viewport.width>760) {
         await page.evaluate(()=>window.EmailComposer.openHistory());
+        const draft=page.locator('.eh-row:has([data-batch="draft"])');
+        assert.equal(await page.locator('.eh-row:has([data-batch="finished"]) .batch-menu').count(),0);
+        await draft.locator("summary").click();
+        page.once("dialog",d=>d.dismiss());
+        await draft.getByText("Discard batch").click();
+        assert.equal(discarded,false);
+        await draft.locator("summary").click();
+        page.once("dialog",d=>d.accept());
+        await draft.getByText("Discard batch").click();
+        await page.locator(".eh-open").first().waitFor();
+        await draft.waitFor({state:"detached"});
+        assert.equal(discarded,true);
         assert.equal(await page.locator(".eh-open").count(),5);
         assert.deepEqual(await page.locator(".eh-chip").allTextContents(),["Partially sent","Scheduled","Paused","Fully sent","Outlook drafts"]);
         await page.locator('.eh-tabs [data-kind="attention"]').click();
@@ -85,12 +99,12 @@ const childId = "22222222-2222-4222-8222-222222222222";
         await page.locator('.eh-inspect input').fill("example1@");
         assert.equal(await page.locator(".eh-people summary").count(),1);
         await page.locator(".eh-people summary").click();
-        await page.locator(".eh-text").waitFor();
+        await page.locator(".eh-text").getByText("Example signature").waitFor();
         const download=page.waitForEvent("download");
         await page.locator("[data-export]").click();
         const csv=fs.readFileSync(await (await download).path(),"utf8");
         assert(csv.includes("example1@")&&!csv.includes("example2@"));
-        assert(requests.every(r=>["batches","batch"].includes(r.op)));
+        assert(requests.every(r=>["batches","batch","discard_draft"].includes(r.op)));
         await page.locator("[data-check]").click();
         await page.locator(".email-review-table").waitFor();
         assert.equal(await page.locator(".email-review-table input:checked").count(),0);

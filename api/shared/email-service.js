@@ -1034,7 +1034,7 @@ async function previewMaterials(who, input, deps = {}) {
     .map((id) => String(id || "").trim()).filter(Boolean))];
   if (familyIds.length > 20) throw httpError(400, "Select up to 20 material series.");
   const all = familyIds.length ? await st.listDocuments() : [];
-  const policy = familyIds.length ? await st.materialRoutes() : { rules: [] };
+  const policy = await st.materialRoutes();
   const rows = recipients.map((recipient) => {
     const documents = [], unavailable = [];
     let channel = "";
@@ -1050,7 +1050,9 @@ async function previewMaterials(who, input, deps = {}) {
       }
     }
     return { contactId: recipient.contactId, name: recipient.name, email: recipient.email,
-      channel, documents: documents.map((doc) => ({ id: doc.id, name: doc.name,
+      // No successful variant (or a standalone attachment) still has a destination platform.
+      channel: channel || materials.resolveChannel(recipient.email, policy),
+      documents: documents.map((doc) => ({ id: doc.id, name: doc.name, asOfDate: doc.asOfDate || "",
         familyId: doc.familyId, periodKey: doc.periodKey || doc.asOfDate || "",
         strategy: doc.strategy || "general", freshness: materials.freshnessOf(doc) })),
       signature: materialSignature(documents), unavailable, older: false };
@@ -1999,10 +2001,11 @@ async function control(who, input) {
   if (!batch) throw httpError(404, "Email batch not found.");
   if (input.action === "discard_draft") {
     const messages = await store.listMessages(who.id, batch.id);
-    if (!["editing", "invalid"].includes(batch.status) || !safeUnapprovedDraft(batch, messages))
+    if (batch.sentCount || !["editing", "invalid"].includes(batch.status) || !safeUnapprovedDraft(batch, messages))
       throw httpError(409, "Only an unapproved draft can be discarded. Use the sending controls for an approved batch.", "not_unapproved_draft");
     // The batch ETag prevents an approval racing this discard from winning too.
-    await store.patchBatch(who.id, batch.id, { status: "canceled", canceledUtc: new Date().toISOString() }, batch.etag);
+    await store.patchBatch(who.id, batch.id, { status: "canceled", canceledUtc: new Date().toISOString(),
+      discardedUtc: new Date().toISOString(), followUpDays: 0 }, batch.etag);
     if (batch.parentBatchId) {
       const parent = await store.getBatch(who.id, batch.parentBatchId);
       if (parent && parent.followUpBatchId === batch.id)
@@ -2063,7 +2066,17 @@ async function control(who, input) {
     if (["completed", "partial_failure", "drafts_ready", "canceled"].includes(batch.status))
       throw httpError(409, "This batch is already finished and cannot be discarded.",
         "batch_already_finished");
-    await store.patchBatch(who.id, batch.id, { status: "canceled", canceledUtc: new Date().toISOString() }, batch.etag);
+    const discard = input.discardScheduled === true;
+    if (discard) {
+      const untouched = ["scheduled", "schedule_held"].includes(batch.status) && !batch.sentCount
+        && (await store.listMessages(who.id, batch.id)).every(m =>
+          ["scheduled_pending", "schedule_held"].includes(m.state) && !m.graphMessageId &&
+          !m.sentUtc && !m.submittedUtc && !m.sendIntentUtc);
+      if (!untouched) throw httpError(409, "Batch activity changed. Refresh History and check recipients before canceling.");
+    }
+    const now = new Date().toISOString();
+    await store.patchBatch(who.id, batch.id, { status: "canceled", canceledUtc: now,
+      ...(discard ? { discardedUtc: now, followUpDays: 0 } : {}) }, batch.etag);
     const messages = await store.listMessages(who.id, batch.id);
     for (const m of messages.filter((x) => !["sent", "submitted"].includes(x.state)))
       await store.patchMessage(who.id, batch.id, m.id, { state: "canceled", leaseUntilUtc: "" }, m.etag);
@@ -2071,7 +2084,7 @@ async function control(who, input) {
     // stays conservative because a worker may already have crossed the final
     // pre-send boundary when cancellation won the batch ETag race.
     await releaseCapacity(batch, messages, false).catch(() => ({ released: 0 }));
-    await store.audit(who.id, batch.id, "remaining_canceled", {});
+    await store.audit(who.id, batch.id, "remaining_canceled", { discarded: discard });
   } else if (input.action === "resume") {
     if (batch.status !== "paused") throw httpError(409, "This batch is not paused.");
     await store.patchBatch(who.id, batch.id, { status: "sending", pausedUtc: "" }, batch.etag);
