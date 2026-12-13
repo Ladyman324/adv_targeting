@@ -133,6 +133,22 @@ const materialAvailability = require("../api/shared/email-materials")
       assert.equal(await chips.nth(0).getAttribute("data-status"), "current");
       assert.equal(await chips.nth(2).getAttribute("data-status"), "older");
       assert.equal(await chips.nth(4).getAttribute("data-status"), "unavailable");
+      assert.equal(await chips.first().evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+      const matrix=page.locator(".email-material-row").first();
+      const selected=await matrix.locator("input").isChecked();
+      const columns=page.locator(".paper-columns span");
+      for(let i=0;i<5;i++){
+        const cell=await matrix.locator(".email-attachment-chip").nth(i).boundingBox();
+        const heading=await columns.nth(i+1).boundingBox();
+        assert.ok(Math.abs(cell.x+cell.width/2-heading.x-heading.width/2)<3,"status column alignment");
+      }
+      for(const status of [chips.nth(2),matrix.locator(".email-attachment-chip").nth(2)]){
+        await status.click();
+        const dialog=page.getByRole("dialog",{name:/Morgan Stanley/});
+        await dialog.getByText(/2026-Q1/).waitFor();
+        await dialog.getByRole("button",{name:"Done"}).click();
+      }
+      assert.equal(await matrix.locator("input").isChecked(),selected);
       await readiness.getByText("Selected attachment versions and dates").click();
       await readiness.getByText("June commentary - 2026-Q2 / 2026-06-30").waitFor();
       assert.match(await page.locator(".email-material-row .email-attachment-chip").nth(2).getAttribute("title"),/2026-Q1/);

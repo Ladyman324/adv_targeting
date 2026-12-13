@@ -1220,12 +1220,10 @@
     const families=left.querySelector(".email-families");
     if(families){
       families.querySelector("legend").innerHTML='Materials <small class="material-count"></small>';
-      families.querySelector("legend").insertAdjacentHTML("afterend",'<div class="paper-columns"><span>Latest edition</span><span>Gen.</span><span>ML</span><span>MS</span><span>RJ</span><span>UBS</span></div>');
       const rows=document.createElement("div");
       rows.className="paper-series";
-      rows.append(...families.querySelectorAll(".email-material-row"));
+      rows.append(families.querySelector(".paper-columns"),...families.querySelectorAll(".email-material-row"));
       families.append(rows);
-      families.insertAdjacentHTML("beforeend",'<div class="paper-key">Current　 <span>Older approved / partial</span>　 <strong>Unavailable</strong></div>');
       for(const label of families.querySelectorAll("label[data-family]")){
         const editions=catalog.documents.filter(x=>x.familyId===label.dataset.family)
           .map(x=>x.periodKey||x.asOfDate).filter(Boolean).sort((a,b)=>editionTime(a)-editionTime(b));
@@ -1245,7 +1243,7 @@
     };
     const series=left.querySelector(".paper-series");
     if(series){
-      const rows=[...series.children];
+      const rows=[...series.querySelectorAll(".email-material-row")];
       const prioritize=()=>{
         rows.forEach(row=>row.style.order=row.querySelector("input").checked?"-1":"0");
         series.scrollTop=0;
@@ -1522,14 +1520,50 @@
   const attachmentStatusLabels = { current: "Current", older: "Older approved",
     partial: "Partial approval", unavailable: "Unavailable" };
 
+  const platformLabels=["Generic","ML","MS","RJ","UBS"];
+  const statusIcons={
+    current:'<path d="m3 8 3 3 7-7"/>',
+    older:'<circle cx="8" cy="8" r="6"/><path d="M8 4v4l3 1.5"/>',
+    partial:'<circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 0 0 12Z" fill="currentColor" stroke="none"/>',
+    unavailable:'<path d="m4 4 8 8m0-8-8 8"/>'
+  };
+  function statusIcon(status){
+    return `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${statusIcons[status]}</svg>`;
+  }
   function attachmentChips(getPlatform) {
-    return `<div class="email-attachment-platforms">${attachmentPlatforms.map((platform) => {
-      const { status, documents } = getPlatform(platform);
-      const editions = [...new Set((documents || []).map((doc) => doc.periodKey || doc.asOfDate).filter(Boolean))];
-      return `<span class="email-attachment-chip" data-status="${esc(status)}" title="${esc([channelLabel(platform),attachmentStatusLabels[status],...editions].join(' · '))}">
-        <b>${esc(channelLabel(platform))}</b><small>${esc(attachmentStatusLabels[status])}</small>
-        ${editions.length ? `<small>${esc(editions.join(" / "))}</small>` : ""}</span>`;
+    return `<div class="email-attachment-platforms">${attachmentPlatforms.map((platform,i) => {
+      const {status,selected,documents=[],unavailable=[]}=getPlatform(platform);
+      const details=selected ? selected.flatMap(item=>[item.name+" · "+attachmentStatusLabels[item.status],
+        ...item.documents.map(d=>attachmentVersion(d,platform)),...missingRoutes(item.unavailable)])
+        : missingRoutes(unavailable);
+      const description=[channelLabel(platform)+" · "+attachmentStatusLabels[status],...details,
+        ...documents.map(d=>attachmentVersion(d,platform))].join("\n");
+      return `<button type="button" class="email-attachment-chip" data-status="${status}" title="${esc(description)}"
+        aria-haspopup="dialog" aria-label="${esc(description)}">${statusIcon(status)}${selected?platformLabels[i]:""}</button>`;
     }).join("")}</div>`;
+  }
+  function missingRoutes(routes){
+    return (routes||[]).map(route=>"No approved version"+(route?" for "+route.toUpperCase():""));
+  }
+
+  function showEdition(event){
+    const button=event.target.closest(".email-attachment-chip");
+    if(!button)return;
+    const dialog=document.createElement("dialog");
+    dialog.className="edition-popover";
+    dialog.setAttribute("aria-labelledby","editionHeading");
+    const [heading,...lines]=button.title.split("\n");
+    const family=button.closest(".email-material-row")?.querySelector("label b")?.textContent;
+    dialog.innerHTML=`<header><strong id="editionHeading">${esc(heading)}</strong><button type="button">Done</button></header>
+      ${family?"<b>"+esc(family)+"</b>":""}${lines.map(line=>"<p>"+esc(line)+"</p>").join("")}`;
+    dialog.querySelector("button").onclick=()=>dialog.close();
+    dialog.onclose=()=>dialog.remove();
+    dialog.onclick=e=>{if(e.target===dialog){
+      const r=dialog.getBoundingClientRect();
+      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();
+    }};
+    document.body.append(dialog);
+    dialog.showModal();
   }
 
   function attachmentVersion(doc, platform) {
@@ -1568,19 +1602,11 @@
         ? "unavailable" : selected.some((item) => item.status === "partial") ? "partial"
         : selected.some((item) => item.status === "older") || legacy.some((doc) => materialStatus(doc) === "stale")
           ? "older" : "current";
-      return { status, selected };
+      return { status, selected, documents:legacy.map(doc=>({...doc,channel:""})) };
     };
     const open = host.querySelector("details")?.open;
     host.hidden = false;
-    const labels=["Generic","ML","MS","RJ","UBS"];
-    const symbols={current:"✓",older:"◷",partial:"◐",unavailable:"×"};
-    host.innerHTML = '<div class="email-attachment-platforms">'+attachmentPlatforms.map((platform,i)=>{
-      const {status,selected}=byPlatform(platform);
-      const description=[channelLabel(platform),attachmentStatusLabels[status],
-        ...selected.flatMap(item=>[item.name+" · "+attachmentStatusLabels[item.status],...item.documents.map(d=>attachmentVersion(d,platform))]),
-        ...legacy.map(d=>attachmentVersion(d,platform))].join("\n");
-      return `<span class="email-attachment-chip" data-status="${status}" title="${esc(description)}" aria-label="${esc(description)}">${symbols[status]} ${labels[i]}</span>`;
-    }).join("")+"</div>"
+    host.innerHTML = attachmentChips(byPlatform)
       + `<details class="paper-versions"${open ? " open" : ""}><summary>Selected attachment versions and dates</summary>
         ${attachmentPlatforms.map((platform) => `<div class="email-attachment-edition">
           <b>${esc(channelLabel(platform))}</b><ul>
@@ -1607,6 +1633,7 @@
     });
     const families = [...familyMap.values()];
     const familyPicker = families.length ? '<fieldset class="email-docs email-families"><legend>Material series</legend>'
+      + '<div class="paper-columns"><span>Material</span><span>Gen.</span><span>ML</span><span>MS</span><span>RJ</span><span>UBS</span></div>'
       + families.map((f) => '<div class="email-material-row"><label data-family="' + esc(f.id) + '" data-current="' + (f.channels.size ? '1' : '0')
         + '"><input type="checkbox" class="email-family" value="' + esc(f.id) + '"'
         + (f.channels.size ? '' : ' disabled') + '><span><b>'
@@ -1641,6 +1668,13 @@
       <div id="emailPreparationReview" class="email-material-review email-preparation-review" hidden></div>
       <button type="button" id="emailCreateButton" class="ask-btn primary" data-email="review-preparation"${
         templates.length && recipients.length ? "" : " disabled"}>Review recipients</button></div></div>`;
+    const compose=document.querySelector(".mail-compose");
+    compose.addEventListener("click",showEdition);
+    const key=document.createElement("div");
+    key.className="edition-key";
+    key.innerHTML=Object.entries(attachmentStatusLabels).map(([status,label])=>
+      `<span data-status="${status}">${statusIcon(status)}${label}</span>`).join("");
+    compose.querySelector(".email-families")?.after(key);
     document.querySelector(".mail-compose").addEventListener("input",event=>{
       if(preparationReview&&!event.target.closest("#emailPreparationReview,.mail-desktop #emailSetupPreview,.mail-desktop #senderFields"))clearPreparationReview();
     });
