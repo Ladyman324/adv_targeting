@@ -103,13 +103,26 @@ const materialAvailability = require("../api/shared/email-materials")
         throw new Error("Unexpected operation " + op);
       });
       await page.goto(origin);
+      if(field)await page.evaluate(()=>document.body.classList.add("field-app"));
       await page.locator("#workQueueBtn").click();
       await page.locator('.campaign-inbox [data-group=Ready]').click();
       await page.locator(".campaign-inbox").getByText("Ready list").waitFor();
       await page.locator(".campaign-inbox").getByText("Tomorrow").click();
       await page.locator(".campaign-inbox").getByText("Later 1").waitFor();
       assert.equal(calls.find(c=>c.op==="notification_preference").input.id,"b");
+      if(field){
+        const close=page.locator(".campaign-inbox [data-inbox=close]");
+        const top=(await close.boundingBox()).y;
+        await page.locator(".campaign-inbox main").evaluate(el=>{
+          el.append(...Array.from({length:30},()=>{
+            const row=document.createElement("article");row.textContent="Test notification";return row;
+          }));
+          el.scrollTop=el.scrollHeight;
+        });
+        assert.ok(top>=10 && (await close.boundingBox()).y===top);
+      }
       await page.locator(".campaign-inbox [data-inbox=close]").click();
+      await page.locator(".campaign-inbox").waitFor({state:"hidden"});
       const pick = async (allExcluded = false) => page.evaluate(({ contacts, allExcluded }) => {
         const selected = allExcluded ? [] : contacts;
         selected.sourceList = { id: "rotation", name: "Rotation" };
@@ -119,7 +132,6 @@ const materialAvailability = require("../api/shared/email-materials")
       }, { contacts, allExcluded });
       const review = page.locator("#emailPreparationReview");
       const reviewButton = page.getByRole("button", { name: "Review recipients" });
-      if(field)await page.evaluate(()=>document.body.classList.add("field-app"));
       await pick();
       await reviewButton.click();
       assert.equal(calls.some(c=>c.op==="check_recipients"),false);
@@ -157,6 +169,21 @@ const materialAvailability = require("../api/shared/email-materials")
       assert.match(await review.locator(".paper-counts").innerText(),/4 held/);
       assert.equal(await page.locator("#sharedBodyEditor [data-token]").first().innerText(),"{First name}");
       if(field){
+        assert.ok((await page.getByLabel("Choose template").boundingBox()).height>=44);
+        const scroller=page.locator("#emailBody");
+        const sticky=async(selector)=>{
+          const el=page.locator(selector);
+          await el.evaluate(node=>{
+            const body=document.getElementById("emailBody");
+            body.scrollTop+=node.getBoundingClientRect().top-body.getBoundingClientRect().top+220;
+          });
+          await page.waitForFunction(sel=>Math.abs(document.querySelector(sel).getBoundingClientRect().top-
+            document.getElementById("emailBody").getBoundingClientRect().top)<2,selector);
+        };
+        await page.locator("#sharedBodyEditor").evaluate(el=>el.style.minHeight="1600px");
+        assert.equal(await page.locator("#sharedBodyEditor").evaluate(el=>getComputedStyle(el).overflowY),"visible");
+        await sticky("#emailSetupPreview .email-rich-toolbar");
+        await scroller.evaluate(el=>el.scrollTop=0);
         await review.getByLabel(/Include 1 recipient with older/).uncheck();
         await review.getByText(/alert you in Notifications → Ready when current/).waitFor();
         await review.getByRole("button",{name:/Personalize 4 emails/}).click();
@@ -165,6 +192,16 @@ const materialAvailability = require("../api/shared/email-materials")
         assert.equal(created.waitForCurrent,true);
         assert.equal(created.held.length,5);
         assert.equal(created.recipients.length,4);
+        await page.locator("#emailOneBodyEditor").evaluate(el=>el.style.minHeight="1600px");
+        await sticky(".email-pager");
+        const pager=page.locator(".email-pager");
+        const next=pager.getByRole("button",{name:"Next recipient"});
+        assert.ok((await next.boundingBox()).width>=44);
+        await next.click();
+        await pager.getByText(created.recipients[1].email,{exact:true}).waitFor();
+        await pager.getByText(created.recipients[1].name,{exact:true}).waitFor();
+        await pager.getByRole("button",{name:"Previous recipient"}).click();
+        await pager.getByText(created.recipients[0].email,{exact:true}).waitFor();
         await page.locator(".paper-team").click();
         const sheet=page.locator(".field-mate-sheet[open]");
         await sheet.getByRole("checkbox",{name:/Dana Adams/}).check();

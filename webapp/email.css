@@ -1527,3 +1527,61 @@
 @media(prefers-color-scheme:light){
  .mail-compose{--edition-ok:#09675b;--edition-warn:#874a00;--edition-no:#a31b35}
 }
+
+/* Keep alerts clear of the phone's status bar and reserve the close control. */
+.field-app .campaign-inbox{
+  --edge-top:calc(env(safe-area-inset-top) + 10px);
+  --edge-bottom:calc(env(safe-area-inset-bottom) + 10px);
+  position:fixed;inset:var(--edge-top) max(10px,env(safe-area-inset-right)) auto max(10px,env(safe-area-inset-left));
+  margin:0 auto;width:auto;max-width:440px;max-height:calc(100dvh - var(--edge-top) - var(--edge-bottom));
+  padding:6px 12px;overflow:hidden
+}
+.field-app .campaign-inbox :is(header,nav,footer){flex:none;flex-wrap:nowrap}
+.field-app .campaign-inbox main{min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.field-app .campaign-inbox nav{overflow-x:auto;gap:2px}
+.field-app .campaign-inbox nav button{white-space:nowrap}
+.field-app .campaign-inbox [data-inbox=close],.field-app .mail-brief [aria-label=Close]{
+  flex:none;width:44px;height:44px;padding:0;color:var(--ink);font:24px/1 system-ui
+}
+.field-app .mail-brief{
+  top:calc(10px + env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));
+  max-width:440px;margin-left:auto;flex-wrap:nowrap;padding:4px 6px 4px 12px
+}
+.field-app .mail-brief strong{min-width:0;overflow-wrap:anywhere;max-height:4.5em;overflow:auto}
+.field-app .mail-brief button{min-height:44px}
+
+/* Field uses a single message scroller, including on tablets. */
+.field-app .email-body:has(> .mail-compose,> [data-field-email]){overflow-y:auto;scroll-padding-block:64px 140px}
+.field-app .email-setup.mail-compose,.field-app .mail-compose .mail-columns,.field-app .email-grid[data-field-email]{
+  display:block;flex:none;height:auto;overflow:visible
+}
+.field-app .mail-compose :is(.mail-options,#emailSetupPreview),.field-app [data-field-email] :is(.email-list,.email-editor){
+  height:auto;max-height:none;overflow:visible;min-width:0
+}
+.field-app .mail-compose .mail-options{padding:12px 14px}
+.field-app .mail-compose .email-label:has(#emailTemplate){
+  font:600 15px/1.4 system-ui;color:var(--ink);margin:12px 0 0
+}
+.field-app #emailTemplate{
+  display:block;appearance:none;width:100%;height:46px;margin:6px 0 0;
+  font:600 16px system-ui;color:var(--ink);border:1px solid var(--accent);border-radius:9px;
+  padding:0 36px 0 12px;text-overflow:ellipsis;background:var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'%3E%3Cpath d='m4 7 5 5 5-5' fill='none' stroke='%232aaa94' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 12px center
+}
+.field-app :is(.mail-compose,[data-field-email]) .email-rich-editor{max-height:none;overflow:visible;scroll-margin-block:60px 150px}
+.field-app #emailSetupPreview .email-rich-toolbar,.field-app .field-common .email-rich-toolbar{
+  position:sticky;top:0;z-index:3;box-shadow:0 2px 5px #0002
+}
+.field-app .field-common .email-rich-toolbar{top:var(--recipient-height,76px)}
+.field-app [data-field-email]>.email-pager{
+  position:sticky;top:0;z-index:4;background:var(--panel-2);padding:7px 10px;gap:6px;
+  box-shadow:0 3px 6px #0002
+}
+.field-app [data-field-email]>.email-pager button{height:46px;width:46px;display:grid;place-items:center;color:var(--accent)}
+.field-app [data-field-email] .email-pager-who{overflow-wrap:anywhere}
+.field-app [data-field-email] .email-pager-who b{font-size:15px}
+.field-app [data-field-email] .email-pager-address{font-size:12px;color:var(--ink)}
+.field-app .field-recipient .email-drop{width:40px;height:40px;margin-left:4px}
+.field-app .field-recipient{flex-wrap:wrap}
+.field-app .field-recipient>small{display:flex;align-items:center;max-width:100%}
+.field-app [data-field-email] .email-jump{flex:none}
+.field-app [data-field-email] .email-jump ol{max-height:38dvh;overflow:auto}

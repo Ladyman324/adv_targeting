@@ -455,7 +455,7 @@
 .ca-inline-activity .ca-history-tabs button{min-height:36px;font-size:13px;font-weight:500}
 .ca-inline-activity .ca-history-tabs button[aria-pressed="true"]{border-bottom-color:#50d4bc}
 .ca-inline-activity .ca-actions svg{color:var(--ca-teal)}
-.ca-inline-activity .ca-heading .ca-actions{display:flex; gap:8px; background:none; border:0; padding:0; box-shadow:none}
+.ca-inline-activity .ca-heading .ca-actions{display:grid;grid-template-columns:repeat(2,minmax(max-content,1fr)); gap:8px; background:none; border:0; padding:0; box-shadow:none}
 .ca-inline-activity .ca-heading .ca-actions button[data-ca-open]{color:var(--ca-teal); border:1px solid currentColor; border-radius:8px; padding:0 10px; font-size:13px; background:transparent}
 .ca-inline-activity .ca-action-divider{display:none}
 .ca-skeleton{height:144px; background:repeating-linear-gradient(transparent 0 12px,var(--ca-divider) 12px 26px,transparent 26px 48px); border-radius:5px}
@@ -515,3 +515,5 @@ button.ca-sync-chip { cursor:pointer; }
 .ca-sync-detail { font-size:12px; }
 
 .ca-sheet-heading h4:focus { outline:none; }
+
+.field-app .ca-inline-activity .ca-heading .ca-actions button[data-ca-open]{min-height:44px;min-width:88px}

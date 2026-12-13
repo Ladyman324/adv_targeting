@@ -1759,7 +1759,14 @@
     if(!document.body.classList.contains("field-app"))composeLayout();
     else{
       const setup=document.querySelector(".mail-compose");
-      setup.querySelector(".mail-options h3").textContent=sourceList?.name||"Recipients";
+      const heading=setup.querySelector(".mail-options h3");
+      heading.textContent=sourceList?.name||"Recipients";
+      const template=setup.querySelector("#emailTemplate")?.closest("label");
+      if(template){
+        template.firstChild.textContent="Choose template";
+        const summary=setup.querySelector(".email-summary");
+        summary.after(template,setup.querySelector("#emailTemplateReadiness"),setup.querySelector("#emailTplNotes"));
+      }
       scheduleRecipientReview(setup);
     }
     document.querySelector(".email-setup").addEventListener("change", (event) => {
@@ -3706,7 +3713,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     footer.lastElementChild.insertAdjacentHTML("afterbegin",'<button type="button" class="paper-back" data-return="1">Back</button>');
   }
 
-  let fieldReviewId="";
+  let fieldReviewId="",fieldPagerObserver;
   function fieldEmailSteps(b){
     const body=document.getElementById("emailBody"),footer=body.querySelector(".email-footer");
     const review=fieldReviewId===b.id;
@@ -4015,6 +4022,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     for(const id of ["emailOneBodyEditor","emailCommonBodyEditor"])
       illustrate(document.getElementById(id),b.templateId,m.inlineImages,b.id,m.id);
     messageWorkspace(b,m,locked,keepScroll.recipients);
+    fieldPagerObserver?.disconnect();
     if(!locked&&document.body.classList.contains("field-app")){
       fieldEmailSteps(b);
       const individual=document.querySelector("#emailBody .email-individual");
@@ -4022,7 +4030,22 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       individual.querySelector(".eyebrow")?.remove();
       const recipient=document.createElement("div");
       recipient.className="field-recipient";
-      recipient.innerHTML=`<span>${esc(m.recipientEmail)}</span>`;
+      const grid=individual.closest(".email-grid"),pager=grid.querySelector(".email-pager");
+      const who=pager.querySelector(".email-pager-who");
+      const identity=who.querySelector("small");
+      identity.classList.add("email-fine");
+      individual.querySelector(".email-section-head h3").replaceWith(identity);
+      if(m.recipientName)who.querySelector("b").insertAdjacentHTML("afterend",
+        `<small class="email-pager-address">${esc(m.recipientEmail)}</small>`);
+      for(const arrow of pager.querySelectorAll("[data-by]")){
+        const path=arrow.dataset.by==="-1"?"M15 5l-7 7 7 7":"M9 5l7 7-7 7";
+        arrow.innerHTML=`<svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+      }
+      const remove=pager.querySelector(".email-drop");
+      if(remove)recipient.append(remove);
+      grid.prepend(pager);
+      fieldPagerObserver=new ResizeObserver(()=>grid.style.setProperty("--recipient-height",pager.offsetHeight+"px"));
+      fieldPagerObserver.observe(pager);
       original.replaceWith(recipient);
       placeTeammates(individual,m,b);
       const common=individual.previousElementSibling;

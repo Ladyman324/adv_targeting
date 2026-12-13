@@ -1437,3 +1437,8 @@ body:not([data-field-section="advisors"]):is([data-field-section="lists"],[data-
 .member-tabs button{font-size:12px;line-height:1.2}
 
 .field-inline-building[hidden]{display:none}
+
+#work{max-height:calc(100dvh - env(safe-area-inset-top) - 12px);padding-top:0;overscroll-behavior:contain}
+#work .work-heading{display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:2;background:var(--panel);padding:6px 0}
+#work .work-heading h2{margin:0}
+#work .work-heading #workClose{position:static;width:44px;height:44px}

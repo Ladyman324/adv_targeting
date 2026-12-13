@@ -69,7 +69,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.locator("#membersKind").selectOption("both");
  await waitFor(()=>page.evaluate(()=>listDetail.shown?.length===1));
  assert.equal(await page.locator(".list-member-row").count(),1);
- await page.locator('[data-lists="expand"]').click();
+ await page.locator('[data-lists="activity-view"]').click();
  assert.equal(await page.locator('[data-lists="email-shown"]').count(),1);
  await page.locator("#listMemberSort").selectOption("touch");
  await page.locator('[data-lists="preview"]').first().click();
@@ -85,6 +85,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.locator("#deskfixture .ca-compact-item").waitFor();
  await page.locator('#deskfixture [data-ca-filter="meeting"]').click();
  assert.equal(await page.locator("#deskfixture .ca-compact-item").count(),0);
+ const sizes=await page.locator("#deskfixture [data-ca-open]").evaluateAll(buttons=>buttons.map(b=>[b.offsetWidth,b.offsetHeight]));
+ assert.deepEqual(sizes[0],sizes[1]);
  await page.locator('#deskfixture [data-ca-open="call"]').click();
  await page.locator("#deskfixture textarea").first().waitFor();
  if(process.env.CHECK_NY){

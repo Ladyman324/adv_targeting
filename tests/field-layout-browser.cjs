@@ -467,6 +467,11 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.deepEqual(await table.locator("tbody th").allTextContents(),["ACV","LCV","Total"]);
       assert.match(await table.locator("tbody tr").last().innerText(),/Total.*\$1\.5M.*\$3\.5M/);
       const fieldHistory = detail.locator("[data-contact-activity]");
+      const logCallBox=await fieldHistory.locator('[data-ca-open="call"]').boundingBox();
+      const meetingBox=await fieldHistory.locator('[data-ca-open="meeting"]').boundingBox();
+      assert.equal(logCallBox.width,meetingBox.width);
+      assert.equal(logCallBox.height,meetingBox.height);
+      assert.ok(logCallBox.height>=44);
       const tabs = fieldHistory.getByRole("group",{name:"Filter activity"});
       assert.equal(await tabs.evaluate(node => getComputedStyle(node).borderBottomWidth),"0px");
       assert.equal(await tabs.getByRole("button",{name:/^All /}).evaluate(node =>

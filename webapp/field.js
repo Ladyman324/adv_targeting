@@ -2734,8 +2734,8 @@ function renderWork(){
                  ${esc(r.label)}</span>`).join("")}</div>
            <ul class="work-list">${workData.entries.map(workRowHtml).join("")}</ul>`;
   $("workInner").innerHTML =
-    `<button type="button" id="workClose" aria-label="Close Needs attention">&times;</button>
-     <h2 id="workTitle" tabindex="-1">Needs attention</h2>${sync}${body}`;
+    `<div class="work-heading"><h2 id="workTitle" tabindex="-1">Needs attention</h2>
+       <button type="button" id="workClose" aria-label="Close Needs attention">&times;</button></div>${sync}${body}`;
 }
 
 async function loadWork(focusCrd){
