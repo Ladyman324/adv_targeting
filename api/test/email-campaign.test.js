@@ -49,10 +49,16 @@ test("material reminders exclude sent, copied, changed, blocked and old editions
   t.mock.method(db,"listMessages",async()=>[{recipientEmail:"sent",teammateCc:["copied"]}]);
   t.mock.method(service,"checkRecipients",async()=>({excluded:[{email:"changed"}]}));
   t.mock.method(suppress,"blockedAmong",async()=>new Set(["blocked"]));
+  let available=false;
   t.mock.method(service,"previewMaterials",async(_,x)=>({rows:x.recipients.map(({email})=>({email,signature:email,
-    unavailable:email==="missing"?[1]:[],documents:[{familyId:"fund",periodKey:email==="old"?"2025":"2026"}]}))}));
-  const who={id:"test"}, people=["sent","copied","changed","blocked","missing","old","ready"].map(email=>({email}));
-  await campaign.hold(who.id,parent.id,{minimum:{fund:"2026"}},people);
+    behindCurrent:email==="outdated"||(!available&&email==="ready"),unavailable:email==="missing"?[1]:[],documents:[{familyId:"fund",periodKey:email==="old"?"2025":"2026"}]}))}));
+  const who={id:"test"}, people=["sent","copied","changed","blocked","missing","old","outdated","ready"].map(email=>({email}));
+  await campaign.hold(who.id,parent.id,{waitForCurrent:true,minimum:{fund:"2026"}},people);
+  assert.deepEqual(await campaign.notifications(who,[]),[]);
+  available=true;
+  parent.status="sending";
+  assert.deepEqual(await campaign.notifications(who,[]),[]);
+  parent.status="completed";
   const [task]=await campaign.notifications(who,[]);
   assert.equal(task.group,"Ready");
   assert.match(task.reasonLabel,/^1 ready/);

@@ -258,7 +258,7 @@ test("preparation reviews exclusions before writing, rechecks changed results, a
     recipients: [{ crd: "GOOD", email: "good@example.com" }, { crd: "BAD", email: "bad@example.com" }],
     materialFamilyIds: [], sourceListName: "Rotation",
   };
-  const setup = {}, button = { isConnected: true, closest: () => setup };
+  const setup = { dataset: {} }, button = { isConnected: true, closest: () => setup };
   let reject = true, outage = false;
   const ctx = vm.createContext({
     preparationReview: null, preparationBusy: false, preparationWriting: false,

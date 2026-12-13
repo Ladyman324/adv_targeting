@@ -1957,12 +1957,34 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .member-quick .action-icon-btn:hover{background:var(--hair)}
 .member-quick svg{width:15px;height:15px}
 .list-drawer .list-scroll{container-type:inline-size}
-.review-columns,.member-wide>span:not(.member-quick){display:none}
+.list-toolbar .list-view-toggle{display:inline-flex;align-items:center;gap:6px}
+.list-toolbar .list-view-toggle svg{width:15px;height:15px;stroke:currentColor;stroke-width:1.7;fill:none}
+.list-toolbar .list-view-toggle[aria-pressed=true]{color:var(--accent)}
+.list-activity-note{color:var(--muted);font-size:11.5px}
+.list-scroll .review-columns,.list-scroll .member-wide{
+  display:grid;grid-template-columns:20px minmax(0,1fr) 112px;align-items:center;gap:4px;
+}
+.list-scroll .member-wide .list-open{grid-column:2;grid-row:1;min-width:0}
+.list-scroll .member-wide .member-tools{grid-row:1;grid-column:3;justify-content:flex-end}
+.list-scroll .member-wide input[type=checkbox]{grid-column:1;grid-row:1}
+.list-scroll .review-columns{position:sticky;top:0;background:var(--panel);z-index:1;border-bottom:1px solid var(--hair)}
+.list-scroll .review-columns b{display:none;font-size:12px;font-weight:600;color:var(--muted);padding-left:4px}
+.list-scroll .list-dates{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;align-items:center;gap:2px;font-size:12px;font-variant-numeric:tabular-nums}
+.list-scroll .list-dates button{font:inherit;font-weight:600;color:var(--muted);background:none;border:0;cursor:pointer;min-height:32px;padding:0 2px;border-radius:6px}
+.list-scroll .list-dates button:hover,.list-scroll .list-dates button[aria-pressed=true]{color:var(--accent);background:var(--panel-2)}
+.list-scroll .list-dates button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.list-dates .no-date{font-size:11px;color:var(--muted)}
 @container (min-width:590px){
-  .list-scroll .review-columns,.list-scroll .member-wide{display:grid;grid-template-columns:24px minmax(140px,1fr) repeat(3,84px) 80px;align-items:center;gap:4px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
-  .list-scroll .review-columns{position:sticky;top:0;background:var(--panel);padding:8px 0;z-index:1}
-  .review-columns b,.member-wide .list-open{grid-column:2}
-  .member-wide>span:not(.member-quick){display:block}
+  .list-scroll .review-columns,.list-scroll .member-wide{grid-template-columns:20px minmax(0,1fr) 276px 112px}
+  .list-scroll .member-wide .member-tools{grid-column:4}
+  .list-scroll .review-columns b{display:block;grid-column:2}
+  .list-scroll .list-dates{grid-column:3;grid-row:1}
+}
+@container (max-width:589.99px){
+  .list-scroll .member-wide .list-dates{padding-bottom:8px}
+}
+@container (max-width:350px){
+  .list-scroll .list-dates{font-size:11px}
 }
 .desk-contact-lines>div{display:flex;align-items:center;gap:9px;margin:8px 0;overflow-wrap:anywhere;font-size:13px}
 .desk-contact-lines svg{width:16px;height:16px;flex:none;fill:none;stroke:var(--muted);stroke-width:1.6}
@@ -2132,10 +2154,6 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .member-filters summary{color:var(--muted);cursor:pointer;font-size:12px;padding:4px 0}
 .member-filters[open] summary,.member-filters summary:hover{color:var(--accent)}
 .member-tools{display:flex;align-items:center;gap:5px}
-@container (min-width:590px){
-  .list-scroll .member-wide:has(.member-tools),.list-scroll .review-columns{grid-template-columns:24px minmax(140px,1fr) repeat(3,84px) 112px}
-}
-
 .ares-person>.act-search-result{flex:1;min-width:0}
 .global-results .quick-add{margin-right:6px}
 

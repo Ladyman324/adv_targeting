@@ -275,5 +275,13 @@ test("material preflight identifies mixed periods and missing platform variants"
   assert.equal(result.unavailableCount, 1);
   assert.equal(result.rows[1].older, true);
   assert.equal(result.rows[2].unavailable[0].familyId, "commentary");
+  const single = await svc.previewMaterials({ id: "u" }, { recipients: [
+    { crd: "2", name: "UBS", email: "two@ubs.com" }
+  ], materialFamilyIds: ["commentary"] }, { store: {
+    listDocuments: async () => docs.map(d => ({ ...d, freshness: "current" })),
+    materialRoutes: async () => ({ rules: [{ domain: "ubs.com", channel: "ubs" }] })
+  } });
+  assert.equal(single.rows[0].older, false, "no newer edition within this batch");
+  assert.equal(single.rows[0].behindCurrent, true, "newer quarter in the library");
   assert.ok(result.rows[0].signature);
 });

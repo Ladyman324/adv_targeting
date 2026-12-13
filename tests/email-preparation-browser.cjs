@@ -22,7 +22,7 @@ const materialAvailability = require("../api/shared/email-materials")
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_EXECUTABLE });
   try {
-    for (const width of [1440, 390]) {
+    for (const [width,field] of [[1440,false],[390,false],[390,true]]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       page.setDefaultTimeout(10000);
       const calls = [], errors = [], dialogs = [];
@@ -33,8 +33,8 @@ const materialAvailability = require("../api/shared/email-materials")
         const url = new URL(route.request().url());
         assert.equal(url.origin, origin);
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body:
-          '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/email.css"><body><button id="workQueueBtn"></button><script src="/email.js"></script>' });
-        if (["/email.js", "/email.css", "/style.css"].includes(url.pathname))
+          '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/'+(field?"field":"style")+'.css"><link rel="stylesheet" href="/email.css"><body><button id="workQueueBtn"></button><script src="/email.js"></script>' });
+        if (["/email.js", "/email.css", "/style.css","/field.css"].includes(url.pathname))
           return route.fulfill({ contentType: url.pathname.endsWith(".js") ? "application/javascript" : "text/css",
             body: fs.readFileSync(path.join(web, url.pathname.slice(1))) });
         const input = route.request().postDataJSON();
@@ -85,12 +85,17 @@ const materialAvailability = require("../api/shared/email-materials")
           batch = { batch: { id: "test-batch", name: "Preview", status: "editing",
             recipientCount: messages.length, externalCount: messages.length, commonSubject: "Example",
             commonBodyText: "Hello", attachmentIds: [], commonRevision: 1 }, messages, approvedText: template };
+          if(messages[4])messages[4].teammatesAvailable=[{name:"Batch Mate",email:messages[1].recipientEmail},
+            ...Array.from({length:20},(_,i)=>({name:"Person "+i,email:"mate"+i+"@example.test"}))];
           messages[0].teammatesAvailable=[{name:"Dana Adams",email:"dana@example.test"},{name:"Lee Patel",email:"lee@example.test"}];
           return route.fulfill({json:batch});
         }
         if(op==="update_message_cc"){
           const m=batch.messages.find(m=>m.id===input.messageId);
+          await new Promise(resolve=>setTimeout(resolve,125));
           m.cc=m.teammateCc=input.teammates;
+          batch.messages=batch.messages.filter(x=>!m.cc.includes(x.recipientEmail));
+          batch.batch.recipientCount=batch.messages.length;
           return route.fulfill({json:batch});
         }
         if (op === "capacity_plan") return route.fulfill({ json: { deliveryPlan: { fit: true, days: [] } } });
@@ -114,6 +119,7 @@ const materialAvailability = require("../api/shared/email-materials")
       }, { contacts, allExcluded });
       const review = page.locator("#emailPreparationReview");
       const reviewButton = page.getByRole("button", { name: "Review recipients" });
+      if(field)await page.evaluate(()=>document.body.classList.add("field-app"));
       await pick();
       await reviewButton.click();
       assert.equal(calls.some(c=>c.op==="check_recipients"),false);
@@ -122,7 +128,7 @@ const materialAvailability = require("../api/shared/email-materials")
       assert.match(await page.locator("#sharedBodyEditor").innerText(),/Nashville/);
       const readiness = page.locator("#emailTemplateReadiness");
       const chips = readiness.locator(".email-attachment-chip");
-      await page.locator(".paper-versions > summary").click();
+      assert.ok(await chips.first().isVisible());
       assert.equal(await chips.count(), 5);
       assert.equal(await chips.nth(0).getAttribute("data-status"), "current");
       assert.equal(await chips.nth(2).getAttribute("data-status"), "older");
@@ -134,7 +140,33 @@ const materialAvailability = require("../api/shared/email-materials")
       assert.equal(await review.locator(".paper-breakdown").isVisible(),false);
       assert.match(await review.locator(".paper-counts").innerText(),/4 held/);
       assert.equal(await page.locator("#sharedBodyEditor [data-token]").first().innerText(),"{First name}");
-      await page.locator(".email-summary button").click();
+      if(field){
+        await review.getByLabel(/Include 1 recipient with older/).uncheck();
+        await review.getByText(/alert you in Notifications → Ready when current/).waitFor();
+        await review.getByRole("button",{name:/Personalize 4 emails/}).click();
+        await page.locator(".field-recipient").waitFor();
+        const created=calls.find(c=>c.op==="create_batch").input;
+        assert.equal(created.waitForCurrent,true);
+        assert.equal(created.held.length,5);
+        assert.equal(created.recipients.length,4);
+        await page.locator(".paper-team").click();
+        const sheet=page.locator(".field-mate-sheet[open]");
+        await sheet.getByRole("checkbox",{name:/Dana Adams/}).check();
+        await page.waitForFunction(()=>!document.querySelector(".mate-tools span")?.textContent.includes("Saving"));
+        await sheet.getByRole("button",{name:"Done"}).click();
+        await page.locator(".paper-cc").getByText("Dana Adams").waitFor();
+        assert.equal(await page.locator('[data-email="approve-send"]').isVisible(),false);
+        await page.locator(".field-step").click();
+        await page.locator(".email-preview").waitFor();
+        await page.locator('[data-email="approve-send"]').waitFor();
+        await page.locator(".field-step").click();
+        await page.locator(".field-recipient").waitFor();
+        assert.deepEqual(errors,[]);
+        console.log("PASS Field private holds, teammate bottom sheet and review step");
+        await page.close();
+        continue;
+      }
+      await page.locator(".email-summary .paper-review").click();
       await reviewButton.waitFor({ state: "hidden" });
       await review.getByRole("heading", { name: "10 contacts selected" }).waitFor();
       await review.getByText("1 need contact review").click();
@@ -144,7 +176,8 @@ const materialAvailability = require("../api/shared/email-materials")
       await review.getByRole("button", { name: /Personalize 5 emails/ }).waitFor();
       await review.getByText("Ready recipients by email domain").click();
       await review.getByText("4.example.test", { exact: false }).last().waitFor();
-      await review.getByLabel("Hold contacts whose approved edition is from an earlier period").click();
+      await review.getByLabel(/Include 1 recipient with older/).uncheck();
+      await review.getByText(/alert you in Notifications → Ready when current/).waitFor();
       await review.getByRole("button", { name: /Personalize 4 emails/ }).waitFor();
       assert.equal(calls.some((item) => item.op === "save_list" || item.op === "create_batch"), false);
       // A changed server result must be shown before any list or draft is saved.
@@ -160,15 +193,25 @@ const materialAvailability = require("../api/shared/email-materials")
       await review.waitFor({ state: "hidden" });
       await material.check();
       missing = 4;
+      await review.getByRole("button",{name:/Personalize 4 emails/}).waitFor();
+      await review.getByLabel(/Include 1 recipient with older/).check();
       await review.getByRole("button", { name: /Personalize 5 emails/ }).click();
       await page.getByText("4 waiting for materials.",{exact:false}).waitFor();
       const writeOps = calls.filter((item) => ["save_list", "create_batch"].includes(item.op));
       assert.deepEqual(writeOps.map((item) => item.op), ["create_batch"]);
       assert.equal(writeOps[0].input.fieldValues.city,"Nashville");
       assert.equal(await page.evaluate(()=>document.activeElement?.dataset.index),"0");
+      const headerPositions = () => page.locator(".mail-paper .paper-to").evaluate(to => {
+        const paper = to.closest(".mail-paper");
+        return [to.getBoundingClientRect().height, ...["label.paper-row",".email-rich-toolbar"]
+          .map(selector => paper.querySelector(selector).getBoundingClientRect().top)];
+      });
+      const withTeammate = await headerPositions();
       await page.keyboard.press("ArrowDown");
       await page.locator('[data-email="pick"][data-index="1"]').locator("..").filter({has:page.locator("button")}).waitFor();
       assert.equal(await page.locator(".email-jump li.on [data-email=pick]").getAttribute("data-index"),"1");
+      await page.locator(".paper-to small").waitFor();
+      assert.deepEqual(await headerPositions(), withTeammate, "Teammate availability must not move the message");
       await page.locator('.email-jump [data-index="2"]').click();
       await page.waitForFunction(()=>document.activeElement?.dataset.index==="2");
       await page.keyboard.press("ArrowDown");
@@ -176,14 +219,52 @@ const materialAvailability = require("../api/shared/email-materials")
       await page.locator(".paper-to").getByText("No eligible teammates").waitFor();
       await page.locator('.email-jump [data-index="0"]').click();
       await page.getByRole("button",{name:"+ Add teammate"}).click();
-      await page.getByLabel(/Dana Adams/).check();
+      await page.getByRole("checkbox",{name:/Dana Adams/}).check();
       await page.locator(".paper-cc").getByText("Dana Adams").waitFor();
+      await page.waitForFunction(()=>!document.querySelector(".mate-tools span").textContent.includes("Saving"));
       await page.locator(".paper-team").click();
       assert.equal(await page.locator(".email-mates-list").isVisible(),false);
       await page.getByRole("button",{name:"Edit teammates"}).click();
-      await page.getByLabel(/Dana Adams/).uncheck();
+      await page.getByRole("checkbox",{name:/Dana Adams/}).uncheck();
       await page.locator(".paper-cc").waitFor({state:"hidden"});
+      await page.waitForFunction(()=>!document.querySelector(".mate-tools span").textContent.includes("Saving"));
       assert.deepEqual(calls.filter(c=>c.op==="update_message_cc").map(c=>c.input.teammates),[["dana@example.test"],[]]);
+      const settled=async()=>page.waitForFunction(()=>!document.querySelector(".mate-tools span")?.textContent.includes("Saving"));
+      await settled();
+      await page.getByRole("button",{name:"Add all (2)"}).click();
+      await settled();
+      assert.equal(await page.locator(".paper-cc button").count(),2);
+      await page.locator(".paper-team").click();
+      await page.getByRole("button",{name:"Remove Lee Patel from Cc"}).click();
+      await settled();
+      assert.deepEqual(batch.messages[0].teammateCc,["dana@example.test"]);
+      await page.locator('.email-jump [data-index="4"]').click();
+      await page.locator(".paper-team").click();
+      const options=page.locator(".email-mates-list");
+      assert.equal(await page.locator(".mate-tools button").isVisible(),false);
+      await options.evaluate(el=>el.scrollTop=el.scrollHeight);
+      const offset=await options.evaluate(el=>el.scrollTop);
+      assert.ok(offset>0);
+      await page.getByLabel(/Person 18/).check();
+      await page.getByLabel(/Person 19/).check();
+      await settled();
+      assert.equal(await options.evaluate(el=>el.scrollTop),offset);
+      assert.equal(await page.locator(".paper-cc button").count(),2);
+      const filter=page.getByRole("searchbox",{name:"Find a teammate"});
+      await filter.fill("batch mate");
+      const clash=page.getByLabel(/Batch Mate/);
+      await clash.click();
+      assert.equal(await clash.isChecked(),false);
+      assert.match(dialogs.pop(),/removes their separate/);
+      await page.evaluate(()=>window.confirm=()=>true);
+      await clash.check();
+      await settled();
+      assert.equal(await filter.inputValue(),"batch mate");
+      assert.equal(await page.locator(".email-jump [data-email=pick]").count(),4);
+      assert.equal(await page.locator(".email-jump li.on [data-email=pick]").getAttribute("data-index"),"3");
+      await page.getByRole("button",{name:"Remove Batch Mate from Cc"}).click();
+      await settled();
+      assert.equal(batch.messages.length,4);
       assert.deepEqual(writeOps[0].input.held.map(row=>row.contactId), ["100","101","102","103"]);
       assert.deepEqual(writeOps[0].input.recipients.map((row) => row.contactId), ["104", "105", "106", "107", "108"]);
       assert.equal(Object.keys(writeOps[0].input.expectedMaterialSignatures).length, 5);

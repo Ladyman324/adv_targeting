@@ -3109,9 +3109,25 @@ function listDates(id) {
   const key=String(id);
   return [ACTIVITY.call.me.rows.get(key),ACTIVITY.email.me.rows.get(key),ACTIVITY.email.me.replies.get(key)];
 }
+const listActivityColumns = [["call","Last call"],["email","Last email"],["reply","Last reply"]];
 function listDatesMarkup(id) {
-  const labels=["Last call","Last email","Last reply"];
-  return listDates(id).map((time,i)=>`<span title="My ${labels[i].toLowerCase()}${time?"":" · Not observed or unavailable"}">${shortDate(time)}</span>`).join("");
+  const dates=listDates(id);
+  return '<div class="list-dates">'+listActivityColumns.map(([key,label],i)=>{
+    const source=key==="call"?ACTIVITY.call.me:ACTIVITY.email.me;
+    const missing=source.state==="failed"?"Unavailable":source.state!=="ready"?"Loading":!dates[i]?"None":"";
+    const value=missing || shortDate(dates[i]);
+    const hint="My "+label.toLowerCase()+" - "+(value==="None"?"No recorded activity":value);
+    return `<span class="${missing?"no-date":""}" title="${hint}" aria-label="${hint}">${value}</span>`;
+  }).join("")+'</div>';
+}
+function listActivityHeader(order) {
+  return `<li class="review-columns"><b>Advisor</b><div class="list-dates">${listActivityColumns.map(([key,label])=>{
+    const asc=order===key+"-asc", active=asc||order===key;
+    const direction=asc?"oldest first":"newest first";
+    return `<button type="button" data-lists="sort-activity" data-key="${key}" ${listDetail.reordering?"disabled":""} aria-pressed="${active}"
+      aria-label="My ${label.toLowerCase()}${active?", "+direction:""}" title="Sort by my ${label.toLowerCase()}, ${order===key?"oldest first":"newest first"}">
+      ${label} <span aria-hidden="true">${active?(asc?"&uarr;":"&darr;"):"&#8597;"}</span></button>`;
+  }).join("")}</div></li>`;
 }
 function memberPreview(detail){
   const id=detail?.expandedMember;
@@ -3161,7 +3177,6 @@ let listDetail = null;
 let listSelectionRequest = 0;
 let listMemberReturn = null;
 let listDirectory = { query:"", type:"all", scroll:0, problem:"", loading:false };
-let listExpanded = false;
 
 const currentWorkspaceLists = () => listWorkspace ? listWorkspace.lists : (Dial.state.lists || []);
 window.AdvisorListWorkspace = () => listWorkspace?.owner;
@@ -3383,10 +3398,11 @@ function paintListMemberRows(){
     const ordered=rows.map(it=>({it,name:it.name,team:team(it)})).sort(byTeam);
     ordered.forEach(({it},i)=>rows[i]=it);
   } else if (["name","firm","assets","touch","oldest"].includes(order)) rows.sort(directoryCompare(order));
-  const scores = new Map();
-  if (["call","email","reply"].includes(order)){
-    for (const it of rows) scores.set(it,listDates(it.crd)[["call","email","reply"].indexOf(order)] || 0);
-    rows.sort((a,b)=>scores.get(b)-scores.get(a));
+  const column=listActivityColumns.findIndex(([key])=>order===key || order===key+"-asc");
+  if (column>=0){
+    const scores=new Map(rows.map(it=>[it,listDates(it.crd)[column]||0]));
+    const direction=order.endsWith("-asc")?1:-1;
+    rows.sort((a,b)=>direction*(scores.get(a)-scores.get(b)));
   }
   listDetail.shown=rows;
   const filterCount=Object.values(filters).filter(Boolean).length+(listDetail.outreach?.kind && listDetail.outreach.kind!=="all"?1:0);
@@ -3409,15 +3425,15 @@ function paintListMemberRows(){
   }
 
   const body = listsBack.querySelector(".list-scroll");
-  body.innerHTML = rows.length ? `<ul class="lists-ul">${listExpanded ? '<li class="review-columns"><b>Advisor</b><span>My last call</span><span>Last email</span><span>Last reply</span><span></span></li>' : ""}${rows.map(it =>
-    `<li class="lists-row list-member-row${listExpanded?" member-wide":""}">
+  body.innerHTML = rows.length ? `<ul class="lists-ul">${listDetail.activityView ? listActivityHeader(order) : ""}${rows.map(it =>
+    `<li class="lists-row list-member-row${listDetail.activityView?" member-wide":""}">
       ${smart ? "" : `<input type="checkbox" data-list-member-select="${esc(it.crd)}"
         aria-label="Select ${esc(it.name || it.crd)}"${selected.has(String(it.crd)) ? " checked" : ""}>`}
       <button type="button" class="list-open" data-lists="preview" aria-expanded="${listDetail.expandedMember===String(it.crd)}" data-id="${esc(it.crd)}">
         <span class="member-name"><b>${esc(it.name || "Unnamed")}</b><span class="advisor-signals">${advisorSignals(it.crd)}</span></span>
         <small title="${esc(it.firm||"")}">${esc(it.firm||"")}</small>
         <span class="member-place">${esc([it.city,it.state].filter(Boolean).join(", "))}</span>
-      </button>${listExpanded ? listDatesMarkup(it.crd) : ""}${listDetail.reordering && listDetail.order==="saved" && rows.length===items.length ? `<div class="member-tools">${[-1,1].map(step=>`<button class="ask-btn" data-lists="reorder" data-step="${step}" data-id="${esc(it.crd)}" aria-label="Move ${esc(it.name)} ${step<0?"up":"down"}">${step<0?"↑":"↓"}</button>`).join("")}</div>` : listWorkspace?.owner?"":`<div class="member-tools">${memberQuickActions(it,null)}${quickButton(it.crd)}</div>`}
+      </button>${listDetail.activityView ? listDatesMarkup(it.crd) : ""}${listDetail.reordering && listDetail.order==="saved" && rows.length===items.length ? `<div class="member-tools">${[-1,1].map(step=>`<button class="ask-btn" data-lists="reorder" data-step="${step}" data-id="${esc(it.crd)}" aria-label="Move ${esc(it.name)} ${step<0?"up":"down"}">${step<0?"↑":"↓"}</button>`).join("")}</div>` : listWorkspace?.owner?"":`<div class="member-tools">${memberQuickActions(it,null)}${quickButton(it.crd)}</div>`}
       </li>`).join("")}</ul>`
     : `<p class="lists-none">${items.length ? "No members match your search." : "This list has no members yet."}</p>`;
   memberPreview(listDetail);
@@ -3460,6 +3476,7 @@ function listAction(label, action, attribute, disabled){
 function paintListEdit(){
   const d = listDetail;
   if (!listsBack || !d) return;
+  listsBack.classList.toggle("expanded",!!d.activityView);
   const n = d.items.length;
   const owner = listWorkspace?.owner;
   const id = esc(d.id);
@@ -3467,7 +3484,9 @@ function paintListEdit(){
   listsBack.innerHTML = `<div class="ask lists lists-workspace list-member-workspace" aria-labelledby="listsWorkspaceTitle">
     <div class="list-toolbar">
       <button type="button" class="ask-btn ghost" data-lists="edit-back">← Lists</button>
-      <button type="button" class="ask-btn ghost" data-lists="expand">${listExpanded ? "Dock" : "Full view"}</button>
+      <button type="button" class="ask-btn ghost list-view-toggle" data-lists="activity-view" aria-pressed="${!!d.activityView}">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10M16 10v10"/></svg>
+        ${d.activityView?"Compact view":"Activity view"}</button>
       <button type="button" class="ask-btn ghost list-close" data-lists="close" aria-label="Close Lists" title="Close Lists">×</button>
     </div>
     <div class="list-member-title">
@@ -3500,7 +3519,8 @@ function paintListEdit(){
       <input type="search" id="listMemberSearch" class="ask-name" value="${esc(d.query)}" placeholder="Search members" aria-label="Search members">
       <select id="listMemberSort" class="ask-name" aria-label="Sort members">
         <option value="saved">List order</option>${directorySortOptions(d.order)}
-        ${[["call","Last call"],["email","Last email"],["reply","Last reply"]].map(([v,text])=>`<option value="${v}"${d.order===v?" selected":""}>${text}</option>`).join("")}
+        ${listActivityColumns.map(([key,label])=>`<option value="${key}"${d.order===key?" selected":""}>${label}</option>
+          <option value="${key}-asc"${d.order===key+"-asc"?" selected":""}>${label} (oldest)</option>`).join("")}
       </select>
       <details class="member-filters" ${d.filtersOpen?"open":""}><summary aria-controls="memberFilters">Filters</summary></details>
     </div>
@@ -3522,6 +3542,7 @@ function paintListEdit(){
       ${listAction("Add to List", "add-selected", "", "")}
       <button type="button" class="ask-btn grave" data-lists="remove-members">Remove</button>
     </div>`}
+    ${d.activityView ? '<div class="list-activity-note">My activity &middot; None means no record was found</div>' : ""}
     <div class="list-scroll"></div>
     ${owner?"":quickBar("＋ Add to")}
   </div>`;
@@ -3686,6 +3707,7 @@ function listImportExceptions(){
 
 function paintListImporter(){
   if (!listsBack || !listImport) return;
+  listsBack.classList.remove("expanded");
   const imp = listImport, result = imp.resolved, plan = listImportPlan();
   const exceptions = listImportExceptions();
   const merge = plan && imp.target ? mergeListContacts(imp.target.items,plan.people) : null;
@@ -4105,7 +4127,7 @@ function paintListDirectoryRows(){
 
 function paintListManager(){
   if (!listsBack) return;
-  listsBack.classList.toggle("expanded", listExpanded);
+  listsBack.classList.remove("expanded");
   if (listImport) return paintListImporter();
   if (audiencePreview) return paintAudiencePreview();
   if (listDetail) return paintListEdit();
@@ -4116,7 +4138,6 @@ function paintListManager(){
     <div class="list-toolbar">
       <button type="button" class="ask-btn primary" data-lists="new">＋ New list</button>
       ${listWorkspace ? "" : `<button type="button" class="ask-btn" data-lists="import-open" title="Import an Excel or CSV file, or paste addresses">↑ Import contacts</button>`}
-      <button type="button" class="ask-btn ghost" data-lists="expand">${listExpanded ? "Dock" : "Full view"}</button>
     </div>
     <div class="list-toolbar">
       <input type="search" id="listDirectorySearch" class="ask-name" value="${esc(listDirectory.query)}" placeholder="Search lists" aria-label="Search lists">
@@ -4188,11 +4209,31 @@ document.addEventListener("click", async e => {
   try {
     if (act === "close") return closeListManager();
     if (act === "retry") { closeListManager(); return await openListManager(); }
-    if (act === "expand") {
+    if (act === "activity-view" && detail) {
+      const body=listsBack.querySelector(".list-scroll");
+      const top=body.getBoundingClientRect().top+(body.querySelector(".review-columns")?.offsetHeight||0);
+      const rows=[...body.querySelectorAll(".list-member-row")];
+      const index=rows.findIndex(row=>row.getBoundingClientRect().bottom>top);
+      const offset=index<0?0:rows[index].getBoundingClientRect().top-top;
       captureListScroll();
-      listExpanded = !listExpanded;
-      paintListManager();
-      return focusListDialog('[data-lists="expand"]');
+      detail.activityView=!detail.activityView;
+      paintListEdit();
+      const next=listsBack.querySelector(".list-scroll");
+      const anchor=next.querySelectorAll(".list-member-row")[index];
+      if(anchor){
+        next.scrollTop+=anchor.getBoundingClientRect().top-next.getBoundingClientRect().top
+          -(next.querySelector(".review-columns")?.offsetHeight||0)-offset;
+        detail.scroll=next.scrollTop;
+      }
+      return focusListDialog('[data-lists="activity-view"]');
+    }
+    if (act === "sort-activity" && detail?.activityView && !detail.reordering) {
+      const key=b.dataset.key;
+      detail.order=detail.order===key?key+"-asc":key;
+      listsBack.querySelector("#listMemberSort").value=detail.order;
+      detail.scroll=0;
+      paintListMemberRows();
+      return focusListDialog(`[data-lists="sort-activity"][data-key="${key}"]`);
     }
     if (act === "edit-back" || act === "audience-back") {
       ++listSelectionRequest;

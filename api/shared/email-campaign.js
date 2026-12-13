@@ -19,7 +19,7 @@ async function preference(user, {id,action}) {
 async function hold(user,id,input,recipients) {
   if (!recipients.length) return;
   const payload=JSON.stringify({recipients, materialFamilyIds:input.materialFamilyIds, attachmentIds:input.attachmentIds,
-    includeAttachments:!!input.includeAttachments, fieldValues:input.fieldValues, minimum:input.minimum || {}});
+    includeAttachments:!!input.includeAttachments, fieldValues:input.fieldValues, waitForCurrent:input.waitForCurrent===true, minimum:input.minimum || {}});
   const table=await db.table("campaigns"), partitionKey=user+":"+id;
   let chunks=0;
   for(let i=0;i<payload.length;i+=24000)
@@ -51,6 +51,7 @@ async function inspect(who,manifest,svc) {
   const blocked=await require("./email-suppress").blockedAmong(candidates);
   const preview=await svc.previewMaterials(who,{...data,recipients:candidates});
   const ready=preview.rows.filter(r=>!excluded.has(r.email)&&!blocked.has(r.email)&&!r.unavailable.length
+    && (!data.waitForCurrent || (!r.behindCurrent && !r.older && r.documents.every(d=>d.freshness!=="stale")))
     && r.documents.every(d=>!data.minimum[d.familyId] || d.periodKey>=data.minimum[d.familyId]));
   if(!ready.length) return null;
   const expectedMaterialSignatures=Object.fromEntries(ready.map(r=>[r.email,r.signature]));

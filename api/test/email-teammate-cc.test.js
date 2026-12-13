@@ -201,3 +201,32 @@ test("the envelope explains every copied address, including a teammate", () => {
   assert.ok(/teammateCc/.test(fn[0]),
     "a teammate copy would appear on the envelope with no reason given");
 });
+
+test("only applied copies replace separate messages, and clearing Cc does not recreate them", async t => {
+  const service = require("../shared/email-service");
+  const store = require("../shared/email-store");
+  const registry = require("../shared/recipient-registry");
+  const suppress = require("../shared/email-suppress");
+  const batch = { id: "batch", status: "editing", recipientCount: 3, senderMail: "sender@example.test" };
+  const primary = { id: "a", contactId: "1", recipientEmail: "a@example.test", state: "editing" };
+  let rows = [primary, { id: "b", recipientEmail: "B@example.test", state: "editing" },
+    { id: "c", recipientEmail: "c@example.test", state: "editing" }];
+  t.mock.method(store, "getBatch", async () => batch);
+  t.mock.method(store, "getMessage", async () => primary);
+  t.mock.method(store, "listMessages", async () => rows);
+  t.mock.method(store, "patchMessage", async (_, id, key, patch) => {
+    primary.teammateCc = JSON.parse(patch.teammateCcJson);
+  });
+  t.mock.method(store, "deleteMessage", async (_, id, key) => { rows = rows.filter(r => r.id !== key); });
+  t.mock.method(store, "patchBatch", async (_, id, patch) => Object.assign(batch, patch));
+  t.mock.method(registry, "verifyTeammates", async (_, wanted) => wanted);
+  t.mock.method(suppress, "blockedAmong", async () => new Map([["c@example.test", true]]));
+  const update = teammates => service.updateMessageCc({ id: "rep" },
+    { batchId: batch.id, messageId: primary.id, teammates });
+  const result = await update(["b@example.test","c@example.test"]);
+  assert.deepEqual(result.ccApplied, ["b@example.test"]);
+  assert.deepEqual(result.ccSuppressed, ["c@example.test"]);
+  assert.equal(result.batch.recipientCount, 2);
+  assert.deepEqual(result.messages.map(m => m.id), ["a","c"]);
+  assert.deepEqual((await update([])).messages.map(m => m.id), ["a","c"]);
+});

@@ -2783,7 +2783,7 @@ function paintWorkBadge(){
   badge.textContent = n > 99 ? "99+" : String(n);
   badge.hidden = !n;
   const button = $("workBtn");
-  if (!button) return;
+  if (!button || button.classList.contains("mail-bell")) return;
   const statusNote = workStatus.kind === "reconnect" ? ", Microsoft 365 reconnect required"
     : workStatus.trusted ? "" : ", mailbox sync incomplete";
   button.hidden = !n && workStatus.kind !== "reconnect";

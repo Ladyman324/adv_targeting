@@ -1055,6 +1055,12 @@ async function previewMaterials(who, input, deps = {}) {
         strategy: doc.strategy || "general", freshness: materials.freshnessOf(doc) })),
       signature: materialSignature(documents), unavailable, older: false };
   });
+  // The selected audience may all route to the same older edition.
+  // Keep the original batch-relative comparison for existing follow-up flows.
+  const availability = materials.materialAvailability(all.filter(doc => familyIds.includes(doc.familyId)));
+  const olderIds = new Set(Object.values(availability).flatMap(routes =>
+    Object.values(routes).flatMap(route => route.documents.filter(d => d.older).map(d => d.id))));
+  for (const row of rows) row.behindCurrent = row.documents.some(d => olderIds.has(d.id) || d.freshness === "stale");
   const newest = new Map();
   for (const row of rows) for (const doc of row.documents) {
     if (!doc.periodKey) continue;
