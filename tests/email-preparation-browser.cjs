@@ -123,7 +123,11 @@ const materialAvailability = require("../api/shared/email-materials")
       await readiness.getByText("Selected attachment versions and dates").click();
       await readiness.getByText("June commentary - 2026-Q2 / 2026-06-30").waitFor();
       assert.match(await page.locator(".email-material-row .email-attachment-chip").nth(2).getAttribute("title"),/2026-Q1/);
-      await reviewButton.click();
+      await review.getByRole("button",{name:/Personalize 5 emails/}).waitFor();
+      assert.equal(await review.locator(".paper-breakdown").isVisible(),false);
+      assert.match(await review.locator(".paper-counts").innerText(),/4 held/);
+      assert.equal(await page.locator("#sharedBodyEditor [data-token]").first().innerText(),"{First name}");
+      await page.locator(".email-summary button").click();
       await reviewButton.waitFor({ state: "hidden" });
       await review.getByRole("heading", { name: "10 contacts selected" }).waitFor();
       await review.getByText("1 need contact review").click();
@@ -149,7 +153,6 @@ const materialAvailability = require("../api/shared/email-materials")
       await review.waitFor({ state: "hidden" });
       await material.check();
       missing = 4;
-      await reviewButton.click();
       await review.getByRole("button", { name: /Personalize 5 emails/ }).click();
       await page.getByText("4 waiting for materials.",{exact:false}).waitFor();
       const writeOps = calls.filter((item) => ["save_list", "create_batch"].includes(item.op));
@@ -158,6 +161,10 @@ const materialAvailability = require("../api/shared/email-materials")
       await page.locator(".mail-search input[type=search]").press("ArrowDown");
       await page.locator('[data-email="pick"][data-index="1"]').locator("..").filter({has:page.locator("button")}).waitFor();
       assert.equal(await page.locator(".email-jump li.on [data-email=pick]").getAttribute("data-index"),"1");
+      await page.locator('.email-jump [data-index="2"]').click();
+      await page.waitForFunction(()=>document.activeElement?.dataset.index==="2");
+      await page.keyboard.press("ArrowDown");
+      await page.locator('.email-jump li.on [data-index="3"]').waitFor();
       assert.deepEqual(writeOps[0].input.held.map(row=>row.contactId), ["100","101","102","103"]);
       assert.deepEqual(writeOps[0].input.recipients.map((row) => row.contactId), ["104", "105", "106", "107", "108"]);
       assert.equal(Object.keys(writeOps[0].input.expectedMaterialSignatures).length, 5);

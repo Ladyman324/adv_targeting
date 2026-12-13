@@ -1066,8 +1066,15 @@
     const sheet=document.createElement("div");
     sheet.className="mail-paper";
     host.querySelector(".email-label").before(sheet);
-    sheet.innerHTML=`<div class="paper-row"><span>From</span>${esc(from)}</div>
-      <div class="paper-row"><span>To</span>${esc(to)}</div>`;
+    let name=from&&from===catalog?.connection?.mailbox?senderFields().sender_name:"";
+    if(name&&catalog.signatureHtml){
+      const signatureCopy=document.createElement("template");
+      signatureCopy.innerHTML=catalog.signatureHtml;
+      const signed=signatureCopy.content.querySelector("strong")?.textContent?.trim();
+      if(signed?.startsWith(name+","))name=signed;
+    }
+    sheet.innerHTML=`<div class="paper-row"><span>From</span><div>${name?esc(name)+"　":""}<span>${esc(from)}</span></div></div>
+      <div class="paper-row"><span>To</span><div>${esc(to)}</div></div>`;
     const title=host.querySelector("#"+subject).closest("label");
     title.firstChild.textContent="Subject";
     title.classList.add("paper-row");
@@ -1081,12 +1088,10 @@
     sheet.insertAdjacentHTML("beforeend",'<div class="mail-signature">'+signature+'</div>');
     const toolbar=wrap.querySelector(".email-rich-toolbar");
     toolbar.querySelector('[data-format="removeFormat"]').textContent="Tₓ";
-    if(body==="sharedBody"){
+    if(body==="sharedBody"||body==="emailCommonBody"){
       toolbar.insertAdjacentHTML("beforeend",'<button type="button" class="paper-token">+ First name</button>');
       toolbar.lastChild.onclick=()=>{
-        const editor=wrap.querySelector(".email-rich-editor");
-        editor.focus();
-        document.execCommand("insertText",false,"{{first_name}}");
+        wrap.querySelector(".email-rich-editor").insertGreeting();
       };
     }
     paperFiles(host,files);
@@ -1094,7 +1099,90 @@
 
   function paperFiles(host,files){
     const strip=host.querySelector(".paper-files");
-    if(strip) strip.innerHTML=files.map(name=>`<span>▤ &nbsp;${esc(name)}</span>`).join("");
+    if(strip) strip.innerHTML=files.map(name=>`<span><svg aria-hidden="true" viewBox="0 0 16 18"><path d="M2 1h7l5 5v11H2zM9 1v5h5M5 10h6M5 13h5"/></svg>${esc(name)}</span>`).join("");
+  }
+
+  function desktopReview(setup){
+    const panel=setup.querySelector("#emailPreparationReview");
+    const action=setup.querySelector("#emailCreateButton");
+    const waiting=document.createElement("div");
+    waiting.className="paper-waiting";
+    setup.querySelector(".mail-settings").before(waiting);
+    let timer, sequence=0;
+    const schedule=event=>{
+      if(event?.target.closest("#emailPreparationReview"))return;
+      if(preparationReview&&!preparationBusy&&event?.target.closest("#emailSetupPreview,#senderFields")){
+        // Wording does not affect routing. The final prepare still rechecks every address and edition.
+        preparationReview={...preparationReview,key:JSON.stringify(preparationInputs())};
+        return;
+      }
+      clearTimeout(timer);
+      const id=++sequence;
+      waiting.replaceChildren();
+      timer=setTimeout(async()=>{
+        if(!setup.isConnected||shell().hidden||preparationBusy||preparationReview||action.disabled)return;
+        if([...setup.querySelectorAll("[data-field],#customDays")].some(x=>!x.checkValidity()||(x.required&&!x.value.trim())))return;
+        const inputs=preparationInputs();
+        if(!inputs.recipients.length)return;
+        const current=()=>id===sequence&&setup.isConnected&&!shell().hidden&&!preparationBusy&&!preparationReview&&
+          JSON.stringify(inputs)===JSON.stringify(preparationInputs());
+        try{
+          const review=await checkPreparation(inputs);
+          if(current())showPreparationReview(review,false,true);
+        }catch(error){
+          if(current())notice("Couldn’t verify recipients. Select Review recipients to retry. "+error.message,true);
+        }
+      },400);
+    };
+    setup.addEventListener("input",schedule);
+    setup.addEventListener("change",schedule);
+    setup.addEventListener("refresh-files",schedule);
+    schedule();
+  }
+
+  function compactReview(panel,ready,held,review,automatic){
+    const setup=panel.closest(".mail-desktop");
+    const groups=new Map();
+    for(const row of held){
+      const name=channelLabel(row.channel)||"Other";
+      groups.set(name,(groups.get(name)||0)+1);
+    }
+    setup.querySelector(".paper-waiting").textContent=[...groups].map(([name,n])=>name+" · "+n+" waiting for materials").join("　");
+    const details=document.createElement("div");
+    details.className="paper-breakdown";
+    details.id="reviewBreakdown";
+    const actions=panel.querySelector(".email-material-review-actions");
+    while(panel.firstChild!==actions)details.append(panel.firstChild);
+    const prepare=actions.querySelector("[data-email=prepare-reviewed]");
+    if(prepare)prepare.textContent="Personalize "+ready.length+" email"+(ready.length===1?"":"s")+" →";
+    actions.querySelector("[data-email=edit-preparation]").textContent="Edit selection";
+    panel.prepend(details);
+    panel.insertAdjacentHTML("afterbegin",`<button type="button" class="paper-counts" aria-controls="reviewBreakdown" title="Review recipients">
+      <b>✓ ${ready.length} ready</b>${held.length?`<span>${held.length} held</span>`:""}${review.blocked.length?`<span>${review.blocked.length} excluded</span>`:""}${review.selected} total ›</button>`);
+    const toggle=panel.firstElementChild;
+    const expand=open=>{
+      details.hidden=!open;
+      toggle.setAttribute("aria-expanded",String(open));
+      actions.querySelector(".ghost").hidden=!open;
+    };
+    toggle.onclick=()=>expand(details.hidden);
+    expand(!automatic||!ready.length);
+  }
+
+  function editionTime(period){
+    const q=/^(\d{4})-Q([1-4])$/.exec(period);
+    return q?Date.UTC(+q[1],+q[2]*3,0):Date.parse(period)||0;
+  }
+
+  function editionLabel(period){
+    if(/^\d{4}-(0[1-9]|1[0-2])$/.test(period))
+      return new Date(period+"-01T12:00:00").toLocaleDateString("en-US",{month:"short",year:"numeric"});
+    const q=/^(\d{4})-Q([1-4])$/.exec(period);
+    if(q)return "Q"+q[2]+" "+q[1];
+    const date=/^(\d{4})-(\d\d)-(\d\d)$/.exec(period)||/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(period);
+    if(!date)return period;
+    const [year,month,day]=date[1].length===4?date.slice(1):[date[3],date[1],date[2]];
+    return new Date(+year,+month-1,+day).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"});
   }
 
   function composeLayout(){
@@ -1116,14 +1204,21 @@
     const summary=left.querySelector(".email-summary");
     const count=summary.querySelector("b");
     summary.innerHTML=`<b>${esc(sourceList?.name||"Selected recipients")}</b><button type="button">Review ›</button><br>`;
-    summary.append(count," selected for email");
+    const total=keptRecipients().length+savedListExclusions.length;
+    count.textContent=total;
+    summary.append(count,total===1?" contact in this batch":" contacts in this batch");
+    summary.insertAdjacentHTML("afterbegin",'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h2M3 12h2M3 18h2"/></svg>');
     summary.querySelector("button").onclick=()=>{
       const panel=document.getElementById("emailPreparationReview");
       if(panel.hidden) document.getElementById("emailCreateButton").click();
-      else panel.querySelector("h4").focus();
+      else {
+        if(panel.querySelector(".paper-breakdown")?.hidden)panel.querySelector(".paper-counts").click();
+        panel.querySelector("h4").focus();
+      }
     };
     const capacity=left.querySelector(".email-capacity");
     if(capacity&&!capacity.classList.contains("unavailable"))settings.append(capacity);
+    settings.querySelector("summary").innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 6h6m5 0h9M2 17h10m5 0h5M8 4h5v4H8zM12 15h5v4h-5z"/></svg>Additional settings <small>CC recipients, filter email domains and set follow-up reminders</small>';
     const admin=left.querySelector(".email-admin-link");
     if(admin)settings.append(admin);
     if(!left.querySelector("#emailDocs input"))left.querySelector("#emailDocs").hidden=true;
@@ -1131,11 +1226,15 @@
     if(families){
       families.querySelector("legend").innerHTML='Materials <small class="material-count"></small>';
       families.querySelector("legend").insertAdjacentHTML("afterend",'<div class="paper-columns"><span>Latest edition</span><span>Gen.</span><span>ML</span><span>MS</span><span>RJ</span><span>UBS</span></div>');
-      families.insertAdjacentHTML("beforeend",'<div class="paper-key">✓ Current　 <span>◷ Older / partial</span>　 <strong>× Unavailable</strong></div>');
+      const rows=document.createElement("div");
+      rows.className="paper-series";
+      rows.append(...families.querySelectorAll(".email-material-row"));
+      families.append(rows);
+      families.insertAdjacentHTML("beforeend",'<div class="paper-key">Current　 <span>Older approved / partial</span>　 <strong>Unavailable</strong></div>');
       for(const label of families.querySelectorAll("label[data-family]")){
         const editions=catalog.documents.filter(x=>x.familyId===label.dataset.family)
-          .map(x=>x.periodKey||x.asOfDate).filter(Boolean).sort();
-        if(editions.length) label.querySelector("small").textContent=editions.at(-1);
+          .map(x=>x.periodKey||x.asOfDate).filter(Boolean).sort((a,b)=>editionTime(a)-editionTime(b));
+        if(editions.length) label.querySelector("small").textContent=editionLabel(editions.at(-1));
       }
     }
     const versions=left.querySelector("#emailTemplateReadiness");
@@ -1154,7 +1253,18 @@
       paperFiles(setup,names);
       footer.querySelector(".paper-counts").textContent=keptRecipients().length+savedListExclusions.length+" selected";
     };
+    const series=left.querySelector(".paper-series");
+    if(series){
+      const rows=[...series.children];
+      const prioritize=()=>{
+        rows.forEach(row=>row.style.order=row.querySelector("input").checked?"-1":"0");
+        series.scrollTop=0;
+      };
+      prioritize();
+      left.querySelector("#emailTemplate")?.addEventListener("change",prioritize);
+    }
     paint();
+    desktopReview(setup);
     setup.addEventListener("refresh-files",paint);
     setup.addEventListener("change",paint,true);
 
@@ -1184,6 +1294,7 @@
         if(i%2===0) return part;
         const mark=document.createElement("span");
         mark.dataset.token=part; mark.textContent=part; mark.contentEditable="false";
+        if(!document.body.classList.contains("field-app") && part==="{{first_name}}")mark.textContent="{First name}";
         if(part.startsWith("[[")){
           mark.className="needs-value";
           mark.onclick=()=>document.querySelector('[data-field="'+part.slice(2,-2).toLowerCase()+'"]')?.focus();
@@ -1211,7 +1322,7 @@
       subject.value=pattern.replace(salesToken,display);
       if(inputs.every(n=>!n.required||n.value.trim()) && document.getElementById("emailNotice")?.textContent==="Complete the required message fields.")notice("");
       editor.querySelectorAll("[data-token]").forEach(mark=>{
-        if(mark.dataset.chart)return;
+        if(mark.dataset.chart||mark.dataset.token.startsWith("{{"))return;
         mark.textContent=mark.dataset.token.replace(salesToken,display);
         mark.classList.toggle("needs-value",mark.textContent.startsWith("[["));
       });
@@ -1220,7 +1331,7 @@
     subject.patternValue=()=>pattern;
     if(!document.body.classList.contains("field-app")){
       host.querySelectorAll(":scope > p:not(.email-fine)").forEach(line=>line.remove());
-      mailPaper(host,catalog.connection.mailbox,sourceList?.name||"Selected recipients","sharedSubject","sharedBody",[],catalog.signatureHtml||"");
+      mailPaper(host,catalog.connection.mailbox,(sourceList?.name||"Selected recipients")+" ("+keptRecipients().length+")","sharedSubject","sharedBody",[],catalog.signatureHtml||"");
       if(host.closest(".mail-desktop"))host.closest(".mail-desktop").dispatchEvent(new Event("refresh-files"));
     }
   }
@@ -1256,7 +1367,7 @@
     return { held, ready };
   }
 
-  function showPreparationReview(review, newerOnly = false) {
+  function showPreparationReview(review, newerOnly = false, automatic = false) {
     preparationReview = review;
     const panel = document.getElementById("emailPreparationReview");
     const { held, ready } = preparationSelection(review, newerOnly);
@@ -1319,15 +1430,11 @@
       ${ready.length ? '<p class="email-fine">Nothing is sent until you approve the prepared emails.</p>' : ""}`;
     const reviewButton = document.getElementById("emailCreateButton");
     if (reviewButton) reviewButton.hidden = true;
-    if(panel.closest?.(".mail-desktop")){
-      const prepare=panel.querySelector("[data-email=prepare-reviewed]");
-      if(prepare)prepare.textContent="Personalize "+ready.length+" email"+(ready.length===1?"":"s")+" →";
-      panel.querySelector("p").innerHTML=`<span class="paper-counts"><b>✓ ${ready.length} ready</b>${held.length?`<span>${held.length} held</span>`:""}${review.blocked.length?`<span>${review.blocked.length} excluded</span>`:""}${review.selected} total</span>`;
-    }
+    if(panel.closest?.(".mail-desktop"))compactReview(panel,ready,held,review,automatic);
     const period = panel.querySelector("#emailNewerOnly");
     if (period) period.addEventListener("change", (event) => {
       event.stopPropagation();
-      showPreparationReview(review, period.checked);
+      showPreparationReview(preparationReview||review, period.checked);
       panel.querySelector("#emailNewerOnly").focus({ preventScroll: true });
     });
   }
@@ -1528,7 +1635,7 @@
       <button type="button" id="emailCreateButton" class="ask-btn primary" data-email="review-preparation"${
         templates.length && recipients.length ? "" : " disabled"}>Review recipients</button></div></div>`;
     document.querySelector(".mail-compose").addEventListener("input",event=>{
-      if(preparationReview&&!event.target.closest("#emailPreparationReview"))clearPreparationReview();
+      if(preparationReview&&!event.target.closest("#emailPreparationReview,.mail-desktop #emailSetupPreview,.mail-desktop #senderFields"))clearPreparationReview();
     });
     const reminder=document.getElementById("followUpDays");
     if(reminder){
@@ -1610,7 +1717,7 @@
     showSuggested();
     if(!document.body.classList.contains("field-app"))composeLayout();
     document.querySelector(".email-setup").addEventListener("change", (event) => {
-      if (!event.target.closest("#emailPreparationReview") && preparationReview) clearPreparationReview();
+      if (!event.target.closest("#emailPreparationReview,.mail-desktop #emailSetupPreview,.mail-desktop #senderFields") && preparationReview) clearPreparationReview();
     });
     paintMixed();
   }
@@ -2371,6 +2478,7 @@ function routesHtml() {
       sync();
     };
     for (const name of ["mouseup", "keyup", "touchend"]) editor.addEventListener(name, remember);
+    editor.insertGreeting=()=>command("insertHTML",'<span contenteditable="false" data-token="{{first_name}}">{First name}</span>');
     editor.addEventListener("input", sync);
     toolbar.addEventListener("pointerdown", event => {
       remember();
@@ -3301,11 +3409,16 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         pick.dataset.initials=(x.recipientName||x.recipientEmail).trim().split(/\s+/).map(p=>p[0]).filter(Boolean).slice(0,2).join("").toUpperCase();
         pick.title=pick.querySelector("small").textContent;
         pick.querySelector("small").textContent=x.companyName||x.recipientEmail;
-        if(["editing","ready"].includes(x.state)&&!x.subjectOverridden&&!x.bodyOverridden)pick.querySelector("em").hidden=true;
+        if(["editing","ready"].includes(x.state)){
+          const tag=pick.querySelector("em");
+          if(x.subjectOverridden||x.bodyOverridden){tag.textContent="Edited";tag.classList.add("edited-tag");}
+          else tag.hidden=true;
+        }
       });
       jump.insertAdjacentHTML("afterend",`<div class="paper-position">${cursor+1} of ${count}<span>↑ ↓ to browse</span></div>`);
       const heading=individual.querySelector("h3");
       heading.textContent="Individual email";
+      individual.querySelector(".email-rich-toolbar").insertAdjacentHTML("beforeend",`<small class="editing-who">Editing only ${esc(m.recipientName||m.recipientEmail)}</small>`);
       const reset=individual.querySelector('[data-email="reset-one"]');
       if(reset){heading.after(reset);individual.querySelector(".email-override").remove();}
       else heading.insertAdjacentHTML("afterend","<small>Using shared message</small>");
@@ -3419,10 +3532,10 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       };
     }
     requestAnimationFrame(()=>{
-      if(!jump.isConnected || workspace.stage===0)return;
+      if(!jump.isConnected || workspace.stage!==1)return;
       const active=jump.querySelector("li.on");
       active?.scrollIntoView({block:"nearest"});
-      if(workspace.restoreFocus) active?.querySelector("button").focus({preventScroll:true});
+      if(workspace.restoreFocus&&!active?.hidden) active?.querySelector("button").focus({preventScroll:true});
       workspace.restoreFocus=false;
     });
   }
@@ -4956,7 +5069,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         recipients = recipients.filter(keep);
         savedListExclusions = savedListExclusions.filter(keep);
         const count = document.getElementById("emailKeptCount");
-        if (count) count.textContent = keptRecipients().length;
+        if (count) count.textContent = keptRecipients().length+(count.closest(".mail-desktop")?savedListExclusions.length:0);
         const domains = document.getElementById("emailDomainPicker");
         if (domains) domains.innerHTML = domainPicker();
         paintMixed();
@@ -4982,6 +5095,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     }
     if (action === "pick") {
       if (!await saveOne()) return;
+      if(button.closest(".mail-desktop"))workspace.restoreFocus=true;
       cursor = Number(button.dataset.index) || 0; composerView(); return;
     }
     if (action === "step") {

@@ -1293,3 +1293,105 @@
  .mail-desktop .mail-columns,.mail-desktop[data-stage="2"]{grid-template-columns:minmax(330px,45%) minmax(0,1fr)}
  .mail-desktop .mail-options,.mail-desktop .paper-review,.mail-desktop #emailSetupPreview{padding:14px}
 }
+
+/* Match the desktop letter to the Outlook-style preview, with independent
+   scrolling for a long materials catalog and the editable message. */
+@media(min-width:761px){
+ .email-compose:has(.mail-desktop){width:min(1480px,96vw);height:min(1080px,95dvh);font:14px/1.45 "Segoe UI",system-ui,sans-serif;--muted:#a3b0bd;--hair:#2b3642}
+ .email-compose:has(.mail-desktop) .email-head .eyebrow{font-size:0}
+ .email-compose:has(.mail-desktop) .email-head .eyebrow:after{content:"ADVISOR MAP";font:700 10px "Segoe UI";letter-spacing:1.5px}
+ .email-compose:has(.mail-desktop) #emailTitle{font:700 20px "Segoe UI";letter-spacing:-.5px}
+ .mail-desktop .mail-columns{grid-template-columns:minmax(365px,43%) minmax(0,1fr)}
+ .mail-desktop .mail-options,.mail-desktop #emailSetupPreview,.mail-desktop .email-editor,.mail-desktop .email-list{scrollbar-width:thin;scrollbar-color:var(--hair) transparent;font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+ .mail-desktop .mail-options,.mail-desktop #emailSetupPreview{padding:24px}
+ .mail-desktop .mail-options h3,.mail-desktop .mail-heading h3,.mail-desktop .email-families legend,.mail-desktop .mail-options>.email-label,.mail-desktop .email-editor h3{font:600 16px/1.45 "Segoe UI",sans-serif}
+ .mail-desktop .mail-options h3 .paper-link,.mail-desktop .email-summary button{font:600 13px "Segoe UI",sans-serif}
+ .mail-desktop .mail-heading .ghost{color:var(--muted);font:600 13px "Segoe UI";padding:0}
+ .mail-desktop .mail-heading .ghost:before{content:"↶ "}
+ .mail-desktop .email-summary{padding:13px 90px 13px 57px;font:12px/1.5 "Segoe UI";margin:8px 0 18px}
+ .mail-desktop .email-summary>b:first-child{font:700 14px "Segoe UI"}
+ .mail-desktop .email-summary svg,.mail-desktop .mail-settings svg,.paper-files svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+ .mail-desktop .email-summary svg{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:34px;height:34px;border-radius:50%;color:var(--accent);background:#27b7a02b;padding:9px}
+ .mail-desktop .mail-options>.email-label{padding:17px 0}
+ .mail-desktop #emailTemplate{font:14px "Segoe UI"}
+ .mail-desktop .paper-series{max-height:clamp(165px,calc(95dvh - 606px),415px);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--hair) transparent}
+ .mail-desktop .email-material-row{min-height:55px;padding:9px 0}
+ .mail-desktop .email-material-row label[data-family] input{width:16px;height:16px;margin:0;flex:none}
+ .mail-desktop .email-material-row label[data-family] b{font:400 14px "Segoe UI"}
+ .mail-desktop .email-material-row label[data-family] small{font:12px "Segoe UI";margin-top:3px;color:var(--muted)}
+ .mail-desktop .email-families{margin:16px 0 0}
+ .mail-desktop .paper-key,.mail-desktop .paper-key strong,.mail-desktop .paper-key span{color:var(--muted);font:11px "Segoe UI"}
+ .paper-key:before,.paper-key span:before,.paper-key strong:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:var(--accent)}
+ .paper-key span:before{background:#ffc073}
+ .paper-key strong:before{background:#ff8296}
+ .paper-waiting{color:#ffc67c;font:12px/1.5 "Segoe UI";margin-top:6px}
+ .paper-waiting:empty{display:none}
+ .mail-desktop .mail-settings{margin:12px 0 0}
+ .mail-desktop .mail-settings summary{display:block;position:relative;padding:0 26px;font:600 14px "Segoe UI"}
+ .mail-desktop .mail-settings summary svg{position:absolute;width:17px;top:9px;left:0;color:var(--muted)}
+ .mail-desktop .mail-settings summary:after{position:absolute;right:1px;top:4px;content:"→";font-size:18px;color:var(--muted)}
+ .mail-desktop .mail-settings[open] summary:after{content:"↓"}
+ .mail-desktop .mail-settings summary small{font:12px "Segoe UI"}
+ .mail-desktop .mail-paper{min-height:clamp(405px,calc(95dvh - 265px),790px);font:14px/1.52 "Segoe UI",sans-serif}
+ .mail-paper .paper-row{font:13px/1.5 "Segoe UI";padding:10px 0;margin:0 20px;border-color:#dfe6ed}
+ .mail-paper .paper-row:first-child{padding-top:16px}
+ .mail-paper label.paper-row{font:13px "Segoe UI";padding-bottom:14px}
+ .mail-paper .paper-row input{font:600 14px "Segoe UI"!important}
+ .paper-row>div>span{color:#6c7e92}
+ .mail-paper{background:linear-gradient(#f8fafc 140px,#fff 140px)}
+ .paper-files{background:white}
+ .paper-files span{display:flex;align-items:center;gap:6px;font:12px "Segoe UI";padding:8px}
+ .paper-files svg{width:13px;height:15px;color:#bd4545;flex:none}
+ .mail-paper .email-rich-toolbar button:not(.mail-color){font:14px "Segoe UI";padding:4px 9px;min-width:30px}
+ .mail-paper .email-rich-toolbar button[data-format=underline]{margin-right:12px;position:relative}
+ .mail-paper .email-rich-toolbar button[data-format=underline]:after{content:"";position:absolute;top:7px;right:-7px;height:18px;width:1px;background:#c6d1da}
+ .mail-paper .email-rich-toolbar .mail-color{width:19px;height:19px;margin:0 3px}
+ .mail-desktop .mail-paper .email-rich-editor{font:14px/1.52 "Segoe UI",sans-serif;color:#253443;padding:16px 22px;flex:1}
+ .mail-desktop .mail-paper .email-rich-wrap,.mail-desktop .mail-paper label.email-grow{display:flex;flex-direction:column}
+ .mail-paper .email-rich-editor span[data-token]:not(.mail-chart){font-weight:600;padding:2px 5px;border-radius:5px}
+ .editing-who{margin-left:auto;font:12px "Segoe UI";color:#516271}
+ .mail-desktop .email-list li button[data-email="pick"] .edited-tag{color:var(--accent);font-weight:600}
+ .mail-desktop .email-list .mail-search .mail-heading{margin:0}
+ .mail-desktop .email-list li button[data-email="pick"] span{font:600 14px "Segoe UI"}
+ .mail-desktop .email-list li button[data-email="pick"] small{font:12px "Segoe UI"}
+ .mail-desktop .mail-prepare:has(#emailPreparationReview:not([hidden])){display:flex;max-height:46vh;align-items:flex-end;flex-wrap:wrap;gap:0}
+ .mail-desktop #emailPreparationReview:not([hidden]){width:100%;padding:0;margin:0;border:0;background:none;display:flex;flex-wrap:wrap;gap:8px;align-items:center;max-height:none;overflow:visible}
+ .mail-desktop #emailPreparationReview .paper-counts{border:0;background:none;cursor:pointer;padding:0;font:13px "Segoe UI";margin-right:auto}
+ .mail-desktop .paper-breakdown{width:100%;order:-1;max-height:28vh;overflow:auto;scrollbar-width:thin}
+ .mail-desktop .email-material-review-actions{position:static;order:3;margin:0;padding:0}
+ .mail-desktop .email-material-review-actions button.primary{font:600 13px "Segoe UI";padding:12px 18px}
+ .mail-desktop #emailPreparationReview>.email-fine{font:12px "Segoe UI";margin:0}
+ .mail-desktop .mail-prepare #emailNotice:not(:empty){width:100%;text-align:left}
+}
+@media(min-width:761px) and (prefers-color-scheme:light){
+ .email-compose:has(.mail-desktop){--muted:#596677;--hair:#dce3ea}
+ .paper-waiting{color:#824805}
+}
+@media(max-width:760px){
+ .mail-desktop .email-summary svg,.mail-desktop .mail-settings svg{display:none}
+ .paper-files svg{width:14px;height:16px;fill:none;stroke:#bd4545}
+ .mail-desktop button.paper-counts{background:none;border:0}
+}
+
+.mail-desktop .email-summary>b:first-of-type{display:block;font:700 14px/1.5 "Segoe UI";color:var(--ink);margin-bottom:2px}
+.mail-desktop .email-summary #emailKeptCount{font-weight:400}
+.mail-desktop .paper-series{display:flex;flex-flow:column}
+.mail-desktop .paper-series .email-material-row{flex:none}
+.mail-desktop .paper-columns{padding-right:10px}
+.mail-desktop .mail-heading button.ghost:before{margin-right:3px}
+.mail-desktop .mail-prepare .email-material-review-actions button.primary{height:auto;min-height:40px}
+.mail-desktop .email-rich-editor:focus-visible{outline-offset:-2px}
+@media(min-width:961px){
+ .mail-desktop .mail-options h3,.mail-desktop .mail-heading h3,.mail-desktop .email-families legend,.mail-desktop .mail-options>.email-label,.mail-desktop .email-editor h3{font-weight:600}
+ .mail-desktop .paper-series{max-height:clamp(171px,calc(95dvh - 635px),399px)}
+ .mail-desktop .paper-breakdown>p{margin:4px 0}
+ .mail-desktop .paper-breakdown h4{margin:0}
+}
+
+@media(min-width:761px){
+ .mail-desktop .mail-paper{overflow:clip}
+ .mail-desktop .mail-paper .email-rich-toolbar{position:sticky;top:-24px;z-index:2}
+ .mail-desktop .mail-paper .email-rich-editor{scroll-padding-top:54px}
+ .mail-desktop .email-rich-editor p{margin-bottom:16px}
+ .mail-desktop .email-rich-editor p:last-child{margin-bottom:0}
+}
