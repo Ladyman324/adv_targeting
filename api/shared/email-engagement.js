@@ -352,8 +352,9 @@ function replySweepHealth(connection = {}, state = {}, now = Date.now()) {
   const lastOkMs = Date.parse(String(st.lastOkUtc || ""));
   const watermarkMs = Date.parse(String(st.watermarkUtc || ""));
   const neverRun = !Number.isFinite(lastOkMs) || !Number.isFinite(watermarkMs);
-  const stale = !neverRun && (now - lastOkMs > 60 * 60 * 1000
-    || now - watermarkMs >= 2 * 60 * 60 * 1000);
+  // The cursor is the last message handled, even after a complete scan.
+  // A quiet mailbox can return the same message on every overlapping read.
+  const stale = !neverRun && now - lastOkMs > 60 * 60 * 1000;
 
   let ingestionStatus = "healthy";
   if (needsReconnect) ingestionStatus = "reconnect_required";
@@ -371,14 +372,26 @@ async function mailboxAttention(userId, deps = {}) {
   if ((typeof st.getConnection !== "function" && typeof st.listConnections !== "function")
       || typeof st.getSweepState !== "function") return [];
   try {
-    const connection = typeof st.getConnection === "function"
+    if(deps.adminOverview && typeof st.listConnections==="function"){
+      const rows=await st.listConnections();
+      const alerts=await Promise.all(rows.map(connection=>mailboxAttention(userId,
+        {...deps,adminOverview:false,connection})));
+      return alerts.flat();
+    }
+    const connection = deps.connection || (typeof st.getConnection === "function"
       ? await st.getConnection(userId)
-      : (await st.listConnections()).find((row) => String(row.userId) === String(userId));
+      : (await st.listConnections()).find((row) => String(row.userId) === String(userId)));
     if (!connection) return [];
-    const state = await st.getSweepState(userId, "reply") || {};
+    const state = await st.getSweepState(connection.userId || userId, "reply") || {};
     const health = replySweepHealth(connection, state, deps.now || Date.now());
     if (!["reconnect_required", "failed", "stale"].includes(health.ingestionStatus)) return [];
     const reconnect = health.ingestionStatus === "reconnect_required";
+    // Only the mailbox owner can reconnect. Operational failures get another
+    // scheduled attempt before appearing in the administrators' notifications.
+    if(reconnect && connection.userId && String(connection.userId)!==String(userId))return [];
+    const failures=Number(state.consecutiveFailures||0);
+    const delayed=(deps.now||Date.now())-Date.parse(state.lastOkUtc)>3600000;
+    if(!reconnect && (!deps.isAdmin || (failures<2 && !delayed)))return [];
     return [{ kind: "account", mailbox: connection.mailbox || "Microsoft 365",
       reason: reconnect ? "mailbox_reconnect" : "mailbox_sync_failed",
       reasonLabel: reconnect ? "Microsoft 365 reconnect required"
@@ -386,7 +399,8 @@ async function mailboxAttention(userId, deps = {}) {
           : "Mailbox activity tracking failed",
       detail: reconnect
         ? "Reconnect to restore reply tracking and scheduled email safety checks."
-        : "Reply tracking may be incomplete. Contact an email administrator if this persists.",
+        : (failures>=2 ? failures+" consecutive mailbox checks failed." : "No successful mailbox check in over an hour.")
+          +" Checks run every 15 minutes. Check the email-reply-sweep function if this continues.",
       actions: [...ACTIONS_BY_REASON[reconnect ? "mailbox_reconnect" : "mailbox_sync_failed"]],
       lastActivityAt: state.lastOkUtc || state.updatedUtc || "" }];
   } catch (_) {

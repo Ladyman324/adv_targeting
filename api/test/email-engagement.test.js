@@ -335,7 +335,7 @@ test("mailbox failures are account alerts, while catch-up is not a false alarm",
   } });
   assert.equal(caughtUp.count, 0, "an explicitly progressing backlog is operational, not an alert");
 
-  const failed = await engagement.queue("u1", { now, store: {
+  const failed = await engagement.queue("u1", { now, isAdmin:true, store: {
     ...base,
     listConnections: async () => [{ userId: "u1", mailbox: "rep@eicatlanta.com",
       needsReconnect: false }],
@@ -345,6 +345,27 @@ test("mailbox failures are account alerts, while catch-up is not a false alarm",
   } });
   assert.equal(failed.entries[0].reason, "mailbox_sync_failed");
   assert.deepEqual(failed.entries[0].actions, []);
+});
+
+test("quiet mailboxes, retries, admin escalation and recovery", async () => {
+  const now=Date.parse("2026-12-12T21:30:00Z");
+  const state={watermarkUtc:"2026-12-12T15:00:00Z",lastOkUtc:"2026-12-12T21:25:00Z"};
+  const store={listConnections:async()=>[{userId:"rep",mailbox:"rep@example.test"}],getSweepState:async()=>state};
+  const alerts=()=>engagement.mailboxAttention("admin",{now,store,isAdmin:true,adminOverview:true});
+  assert.equal(engagement.replySweepHealth({},state,now).ingestionStatus,"healthy");
+  assert.deepEqual(await alerts(),[]);
+  state.consecutiveFailures=1;
+  assert.deepEqual(await alerts(),[]);
+  state.consecutiveFailures=2;
+  assert.deepEqual(await engagement.mailboxAttention("rep",{now,store}),[]);
+  assert.equal((await alerts())[0].mailbox,"rep@example.test");
+  state.consecutiveFailures=0;
+  assert.deepEqual(await alerts(),[]);
+  state.lastOkUtc=state.watermarkUtc;
+  assert.equal((await alerts())[0].reason,"mailbox_sync_failed");
+  store.listConnections=async()=>[{userId:"rep",needsReconnect:true}];
+  assert.deepEqual(await alerts(),[]);
+  assert.equal((await engagement.mailboxAttention("rep",{now,store}))[0].reason,"mailbox_reconnect");
 });
 
 test("desktop and Field can open campaign notices without restoring reply noise", () => {

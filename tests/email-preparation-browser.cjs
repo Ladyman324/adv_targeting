@@ -26,7 +26,7 @@ const materialAvailability = require("../api/shared/email-materials")
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       page.setDefaultTimeout(10000);
       const calls = [], errors = [], dialogs = [];
-      let missing = 4, failSave = false;
+      let missing = 4, failSave = false, batch;
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("dialog", async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss(); });
       await page.route("**/*", async (route) => {
@@ -82,9 +82,16 @@ const materialAvailability = require("../api/shared/email-materials")
           const messages = input.recipients.map((r, i) => ({ id: String(i), recipientName: r.name,
             recipientEmail: r.email, subject: "Visit Nashville", bodyText: "Hello in Nashville", bodyHtml: "<p>Hello</p>",
             state: "editing", reviewed: true, attachments: [], validation: { errors: [], warnings: [] } }));
-          return route.fulfill({ json: { batch: { id: "test-batch", name: "Preview", status: "editing",
+          batch = { batch: { id: "test-batch", name: "Preview", status: "editing",
             recipientCount: messages.length, externalCount: messages.length, commonSubject: "Example",
-            commonBodyText: "Hello", attachmentIds: [], commonRevision: 1 }, messages, approvedText: template } });
+            commonBodyText: "Hello", attachmentIds: [], commonRevision: 1 }, messages, approvedText: template };
+          messages[0].teammatesAvailable=[{name:"Dana Adams",email:"dana@example.test"},{name:"Lee Patel",email:"lee@example.test"}];
+          return route.fulfill({json:batch});
+        }
+        if(op==="update_message_cc"){
+          const m=batch.messages.find(m=>m.id===input.messageId);
+          m.cc=m.teammateCc=input.teammates;
+          return route.fulfill({json:batch});
         }
         if (op === "capacity_plan") return route.fulfill({ json: { deliveryPlan: { fit: true, days: [] } } });
         if (op === "lint_template") return route.fulfill({ json: { ok: true, errors: [], warnings: [] } });
@@ -166,6 +173,17 @@ const materialAvailability = require("../api/shared/email-materials")
       await page.waitForFunction(()=>document.activeElement?.dataset.index==="2");
       await page.keyboard.press("ArrowDown");
       await page.locator('.email-jump li.on [data-index="3"]').waitFor();
+      await page.locator(".paper-to").getByText("No eligible teammates").waitFor();
+      await page.locator('.email-jump [data-index="0"]').click();
+      await page.getByRole("button",{name:"+ Add teammate"}).click();
+      await page.getByLabel(/Dana Adams/).check();
+      await page.locator(".paper-cc").getByText("Dana Adams").waitFor();
+      await page.locator(".paper-team").click();
+      assert.equal(await page.locator(".email-mates-list").isVisible(),false);
+      await page.getByRole("button",{name:"Edit teammates"}).click();
+      await page.getByLabel(/Dana Adams/).uncheck();
+      await page.locator(".paper-cc").waitFor({state:"hidden"});
+      assert.deepEqual(calls.filter(c=>c.op==="update_message_cc").map(c=>c.input.teammates),[["dana@example.test"],[]]);
       assert.deepEqual(writeOps[0].input.held.map(row=>row.contactId), ["100","101","102","103"]);
       assert.deepEqual(writeOps[0].input.recipients.map((row) => row.contactId), ["104", "105", "106", "107", "108"]);
       assert.equal(Object.keys(writeOps[0].input.expectedMaterialSignatures).length, 5);

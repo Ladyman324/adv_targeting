@@ -130,6 +130,16 @@ test("status reports how far behind each rep is, which is the silent failure", a
   assert.equal(bo.hasError, false, "lag is untrusted health, not a recorded sweep exception");
 });
 
+test("a complete recent scan of a quiet mailbox reports no backlog", async () => {
+  const old=new Date(Date.now()-5*3600000).toISOString();
+  const {route}=load({connections:CONNECTED,state:{"user-bo":{watermarkUtc:old,lastOkUtc:new Date().toISOString()}}});
+  const result=await get(route,ADMIN,{op:"sweep_status"});
+  const row=result.body.reps.find(r=>r.userId==="user-bo");
+  assert.equal(row.ingestionStatus,"healthy");
+  assert.equal(row.watermarkUtc,old);
+  assert.equal(row.behindHours,0);
+});
+
 test("status distinguishes a healthy catch-up page from a failed sweep", async () => {
   const watermark = new Date(Date.now() - 5 * 3600000).toISOString();
   const { route } = load({ connections: CONNECTED,

@@ -3381,6 +3381,45 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     })();
   }
 
+  function placeTeammates(individual,m,b){
+    const to=individual.querySelector(".mail-paper .paper-row:nth-child(2)");
+    const picker=individual.querySelector(".email-mates");
+    const copies=[...new Set([...(m.cc||[]),...(m.teammateCc||[])].map(a=>a.toLowerCase()))];
+    const people=new Map((m.teammatesAvailable||[]).map(t=>[String(t.email).toLowerCase(),t.name]));
+    to.classList.add("paper-to");
+    to.insertAdjacentHTML("afterend",`<div class="paper-row paper-cc" ${copies.length?"":"hidden"}><span>Cc</span><div>
+      ${copies.map(a=>`<span title="${esc(a+ccReason(a,m,b))}">${esc(people.get(a)||a)}</span>`).join(" ")}
+    </div></div>`);
+    if(!picker){
+      to.insertAdjacentHTML("beforeend",'<small title="No approved teammate email addresses are available for this recipient.">No eligible teammates</small>');
+      return;
+    }
+    to.nextElementSibling.after(picker);
+    picker.id="personalizeTeammates";
+    picker.querySelector("summary").hidden=true;
+    picker.open=matesOpen.has(m.id);
+    const button=document.createElement("button");
+    button.type="button";
+    button.className="paper-team";
+    button.setAttribute("aria-controls",picker.id);
+    const paint=()=>{
+      button.textContent=picker.open?"Done":m.teammateCc?.length?"Edit teammates":"+ Add teammate";
+      button.setAttribute("aria-expanded",String(picker.open));
+    };
+    button.onmousedown=e=>e.preventDefault();
+    button.onclick=()=>{
+      picker.open=!picker.open;
+      if(picker.open)matesOpen.add(m.id);
+      else {
+        matesOpen.delete(m.id);
+        document.querySelector(`.mail-desktop .email-jump [data-email="pick"][data-index="${cursor}"]`)?.focus({preventScroll:true});
+      }
+      paint();
+    };
+    paint();
+    to.append(button);
+  }
+
   function desktopBatch(root,grid,b,m,count,own){
     const sidebar=grid.querySelector(".email-list"), editor=grid.querySelector(".email-editor");
     const individual=editor.querySelector(".email-individual"), footer=root.querySelector(".email-footer");
@@ -3438,6 +3477,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       individual.querySelector(".mail-files").remove();
       mailPaper(individual,b.graphMailbox||catalog?.connection?.mailbox,[m.recipientName,m.recipientEmail].filter(Boolean).join("  ·  "),
         "emailOneSubject","emailOneBody",(m.attachments||[]).map(x=>x.name),html);
+      placeTeammates(individual,m,b);
       const preview=editor.querySelector(".email-preview");
       const exact=document.createElement("details");
       exact.className="paper-exact";
@@ -3469,6 +3509,12 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     for(const n of sidebar.querySelectorAll(".email-suppressed"))summary.append(n);
     summary.insertAdjacentHTML("beforeend",'<button class="paper-link" type="button" data-stage="1">← Check individual messages</button>');
     footer.insertAdjacentHTML("afterbegin",counts);
+    const reason=footer.querySelector("#emailSendoff"), status=footer.querySelector(".email-footer-status");
+    if(reason){
+      const notice=status.querySelector("#emailNotice");
+      if(reason.textContent&&notice.textContent===reason.textContent)notice.textContent="";
+      status.append(reason);
+    }
     footer.lastElementChild.insertAdjacentHTML("afterbegin",'<button type="button" class="paper-back" data-return="1">Back</button>');
   }
 
@@ -4598,16 +4644,25 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     }
     if (action === "mate-toggle") {
       const m = detail.messages[cursor];
+      if(button.checked&&button.closest(".clash")&&!confirm("Copying this teammate removes their separate email from this batch. Continue?")){
+        button.checked=false;return;
+      }
       // They are picking, so it stays open through the re-render.
       matesOpen.add(m.id);
       const on = new Set((m.teammateCc || []).map((a) => String(a).toLowerCase()));
       const a = button.dataset.address;
       if (button.checked) on.add(a); else on.delete(a);
-      button.disabled = true;
+      const batchId=detail.batch.id;
+      const picker=button.closest(".email-mates");
+      picker.inert=true;
       try {
+        if(!await saveOne()||detail?.batch?.id!==batchId){button.checked=!button.checked;return;}
         const r = await api("update_message_cc",
-          { batchId: detail.batch.id, messageId: m.id, teammates: [...on] });
+          { batchId, messageId: m.id, teammates: [...on] });
+        if(detail?.batch?.id!==batchId)return;
+        const current=detail.messages[cursor]?.id;
         detail = r;
+        cursor=Math.max(0,r.messages.findIndex(x=>x.id===current));
         // An advisor teammate is part of the external delivery envelope and
         // can consume another daily unit. Never leave the old plan visible
         // after that decision, even when the batch's primary-recipient count
@@ -4621,7 +4676,8 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
             + `instead of receiving their own email.`);
         else if (r.ccSuppressed && r.ccSuppressed.length)
           notice(`${r.ccSuppressed.join(", ")} could not be copied — unsubscribed.`, true);
-      } catch (e) { button.disabled = false; notice(e.message, true); }
+      } catch (e) { button.checked=!button.checked; notice(e.message, true); }
+      finally {picker.inert=false;}
       return;
     }
     if (action === "docs") { clearTimeout(pollTimer); return docsView(); }
@@ -5716,7 +5772,7 @@ They stay on your call list and keep their history — this only takes them out 
           <strong>${esc(x.batchName||x.name||x.advisorName||x.advisorEmail||x.mailbox||x.label||"Review activity")}</strong>
           ${x.detail?`<p>${esc(x.detail)}</p>`:""}${x.dueAt?`<p>Due ${esc(new Date(x.dueAt).toLocaleDateString())}</p>`:""}
           <div>${filter==="Later"?'<button data-inbox="restore">Restore</button>':`
-            <button data-inbox="review">${x.group==="Ready"?"Prepare remaining":x.group==="Due"?"Review non-responders":"Review"}</button>
+            <button data-inbox="review">${x.reason==="mailbox_reconnect"?"Reconnect Microsoft 365":x.reason==="mailbox_sync_failed"?"Check status":x.group==="Ready"?"Prepare remaining":x.group==="Due"?"Review non-responders":"Review"}</button>
             <button data-inbox="later">Tomorrow</button><button data-inbox="dismiss">Dismiss</button>`}</div></article>`).join("")}</main>
         <footer><button data-inbox="legacy">All work items</button><button data-inbox="refresh">Refresh</button></footer><p role="status"></p>`;
     }
@@ -5755,6 +5811,10 @@ They stay on your call list and keep their history — this only takes them out 
       if(action==="refresh")return refresh();
       if(action==="filter"){filter=btn.dataset.group;return render();}
       const x=items.find(i=>i.id===btn.closest("article")?.dataset.id);
+      if(action==="review"&&x?.reason==="mailbox_reconnect"){
+        panel.close();return openMailboxConnection();
+      }
+      if(action==="review"&&x?.reason==="mailbox_sync_failed")return refresh();
       if(action==="legacy" || (action==="review"&&!x?.batchId)){
         panel.close();legacy=true;try{bell.click();}finally{legacy=false;}return;
       }

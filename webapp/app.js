@@ -5144,12 +5144,16 @@ function paintSettings(){
   const g = (k, d) => Dial.setting(k, d);
   const scopeSel = document.getElementById("scope");
   const opts = scopeSel ? [...scopeSel.options] : [];
+  const pages = ["General", "Email", "Signature", ...(ADMIN ? ["Admin"] : [])];
+  const selected = setBack.dataset.page || "General";
+  const lastScroll = setBack.querySelector(".settings-page:not([hidden])")?.scrollTop || 0;
   setBack.innerHTML =
-    `<div class="ask lists ask-scroll" role="dialog" aria-modal="true" aria-label="Settings">`
-    + `<h3>Settings</h3>`
-    + `<p>Saved to your account, so the desk and the phone agree.</p>`
-
-    + TrainingVideo.settingsCard()
+    `<div class="ask lists ask-scroll map-settings" role="dialog" aria-modal="true" aria-label="Settings">
+      <header><h3>Settings</h3><p class="set-saved" id="setSaved" role="status"></p>
+      <button type="button" aria-label="Close settings" data-set="close">×</button></header>
+      <nav aria-label="Settings sections">${pages.map(page =>
+        `<button type="button" data-page="${page}" aria-controls="settings${page}">${page}</button>`).join("")}</nav>
+      <section id="settingsGeneral" class="settings-page" aria-label="General">`
 
     + `<label class="set-row"><span>Area this map opens on</span>`
     + `<select id="setScope"><option value="">Wherever I was last</option>`
@@ -5169,6 +5173,11 @@ function paintSettings(){
         placeholder="name@eicatlanta.com" maxlength="1000"${listDelegatesDraft === null ? " disabled" : ""}>
         <button type="button" class="ask-btn" data-set="save-list-delegates"${listDelegatesDraft === null ? " disabled" : ""}>Save delegates</button></div>
       <p class="set-saved" id="listDelegatesStatus" role="status"></p></div>`
+
+    + TrainingVideo.settingsCard()
+    + `<div class="set-row settings-account"><div>Signed in as<p class="set-sub">${esc((ME && ME.userDetails) || "not signed in")}</p></div>
+      <button type="button" class="set-signout" data-set="signout">Log out</button></div></section>
+      <section id="settingsEmail" class="settings-page" aria-label="Email">`
 
     /* Copy me / copy a colleague.
      *
@@ -5210,10 +5219,6 @@ function paintSettings(){
         + `<code>EMAIL_INTERNAL_RECIPIENTS</code> on the Function App.</p>`)
     + `</div>`
 
-    + `<div class="set-row set-block"><span>Email signature</span>`
-    + `<p class="set-sub">Your Microsoft 365 contact details and the corporate disclosure are included automatically.</p>`
-    + `<div data-signature-settings></div></div>`
-
     + (Dial.state.settingsFeatures.actEmailWrite
       ? `<label class="set-row set-check"><input id="setActEmailWrite" type="checkbox"`
         + `${g("actEmailWrite") === "1" ? " checked" : ""}>`
@@ -5222,6 +5227,11 @@ function paintSettings(){
         + `Only external advisor recipients are recorded; EIC employees are excluded.</p>`
       : "")
 
+    + `</section><section id="settingsSignature" class="settings-page" aria-label="Signature">
+      <div class="set-row set-block"><span>Email signature</span>
+      <p class="set-sub">Your Microsoft 365 contact details and the corporate disclosure are included automatically.</p>
+      <div data-signature-settings></div></div></section>
+      <section id="settingsAdmin" class="settings-page" aria-label="Administration" hidden>`
     + `<div class="set-row set-block" id="setAdmin"${ADMIN ? "" : " hidden"}>`
     + `<span>Email administration</span>`
     + `<p class="set-sub">Approved templates, documents, and sender controls.</p>`
@@ -5236,12 +5246,15 @@ function paintSettings(){
       + `<p class="set-sub">Source dates, refresh outcomes, and release provenance.</p>`
       + `<button type="button" class="set-btn" data-set="freshness">Data freshness</button></div>` : "")
 
-    + `<div class="set-row set-block"><span>Signed in as</span>`
-    + `<p class="set-sub">${esc((ME && ME.userDetails) || "not signed in")}</p>`
-    + `<button type="button" class="set-signout" data-set="signout">Log out</button></div>`
-
-    + `<p class="set-saved" id="setSaved"></p>`
-    + `<button type="button" class="ask-btn ghost" data-set="close">Close</button></div>`;
+    + `</section></div>`;
+  function showPage(page) {
+    setBack.dataset.page = page;
+    for (const section of setBack.querySelectorAll(".settings-page")) section.hidden = section.id !== "settings" + page;
+    for (const button of setBack.querySelectorAll("nav button")) button.setAttribute("aria-pressed", String(button.dataset.page === page));
+  }
+  for (const button of setBack.querySelectorAll("nav button")) button.onclick = () => showPage(button.dataset.page);
+  showPage(pages.includes(selected) ? selected : "General");
+  setBack.querySelector(".settings-page:not([hidden])").scrollTop = lastScroll;
   if (window.EmailComposer) EmailComposer.mountSignatureSettings(setBack.querySelector("[data-signature-settings]"));
 }
 

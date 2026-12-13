@@ -140,7 +140,7 @@ module.exports = async function (context, req) {
        */
       if (op === "queue_work" || op === "notifications") {
         const [queue, reviews, activityReviews] = await Promise.all([
-          engagement.queue(who.id),
+          engagement.queue(who.id, { isAdmin: isAdmin(who), adminOverview: op === "notifications" && isAdmin(who) }),
           require("../shared/contact-activity").phoneReviews(who).catch(() => []),
           require("../shared/contact-activity").syncReviews(who).catch(() => []),
         ]);
@@ -184,15 +184,14 @@ module.exports = async function (context, req) {
           const st = await store.getSweepState(connection.userId, "reply");
           const watermark = st && st.watermarkUtc ? st.watermarkUtc : "";
           const until = st && st.backfillUntilUtc ? st.backfillUntilUtc : "";
-          const behindMs = watermark ? now - new Date(watermark).getTime() : null;
           const health = engagement.replySweepHealth(connection, st, now);
+          const checkedThrough = health.catchingUp ? watermark : st && st.lastOkUtc;
+          const behindMs = checkedThrough ? Math.max(0, now - Date.parse(checkedThrough)) : null;
           rows.push({
             userId: connection.userId, mailbox: connection.mailbox,
             needsReconnect: !!connection.needsReconnect,
             watermarkUtc: watermark,
-            // How far behind real time the sweep has read up to. This is the
-            // number that matters: a watermark that stops moving is the silent
-            // failure this whole feature is most prone to.
+            // Only a partial read has a backlog measured by message time.
             behindHours: behindMs === null ? null : Math.round(behindMs / 3600000),
             lastOkUtc: (st && st.lastOkUtc) || "",
             lastError: (st && st.lastError) || "",
