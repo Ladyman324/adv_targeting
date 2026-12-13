@@ -115,13 +115,14 @@ const materialAvailability = require("../api/shared/email-materials")
       assert.match(await page.locator("#sharedBodyEditor").innerText(),/Nashville/);
       const readiness = page.locator("#emailTemplateReadiness");
       const chips = readiness.locator(".email-attachment-chip");
+      await page.locator(".paper-versions > summary").click();
       assert.equal(await chips.count(), 5);
       assert.equal(await chips.nth(0).getAttribute("data-status"), "current");
       assert.equal(await chips.nth(2).getAttribute("data-status"), "older");
       assert.equal(await chips.nth(4).getAttribute("data-status"), "unavailable");
       await readiness.getByText("Selected attachment versions and dates").click();
       await readiness.getByText("June commentary - 2026-Q2 / 2026-06-30").waitFor();
-      await page.locator(".email-material-row .email-attachment-chip").nth(2).getByText("2026-Q1").waitFor();
+      assert.match(await page.locator(".email-material-row .email-attachment-chip").nth(2).getAttribute("title"),/2026-Q1/);
       await reviewButton.click();
       await reviewButton.waitFor({ state: "hidden" });
       await review.getByRole("heading", { name: "10 contacts selected" }).waitFor();
@@ -129,17 +130,17 @@ const materialAvailability = require("../api/shared/email-materials")
       await review.getByText("Needs Review", { exact: true }).waitFor();
       await review.getByText("4 waiting for approved material").click();
       await review.getByText("Commentary is unavailable for this platform.").first().waitFor();
-      await review.getByRole("button", { name: "Prepare 5 emails" }).waitFor();
+      await review.getByRole("button", { name: /Personalize 5 emails/ }).waitFor();
       await review.getByText("Ready recipients by email domain").click();
       await review.getByText("4.example.test", { exact: false }).last().waitFor();
       await review.getByLabel("Hold contacts whose approved edition is from an earlier period").click();
-      await review.getByRole("button", { name: "Prepare 4 emails" }).waitFor();
+      await review.getByRole("button", { name: /Personalize 4 emails/ }).waitFor();
       assert.equal(calls.some((item) => item.op === "save_list" || item.op === "create_batch"), false);
       // A changed server result must be shown before any list or draft is saved.
       missing = 3;
-      await review.getByRole("button", { name: "Prepare 4 emails" }).click();
+      await review.getByRole("button", { name: /Personalize 4 emails/ }).click();
       await page.getByText("The results changed.", { exact: false }).waitFor();
-      await review.getByRole("button", { name: "Prepare 5 emails" }).waitFor();
+      await review.getByRole("button", { name: /Personalize 5 emails/ }).waitFor();
       assert.equal(calls.some((item) => item.op === "save_list" || item.op === "create_batch"), false);
 
       // A change to attachments invalidates the selection while keeping the user's choices.
@@ -149,7 +150,7 @@ const materialAvailability = require("../api/shared/email-materials")
       await material.check();
       missing = 4;
       await reviewButton.click();
-      await review.getByRole("button", { name: "Prepare 5 emails" }).click();
+      await review.getByRole("button", { name: /Personalize 5 emails/ }).click();
       await page.getByText("4 waiting for materials.",{exact:false}).waitFor();
       const writeOps = calls.filter((item) => ["save_list", "create_batch"].includes(item.op));
       assert.deepEqual(writeOps.map((item) => item.op), ["create_batch"]);

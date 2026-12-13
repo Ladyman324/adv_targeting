@@ -281,9 +281,9 @@
       <p class="email-plan-summary">${locked
         ? `${sent} of ${total} sent · ${scheduled} scheduled`
         : `${total} recipient${total === 1 ? "" : "s"} · ${units} count toward daily capacity`}</p>
-      ${(plan.days || []).length ? `<ol class="email-plan-days">${plan.days.map((day) => {
+      ${(plan.days || []).length ? `<p class="paper-finish">Estimated finish · ${esc(planDayLabel(plan.days.at(-1)))}</p><ol class="email-plan-days">${plan.days.map((day) => {
         const messages = Number(day.messageCount) || 0, units = Number(day.units) || 0;
-        return `<li><span>${esc(planDayLabel(day))}</span><b>${messages} email${messages === 1 ? "" : "s"} · ${units} capacity</b></li>`;
+        return `<li><span>${esc(planDayLabel(day))}</span><i aria-hidden="true" style="--used:${Math.min(100,100*units/Math.max(1,capacityNumbers().limit))}%"></i><b>${messages} email${messages === 1 ? "" : "s"} · ${units} capacity</b></li>`;
       }).join("")}</ol>` : ""}
       ${todayEmpty && firstDay ? `<p class="email-plan-note">No capacity remains today. This batch begins ${esc(planDayLabel(firstDay))}.</p>` : ""}
       ${weekend ? `<p class="email-plan-note">${esc(weekend)}</p>` : ""}
@@ -351,7 +351,7 @@
           ${intent.unopened ? `<div class="warn"><dt>Not opened by you</dt><dd>${intent.unopened}</dd></div>` : ""}
         </dl>
         ${intent.mode === "send" && days.length ? `<div class="email-approval-plan"><h3>Exact delivery plan</h3>
-          <ol>${days.map((day) => `<li><span>${esc(planDayLabel(day))}</span><b>${Number(day.messageCount) || 0} email${
+          <ol>${days.map((day) => `<li><span>${esc(planDayLabel(day))}</span><i aria-hidden="true" style="--used:${Math.min(100,100*units/Math.max(1,capacityNumbers().limit))}%"></i><b>${Number(day.messageCount) || 0} email${
             Number(day.messageCount) === 1 ? "" : "s"} · ${Number(day.units) || 0} capacity</b></li>`).join("")}</ol></div>` : ""}
         ${intent.needsCode ? `<label class="email-passcode"><p><b>Approval passcode required</b><br>
           This batch exceeds the ${Number(catalog.limits.passcodeOver)}-recipient threshold.</p>
@@ -1059,8 +1059,107 @@
   }
   function stages(selected, enabled=false) {
     return `<nav class="mail-steps" aria-label="Email steps">${["Compose","Personalize","Review &amp; send"].map((x,i)=>
-      `<button type="button" data-stage="${i}" ${selected===i?'aria-current="step"':""} ${enabled?"":"disabled"}><b>${i+1}</b> ${x}</button>`).join("")}</nav>`;
+      `<button type="button" data-stage="${i}" ${selected===i?'aria-current="step"':""} ${enabled?"":"disabled"}><b>${i<selected?"✓":i+1}</b> ${x}</button>`).join("")}</nav>`;
   }
+  // Keep the original inputs and their validation, autosave and formatting handlers.
+  function mailPaper(host, from, to, subject, body, files, signature) {
+    const sheet=document.createElement("div");
+    sheet.className="mail-paper";
+    host.querySelector(".email-label").before(sheet);
+    sheet.innerHTML=`<div class="paper-row"><span>From</span>${esc(from)}</div>
+      <div class="paper-row"><span>To</span>${esc(to)}</div>`;
+    const title=host.querySelector("#"+subject).closest("label");
+    title.firstChild.textContent="Subject";
+    title.classList.add("paper-row");
+    const wrap=host.querySelector("#"+body).closest(".email-rich-wrap");
+    const label=wrap.closest("label");
+    if(label)label.firstChild.textContent="";
+    wrap.querySelector(".email-rich-editor").setAttribute("aria-label",body==="emailOneBody"?"Individual message":"Shared message");
+    sheet.append(title);
+    sheet.insertAdjacentHTML("beforeend",'<div class="paper-files"></div>');
+    sheet.append(label||wrap);
+    sheet.insertAdjacentHTML("beforeend",'<div class="mail-signature">'+signature+'</div>');
+    const toolbar=wrap.querySelector(".email-rich-toolbar");
+    toolbar.querySelector('[data-format="removeFormat"]').textContent="Tₓ";
+    if(body==="sharedBody"){
+      toolbar.insertAdjacentHTML("beforeend",'<button type="button" class="paper-token">+ First name</button>');
+      toolbar.lastChild.onclick=()=>{
+        const editor=wrap.querySelector(".email-rich-editor");
+        editor.focus();
+        document.execCommand("insertText",false,"{{first_name}}");
+      };
+    }
+    paperFiles(host,files);
+  }
+
+  function paperFiles(host,files){
+    const strip=host.querySelector(".paper-files");
+    if(strip) strip.innerHTML=files.map(name=>`<span>▤ &nbsp;${esc(name)}</span>`).join("");
+  }
+
+  function composeLayout(){
+    const setup=document.querySelector(".mail-compose");
+    setup.classList.add("mail-desktop");
+    const left=setup.querySelector(".mail-options"), settings=left.querySelector(".mail-settings");
+    const heading=left.querySelector("h3");
+    heading.textContent="Recipients";
+    if(sourceList?.id && typeof global.openListManager==="function"){
+      heading.insertAdjacentHTML("beforeend",'<button type="button" class="paper-link">Change list</button>');
+      heading.querySelector("button").onclick=async()=>{
+        if(preparationBusy||!confirm("Discard these unsaved changes and choose another list?"))return;
+        shell().querySelector('[data-email="close"]').click();
+        if(!shell().hidden)return;
+        await global.openListManager();
+        document.querySelector('[data-lists="edit-back"]')?.click();
+      };
+    }
+    const summary=left.querySelector(".email-summary");
+    const count=summary.querySelector("b");
+    summary.innerHTML=`<b>${esc(sourceList?.name||"Selected recipients")}</b><button type="button">Review ›</button><br>`;
+    summary.append(count," selected for email");
+    summary.querySelector("button").onclick=()=>{
+      const panel=document.getElementById("emailPreparationReview");
+      if(panel.hidden) document.getElementById("emailCreateButton").click();
+      else panel.querySelector("h4").focus();
+    };
+    const capacity=left.querySelector(".email-capacity");
+    if(capacity&&!capacity.classList.contains("unavailable"))settings.append(capacity);
+    const admin=left.querySelector(".email-admin-link");
+    if(admin)settings.append(admin);
+    if(!left.querySelector("#emailDocs input"))left.querySelector("#emailDocs").hidden=true;
+    const families=left.querySelector(".email-families");
+    if(families){
+      families.querySelector("legend").innerHTML='Materials <small class="material-count"></small>';
+      families.querySelector("legend").insertAdjacentHTML("afterend",'<div class="paper-columns"><span>Latest edition</span><span>Gen.</span><span>ML</span><span>MS</span><span>RJ</span><span>UBS</span></div>');
+      families.insertAdjacentHTML("beforeend",'<div class="paper-key">✓ Current　 <span>◷ Older / partial</span>　 <strong>× Unavailable</strong></div>');
+      for(const label of families.querySelectorAll("label[data-family]")){
+        const editions=catalog.documents.filter(x=>x.familyId===label.dataset.family)
+          .map(x=>x.periodKey||x.asOfDate).filter(Boolean).sort();
+        if(editions.length) label.querySelector("small").textContent=editions.at(-1);
+      }
+    }
+    const versions=left.querySelector("#emailTemplateReadiness");
+    const more=document.createElement("details");
+    more.className="paper-versions";
+    more.innerHTML="<summary>Approval and edition details</summary>";
+    settings.before(more);more.append(versions);
+    const footer=setup.querySelector(".mail-prepare");
+    footer.insertAdjacentHTML("afterbegin",'<span class="paper-counts"></span>');
+    const host=setup.querySelector("#emailSetupPreview");
+    if(!host.querySelector("#sharedBody"))return;
+    const paint=()=>{
+      const names=[...left.querySelectorAll(".email-family:checked,#emailDocs input:checked")]
+        .map(box=>box.closest("label").querySelector("span").firstChild.textContent);
+      if(families)families.querySelector(".material-count").textContent=names.length+" selected";
+      paperFiles(setup,names);
+      footer.querySelector(".paper-counts").textContent=keptRecipients().length+savedListExclusions.length+" selected";
+    };
+    paint();
+    setup.addEventListener("refresh-files",paint);
+    setup.addEventListener("change",paint,true);
+
+  }
+
   function sharedEditor(t) {
     const host=document.getElementById("emailSetupPreview"), fields=messageFields(t);
     document.getElementById("senderFields").innerHTML=fields.length?`<div class="message-fields"><strong>Complete this message</strong>${fields.map(f=>
@@ -1119,6 +1218,11 @@
     };
     inputs.forEach(el=>el.addEventListener("input",refresh));
     subject.patternValue=()=>pattern;
+    if(!document.body.classList.contains("field-app")){
+      host.querySelectorAll(":scope > p:not(.email-fine)").forEach(line=>line.remove());
+      mailPaper(host,catalog.connection.mailbox,sourceList?.name||"Selected recipients","sharedSubject","sharedBody",[],catalog.signatureHtml||"");
+      if(host.closest(".mail-desktop"))host.closest(".mail-desktop").dispatchEvent(new Event("refresh-files"));
+    }
   }
 
   function preparationInputs() {
@@ -1215,6 +1319,11 @@
       ${ready.length ? '<p class="email-fine">Nothing is sent until you approve the prepared emails.</p>' : ""}`;
     const reviewButton = document.getElementById("emailCreateButton");
     if (reviewButton) reviewButton.hidden = true;
+    if(panel.closest?.(".mail-desktop")){
+      const prepare=panel.querySelector("[data-email=prepare-reviewed]");
+      if(prepare)prepare.textContent="Personalize "+ready.length+" email"+(ready.length===1?"":"s")+" →";
+      panel.querySelector("p").innerHTML=`<span class="paper-counts"><b>✓ ${ready.length} ready</b>${held.length?`<span>${held.length} held</span>`:""}${review.blocked.length?`<span>${review.blocked.length} excluded</span>`:""}${review.selected} total</span>`;
+    }
     const period = panel.querySelector("#emailNewerOnly");
     if (period) period.addEventListener("change", (event) => {
       event.stopPropagation();
@@ -1286,6 +1395,8 @@
       detail = await api("create_batch", { ...inputs, recipients: ready, held:pending, minimum, expectedMaterialSignatures });
       sendTiming = "now"; scheduleDate = ""; scheduleTime = "07:30"; continuationTime = "07:30";
       deliveryPlan = null; deliveryPlanKey = ""; deliveryPlanError = "";
+      if(setup.classList?.contains("mail-desktop"))workspace={id:detail.batch.id,stage:1,query:"",edited:false,
+        excluded:review.blocked,waiting:held,source:inputs.sourceListName};
       await requestCapacityPlan();
       composerView();
       if (held.length) notice(held.length+" waiting for materials. We’ll notify you when they’re ready.");
@@ -1309,7 +1420,7 @@
     return `<div class="email-attachment-platforms">${attachmentPlatforms.map((platform) => {
       const { status, documents } = getPlatform(platform);
       const editions = [...new Set((documents || []).map((doc) => doc.periodKey || doc.asOfDate).filter(Boolean))];
-      return `<span class="email-attachment-chip" data-status="${esc(status)}">
+      return `<span class="email-attachment-chip" data-status="${esc(status)}" title="${esc([channelLabel(platform),attachmentStatusLabels[status],...editions].join(' · '))}">
         <b>${esc(channelLabel(platform))}</b><small>${esc(attachmentStatusLabels[status])}</small>
         ${editions.length ? `<small>${esc(editions.join(" / "))}</small>` : ""}</span>`;
     }).join("")}</div>`;
@@ -1497,6 +1608,7 @@
       box.addEventListener("change", showSelectionWarning);
     showNotes();
     showSuggested();
+    if(!document.body.classList.contains("field-app"))composeLayout();
     document.querySelector(".email-setup").addEventListener("change", (event) => {
       if (!event.target.closest("#emailPreparationReview") && preparationReview) clearPreparationReview();
     });
@@ -3152,6 +3264,92 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     })();
   }
 
+  function desktopBatch(root,grid,b,m,count,own){
+    const sidebar=grid.querySelector(".email-list"), editor=grid.querySelector(".email-editor");
+    const individual=editor.querySelector(".email-individual"), footer=root.querySelector(".email-footer");
+    const next=root.querySelector(".mail-next"), search=sidebar.querySelector(".mail-search");
+    const title=b.sourceListName||workspace.source||b.name||"Selected recipients";
+    const blocked=tally().blocked||0, ready=count-blocked, held=Number(b.heldCount??workspace.waiting?.length)||0;
+    const excluded=(workspace.excluded||[]).length, suppressed=Number(b.suppressedCount)||0;
+    const counts=`<div class="paper-counts"><b>✓ ${ready} ready</b>
+      ${held?`<span>${held} held</span>`:""}${blocked?`<span>${blocked} blocked</span>`:""}
+      ${excluded+suppressed?`<span>${excluded+suppressed} excluded</span>`:""}${count+held+excluded+suppressed} total</div>`;
+    grid.classList.add("mail-desktop");
+    document.getElementById("emailTitle").textContent="Prepare email";
+    if(workspace.stage!==2)next.insertAdjacentHTML("afterbegin",counts);
+    if(workspace.stage===0){
+      const common=grid.querySelector(".email-common");
+      mailPaper(common,b.graphMailbox||catalog?.connection?.mailbox,title,"emailCommonSubject","emailCommonBody",
+        (b.attachmentSummary||[]).map(x=>x.name),previewWithImages(m.signatureHtml||"",m.inlineImages,b.templateId));
+      return;
+    }
+    if(workspace.stage===1){
+      next.lastElementChild.insertAdjacentHTML("beforebegin",'<button type="button" data-return="0" class="paper-back">Back</button>');
+      const jump=sidebar.querySelector(".email-jump");
+      search.insertAdjacentHTML("afterbegin",`<div class="mail-heading"><h3>Recipients</h3><div>
+        <button type="button" aria-label="Previous recipient">↑</button> <button type="button" aria-label="Next recipient">↓</button></div></div>
+        <small>${esc(title)}</small>`);
+      search.querySelector("input[type=search]").placeholder="Find a recipient or firm";
+      const toggle=search.querySelector("label");
+      toggle.lastChild.textContent=" Edited "+own;
+      toggle.insertAdjacentHTML("beforebegin",`<button type="button" class="paper-all">All ${count}</button>`);
+      search.querySelector(".paper-all").onclick=()=>{if(workspace.edited)toggle.querySelector("input").click();};
+      search.querySelectorAll(".mail-heading button").forEach((button,i)=>button.onclick=()=>
+        sidebar.dispatchEvent(new KeyboardEvent("keydown",{key:i?"ArrowDown":"ArrowUp"})));
+      jump.querySelectorAll("li").forEach((li,i)=>{
+        const x=detail.messages[i], pick=li.querySelector("[data-email=pick]");
+        pick.dataset.initials=(x.recipientName||x.recipientEmail).trim().split(/\s+/).map(p=>p[0]).filter(Boolean).slice(0,2).join("").toUpperCase();
+        pick.title=pick.querySelector("small").textContent;
+        pick.querySelector("small").textContent=x.companyName||x.recipientEmail;
+        if(["editing","ready"].includes(x.state)&&!x.subjectOverridden&&!x.bodyOverridden)pick.querySelector("em").hidden=true;
+      });
+      jump.insertAdjacentHTML("afterend",`<div class="paper-position">${cursor+1} of ${count}<span>↑ ↓ to browse</span></div>`);
+      const heading=individual.querySelector("h3");
+      heading.textContent="Individual email";
+      const reset=individual.querySelector('[data-email="reset-one"]');
+      if(reset){heading.after(reset);individual.querySelector(".email-override").remove();}
+      else heading.insertAdjacentHTML("afterend","<small>Using shared message</small>");
+      individual.querySelector(".email-label").hidden=true;
+      const signature=individual.querySelector(".mail-signature");
+      const html=signature.innerHTML;
+      signature.remove();
+      individual.querySelector(".mail-files").remove();
+      mailPaper(individual,b.graphMailbox||catalog?.connection?.mailbox,[m.recipientName,m.recipientEmail].filter(Boolean).join("  ·  "),
+        "emailOneSubject","emailOneBody",(m.attachments||[]).map(x=>x.name),html);
+      const preview=editor.querySelector(".email-preview");
+      const exact=document.createElement("details");
+      exact.className="paper-exact";
+      exact.innerHTML="<summary>Final preview and delivery details</summary>";
+      individual.after(exact);exact.append(preview);
+      return;
+    }
+    const summary=editor.querySelector(".send-summary"), schedule=footer.querySelector(".email-schedule");
+    const review=document.createElement("aside");
+    review.className="paper-review";
+    grid.prepend(review);
+    review.innerHTML=`<h3>Review batch</h3><div class="paper-card"><strong>${esc(title)}</strong>
+      <small>${esc(b.templateName||b.commonSubject||b.name)} · ${esc(b.graphMailbox||catalog?.connection?.mailbox)}</small>
+      <div class="paper-totals"><div><b>${ready}</b>Ready</div><div><b>${held}</b>Held</div><div><b>${own}</b>Edited</div>
+      <div><b>${(b.attachmentSummary||[]).length}</b>Materials</div></div></div>
+      <h3>Send through Advisor Map</h3>`;
+    review.append(schedule,footer.querySelector(".email-other"));
+    review.insertAdjacentHTML("beforeend",'<div class="paper-card"><strong>Before approval</strong><small>Check recipients, attachments and daily limits before approving.</small></div>');
+    editor.prepend(editor.querySelector("#emailDeliveryPlan"));
+    editor.insertAdjacentHTML("afterbegin",'<h3>Estimated sending schedule</h3>');
+    summary.querySelector("h3").textContent="Recipients and materials";
+    summary.querySelector(".email-fine").textContent="Held and excluded contacts won’t receive this send.";
+    summary.querySelectorAll("p")[1].textContent=title+" · From "+(b.graphMailbox||catalog?.connection?.mailbox||"");
+    summary.querySelector("p").textContent=ready+" ready · "+held+" waiting for materials · "+blocked+" blocked";
+    if(held&&workspace.waiting?.length)summary.insertAdjacentHTML("beforeend",`<details><summary>Review ${held} held for materials</summary>
+      ${workspace.waiting.map(x=>`<p>${esc(x.name||x.email)} · ${esc(channelLabel(x.channel))}</p>`).join("")}</details>`);
+    if(excluded)summary.insertAdjacentHTML("beforeend",`<details><summary>${excluded} need contact review</summary>
+      ${workspace.excluded.map(x=>`<p>${esc(x.name||x.email||x.crd)} · ${esc(x.reason||x.reasonCode||"Verify contact")}</p>`).join("")}</details>`);
+    for(const n of sidebar.querySelectorAll(".email-suppressed"))summary.append(n);
+    summary.insertAdjacentHTML("beforeend",'<button class="paper-link" type="button" data-stage="1">← Check individual messages</button>');
+    footer.insertAdjacentHTML("afterbegin",counts);
+    footer.lastElementChild.insertAdjacentHTML("afterbegin",'<button type="button" class="paper-back" data-return="1">Back</button>');
+  }
+
   let workspace={};
   function messageWorkspace(b,m,locked){
     const root=document.getElementById("emailBody"), grid=root.querySelector(".email-grid");
@@ -3164,20 +3362,22 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     jump.insertAdjacentHTML("beforebegin",`<div class="mail-search"><input type="search" placeholder="Find a recipient" aria-label="Find a recipient" value="${esc(workspace.query)}"><label><input type="checkbox" ${workspace.edited?"checked":""}> Edited only</label></div>`);
     const find=sidebar.querySelector('[type="search"]'), edited=sidebar.querySelector('.mail-search [type="checkbox"]');
     const rows=[...jump.querySelectorAll("li")];
+    jump.insertAdjacentHTML("beforeend",'<p class="email-fine" hidden>No matching recipients</p>');
     function filter(){
       workspace.query=find.value;workspace.edited=edited.checked;
       rows.forEach((li,i)=>{
         const x=detail.messages[i];
         li.hidden=(workspace.edited && !x.bodyOverridden && !x.subjectOverridden) ||
-          ![x.recipientName,x.recipientEmail].join(" ").toLowerCase().includes(find.value.trim().toLowerCase());
+          ![x.recipientName,x.recipientEmail,x.companyName].join(" ").toLowerCase().includes(find.value.trim().toLowerCase());
       });
+      jump.lastElementChild.hidden=rows.some(row=>!row.hidden);
     }
     filter();find.oninput=edited.onchange=filter;
     sidebar.onkeydown=event=>{
       if(!["ArrowDown","ArrowUp"].includes(event.key)) return;
       event.preventDefault();event.stopPropagation();
       const dir=event.key==="ArrowDown"?1:-1;
-      let i=cursor+dir;
+      let i=rows[cursor].hidden?(dir===1?0:rows.length-1):cursor+dir;
       while(rows[i]?.hidden)i+=dir;
       const target=rows[i]?.querySelector('[data-email="pick"]');
       if(target){workspace.restoreFocus=true;target.click();}
@@ -3203,6 +3403,11 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     root.querySelectorAll('.email-list button').forEach(btn=>btn.onmousedown=e=>e.preventDefault());
     if(workspace.stage!==2) {next.firstChild.append(document.getElementById("emailNotice"));footer.hidden=true;}
     else next.hidden=true;
+    desktopBatch(root,grid,b,m,count,own);
+    for(const btn of root.querySelectorAll("[data-return]")){
+      btn.onmousedown=e=>e.preventDefault();
+      btn.onclick=()=>root.querySelector('.mail-steps [data-stage="'+btn.dataset.return+'"]').click();
+    }
     for(const btn of root.querySelectorAll("button[data-stage]")){
       btn.onmousedown=e=>e.preventDefault();
       btn.onclick=async()=>{
@@ -4253,6 +4458,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       if (remind && keepFollowUp !== undefined) {remind.value = keepFollowUp; remind.onchange?.();}
       if(custom)document.getElementById("customDays").value=custom;
       for(const n of sharedNodes) if(n)document.getElementById(n.id).replaceWith(n);
+      document.querySelector(".mail-compose").dispatchEvent(new Event("refresh-files"));
       document.querySelector(".mail-settings").open=true;
       return;
     }

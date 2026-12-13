@@ -127,7 +127,7 @@ const childId = "22222222-2222-4222-8222-222222222222";
       page.once("dialog", dialog => dialog.accept());
       await page.getByRole("button", { name: "Prepare selected for retry", exact: true }).click();
       await page.locator("#emailOneBodyEditor").filter({ hasText: "Preserved wording" }).waitFor();
-      if(await page.locator(".mail-next:visible").count()) await page.locator(".mail-next button").click();
+      if(await page.locator(".mail-next:visible").count()) await page.locator(".mail-next button.primary").click();
       await page.locator(".email-rendered").filter({ hasText: "Preserved wording" }).waitFor({ timeout: 10000 })
         .catch(async error => { console.error(await page.locator("body").innerText(), errors, requests.map(r => r.op)); throw error; });
       assert.equal(requests.filter(r => r.op === "prepare_retry").length, 1);
