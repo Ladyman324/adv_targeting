@@ -1949,7 +1949,23 @@ document.addEventListener("click", e => {
  * display would be invented.
  * ========================================================================= */
 const DIAL_NOTE_KEY = "advisorMap.dialNote.v1";
-let dialMenuOpen = false;          // the ⋮ list menu
+let dialMenuOpen = false;
+function dialGroups(items) {
+  const groups = {all:items, remaining:[], worked:[], missed:[]};
+  for (const item of items) {
+    const result = Dial.lastOutcome(item.crd)?.disposition;
+    groups[result ? "worked" : "remaining"].push(item);
+    if (["voicemail","attempted","no-answer"].includes(result)) groups.missed.push(item);
+  }
+  return groups;
+}
+const dialProducts = [["ACV","All-Cap Value"],["LCV","Large-Cap Value"],["EICIX","EIC Value Fund"],["MCV","Mid-Cap Value"],["ETF","Exchange-traded fund"]];
+const dialProductKey = cur => DIAL_NOTE_KEY + ":products:" + cur.crd;
+function selectedDialProducts(cur) {
+  const selected = (sessionStorage.getItem(dialProductKey(cur)) || "").split(",");
+  return dialProducts.filter(([code]) => selected.includes(code)).map(([code]) => code);
+}
+
 
 // A queue entry is a snapshot, not a reference: the field view resolves people
 // from geographic tiles and cannot open a record it has no tile for, so a list
@@ -2252,14 +2268,13 @@ function renderDialer(){
   bar.innerHTML = S.problem
     ? `<span class="dial-problem" title="${esc(S.problem)}">&#9888; Call logging unavailable</span>`
     : `<div class="dial-row dial-row-top">`
-      + `<button type="button" class="dial-collapse" data-dial="toggle-queue"
-           aria-label="Show or hide the call list">&#9776;</button>`
       + `<div class="dial-queue-picker">
            <div class="dial-queue-label"><b>Call queue</b>
-             <span class="dial-count">${p.done.toLocaleString()} of ${n.toLocaleString()} completed</span>
+             <button type="button" class="dial-count" data-dial="toggle-queue" aria-controls="dialerQueue" aria-expanded="${!document.getElementById("dialerQueue").hidden}" title="View progress by advisor">${p.done.toLocaleString()} of ${n.toLocaleString()} completed ▾</button>
              ${!S.running && Dial.queueInProgress() ? '<span class="dial-paused">Paused</span>' : ""}
            </div>
-           <select class="dial-list" data-dial="pick" aria-label="Call queue list" title="${esc(S.listName)}">`
+           ${cur ? `<strong class="dial-current-list">${esc(S.listName)}</strong>` : ""}
+           <select class="dial-list" ${cur ? "hidden" : ""} data-dial="pick" aria-label="Call queue list" title="${esc(S.listName)}">`
         + (!activeStanding && !ordinaryLists.some(list => list.id === S.listId)
           ? `<option value="${esc(S.listId)}" selected>${esc(S.listName)}</option>` : "")
         + ordinaryLists.map(l => `<option value="${esc(l.id)}"${l.id === S.listId ? " selected" : ""}>`
@@ -2277,58 +2292,34 @@ function renderDialer(){
          * is what rebuilds it from the flags. */
         + Object.entries(ROLE_META).map(([kind, meta]) =>
             standingOption(kind, meta.symbol, meta.label)).join("")
-        + `<option value="__new">+ New list…</option></select></div>`
-      + `<button type="button" class="dial-btn ghost" data-dial="menu"
-           aria-expanded="${dialMenuOpen}" title="List options">&#8942;</button>`
-      + `</div><div class="dial-row dial-row-actions">`
-      + (n ? `<button type="button" class="email-toolbar-btn" data-email="open-list">Email list</button>` : "")
-      + `<button type="button" class="email-toolbar-btn" data-email="history" title="Emails you have sent from here">&#9993; History</button>`
-      // A finished list must NOT offer "Resume". It used to, and pressing it
-      // silently replayed the list from person one.
-      + (cur
-          ? `<button type="button" class="dial-btn ghost" data-dial="pause">Pause</button>`
-          : finished
-            ? `<button type="button" class="dial-btn primary" data-dial="cycle">Start pass ${S.cycle + 1}</button>`
-            : `<button type="button" class="dial-btn primary" data-dial="start"${n ? "" : " disabled"}>`
-              + `${p.done ? "Continue calling" : "Start calling"}</button>`)
-      + `</div>`;
+        + `</select></div>`
+      + (cur ? '<button type="button" class="dial-btn ghost" data-dial="pause">Pause</button>' : "")
+      + `</div><progress aria-label="Call progress" value="${p.done}" max="${n||1}"></progress>`
+      + (cur ? "" : `<div class="dial-row dial-row-actions">
+        <button type="button" class="dial-btn primary" data-dial="${finished?"cycle":"start"}"${n?"":" disabled"}>
+          <svg aria-hidden="true"><use href="#icon-action-call"/></svg>${finished ? "Start pass "+(S.cycle+1) : p.done ? "Continue calling" : "Start calling"}</button>
+        <button type="button" class="dial-btn ghost" data-dial="email-options" aria-controls="dialerMenu" aria-expanded="${dialMenuOpen}"${n?"":" disabled"}>
+          <svg aria-hidden="true"><use href="#icon-action-email"/></svg>Email list ▾</button>
+        </div>`);
 
-  // A real menu, not a prompt asking the rep to TYPE the word "rename". That
-  // was unusable even when it worked -- and it did not work, because it read a
-  // variable that only exists inside this function.
   const menu = document.getElementById("dialerMenu");
-  menu.hidden = !dialMenuOpen || !!S.problem;
-  if (!menu.hidden) {
-    menu.innerHTML =
-      `<div class="dial-menu-head">${esc(S.listName)} &middot; ${n} ${n === 1 ? "person" : "people"}`
-      + `${S.cycle > 1 ? ` &middot; pass ${S.cycle}` : ""}</div>`
-      + `<button type="button" data-dial="lists">Manage all lists&hellip;</button>`
-      + (activeStanding
-        ? `<p class="dial-menu-note">Membership is controlled by the ${esc(ROLE_META[activeStanding].singular)} label.</p>`
-        : `<button type="button" data-dial="edit"${n ? "" : " disabled"}>Edit who&rsquo;s on it</button>`
-          + `<button type="button" data-dial="rename">Rename this list</button>`
-          + `<button type="button" data-dial="empty"${n ? "" : " disabled"}>Remove everyone from it</button>`
-          + `<button type="button" class="grave" data-dial="drop">Delete this list</button>`
-          + `<p class="dial-menu-note">Your call history is kept either way.</p>`);
-  }
-
-  // The list, for reordering and removing. Collapsed by default -- the point of
-  // a queue is not having to look at it.
   const qWrap = document.getElementById("dialerQueue");
+  if (cur || S.problem || !n) dialMenuOpen=false;
+  menu.hidden = !dialMenuOpen;
+  if (dialMenuOpen) {
+    const groups = dialGroups(S.items);
+    menu.innerHTML = `<div class="dial-menu-head">Choose recipients · Pass ${S.cycle}</div>`
+      + Object.entries({all:"Entire list",remaining:"Remaining",worked:"Already worked",missed:"Voicemail or no answer"})
+        .map(([key,label])=>`<button type="button" data-dial="email-group" data-group="${key}" ${groups[key].length?"":"disabled"}>${label}<b>${groups[key].length}</b></button>`).join("");
+  }
+  if (S.problem || dialMenuOpen || !n) qWrap.hidden=true;
   if (!qWrap.hidden) {
-    qWrap.innerHTML = n ? `<ol class="dial-queue">${S.items.map((it, i) => `
-      <li class="${Dial.isDone(it.crd) ? "done" : ""}${i === S.cursor && cur ? " current" : ""}">
-        <span class="dial-li-main"><b>${esc(it.name)}${flagGlyphs(it.crd)}</b>
-          <small>${esc([it.firm, [it.city, liveState(it)].filter(Boolean).join(", ")]
-            .filter(Boolean).join(" · "))}</small></span>
-        ${personActionButton(it.crd, it.name)}
-        <span class="dial-li-acts">
-          <button type="button" data-dial="up" data-crd="${esc(it.crd)}" title="Move up"${i ? "" : " disabled"}>&#9650;</button>
-          <button type="button" data-dial="down" data-crd="${esc(it.crd)}" title="Move down"${i === n - 1 ? " disabled" : ""}>&#9660;</button>
-          <button type="button" data-dial="remove" data-crd="${esc(it.crd)}" title="Remove">&times;</button>
-        </span>
-      </li>`).join("")}</ol>`
-      : `<p class="dial-empty">Nothing queued. Use <b>+ Call list</b> on an advisor.</p>`;
+    qWrap.innerHTML = `<ol class="dial-queue">${S.items.map((it,i)=>{
+      const result=Dial.lastOutcome(it.crd);
+      return `<li class="${i===S.cursor && cur?"current":""}"><span class="dial-li-main"><b>${esc(it.name)}</b>
+        <small>${esc([it.firm,it.city].filter(Boolean).join(" · "))}</small></span>
+        <small>${result?esc(Dial.outcomeLabel(result.disposition)):"Remaining"}</small></li>`;
+    }).join("")}</ol>`;
   }
 
   const sess = document.getElementById("dialerSession");
@@ -2376,6 +2367,9 @@ function renderDialer(){
             dialPurpose ? " (" + esc(Dial.purposeLabel(dialPurpose)) + ")" : ""}</a>` : ""}
     </div>
     <details class="dial-context"><summary>Relationship and activity ${advisorSignals(cur.crd)}</summary><div data-dial-context></div></details>
+    <div class="dial-products" role="group" aria-label="Products discussed"><span>Products</span>
+      ${dialProducts.map(([code,title])=>`<button type="button" data-dial="product" title="${title}" aria-pressed="${selectedDialProducts(cur).includes(code)}">${code}</button>`).join("")}
+    </div>
     <textarea id="dialNote" class="dial-note" rows="2" maxlength="4000"
       placeholder="Notes — saved with the outcome">${esc(note)}</textarea>
     <div class="dial-outcomes">
@@ -2457,7 +2451,9 @@ async function recordDialOutcome(disposition){
   if (!cur) return;
   if (!Dial.confirmGrave(disposition, cur)) return;
   const noteEl = document.getElementById("dialNote");
-  const note = noteEl ? noteEl.value.trim() : "";
+  const products=selectedDialProducts(cur);
+  const note = [noteEl?.value.trim(), products.length ? "Products discussed: "+products.join(", ") : ""].filter(Boolean).join("\n");
+  if (note.length > 4000) return showNotice("Shorten the note to make room for the products discussed.");
   document.querySelectorAll('#dialerSession [data-dial="outcome"]')
     .forEach(b => { b.disabled = true; });
   try {
@@ -2467,6 +2463,7 @@ async function recordDialOutcome(disposition){
     // believing the CRM has it when it does not. Empty in the ordinary case.
     dialError = Dial.actNotice(res.act);
     sessionStorage.removeItem(DIAL_NOTE_KEY + ":" + cur.crd);
+    sessionStorage.removeItem(dialProductKey(cur));
     dialPurpose = "";
     // Three different ways to leave this person, and each already positions the
     // cursor differently:
@@ -3369,7 +3366,7 @@ function directoryAttributes(id,contact,linked,filters){
     (!filters.assets || individualTotal(id)>0) && (!filters.ranked || barronsFor(id).length || forbesFor(id).length);
 }
 function paintListMemberRows(){
-  if (!listDetail || !listsBack) return;
+  if (!listDetail || !listsBack || listImport) return;
   const { items, query, order, selected, smart } = listDetail;
   const key = query.toLowerCase().trim();
   const filters=listDetail.attributes||{};
@@ -3420,7 +3417,7 @@ function paintListMemberRows(){
         <span class="member-name"><b>${esc(it.name || "Unnamed")}</b><span class="advisor-signals">${advisorSignals(it.crd)}</span></span>
         <small title="${esc(it.firm||"")}">${esc(it.firm||"")}</small>
         <span class="member-place">${esc([it.city,it.state].filter(Boolean).join(", "))}</span>
-      </button>${listExpanded ? listDatesMarkup(it.crd) : ""}${listWorkspace?.owner?"":`<div class="member-tools">${memberQuickActions(it,null)}${quickButton(it.crd)}</div>`}
+      </button>${listExpanded ? listDatesMarkup(it.crd) : ""}${listDetail.reordering && listDetail.order==="saved" && rows.length===items.length ? `<div class="member-tools">${[-1,1].map(step=>`<button class="ask-btn" data-lists="reorder" data-step="${step}" data-id="${esc(it.crd)}" aria-label="Move ${esc(it.name)} ${step<0?"up":"down"}">${step<0?"↑":"↓"}</button>`).join("")}</div>` : listWorkspace?.owner?"":`<div class="member-tools">${memberQuickActions(it,null)}${quickButton(it.crd)}</div>`}
       </li>`).join("")}</ul>`
     : `<p class="lists-none">${items.length ? "No members match your search." : "This list has no members yet."}</p>`;
   memberPreview(listDetail);
@@ -3480,8 +3477,10 @@ function paintListEdit(){
         ${listUsageBadges(d.smart ? "smart" : "list", d.smart || d.id)}
         <span data-runs>${d.smart?"":runPreview({type:"list",id:d.id})}</span>
       </div>
+      ${!d.smart && !owner ? '<button type="button" class="ask-btn member-add" data-lists="import-open">＋ Add contacts</button>':""}
       ${d.smart ? "" : `<details class="list-options"><summary class="ask-btn" aria-label="List actions">⋯</summary>
         <div>
+          <button type="button" class="ask-btn" data-lists="reorder-mode">${d.reordering?"Finish reordering":"Reorder contacts"}</button>
           <button type="button" class="ask-btn" data-lists="rename" data-id="${id}">Rename</button>
           <button type="button" class="ask-btn" data-lists="duplicate" data-id="${id}">Duplicate</button>
           <button type="button" class="ask-btn" data-lists="empty" data-id="${id}"${disabled}>Clear contacts</button>
@@ -3496,7 +3495,8 @@ function paintListEdit(){
       ${listAction("Map", "filter-map", `data-id="${id}"`, disabled)}
       ${listAction("CSV", "export", `data-id="${id}"`, disabled)}
     </div>
-    <div class="list-toolbar member-find">
+    ${d.reordering?'<button class="ask-btn" data-lists="reorder-mode">Done reordering</button>':""}
+    <div class="list-toolbar member-find" ${d.reordering?"hidden":""}>
       <input type="search" id="listMemberSearch" class="ask-name" value="${esc(d.query)}" placeholder="Search members" aria-label="Search members">
       <select id="listMemberSort" class="ask-name" aria-label="Sort members">
         <option value="saved">List order</option>${directorySortOptions(d.order)}
@@ -3504,7 +3504,7 @@ function paintListEdit(){
       </select>
       <details class="member-filters" ${d.filtersOpen?"open":""}><summary aria-controls="memberFilters">Filters</summary></details>
     </div>
-    <div class="member-filter-panel" id="memberFilters" ${d.filtersOpen?"":"hidden"}>
+    <div class="member-filter-panel" id="memberFilters" ${d.filtersOpen && !d.reordering?"":"hidden"}>
       <div class="desk-roster-filters">
         ${Object.entries({act:"In ACT!",direct:"Direct",assets:"EIC assets",ranked:"Ranked"}).map(([key,name])=>
           `<label><input type="checkbox" data-member-option="${key}" ${d.attributes?.[key]?"checked":""}>${name}</label>`).join("")}
@@ -3688,6 +3688,7 @@ function paintListImporter(){
   if (!listsBack || !listImport) return;
   const imp = listImport, result = imp.resolved, plan = listImportPlan();
   const exceptions = listImportExceptions();
+  const merge = plan && imp.target ? mergeListContacts(imp.target.items,plan.people) : null;
   let groups = "";
   if (plan) for (const [territory, people] of plan.groups) {
     let label = territory;
@@ -3697,22 +3698,20 @@ function paintListImporter(){
   }
   listsBack.innerHTML =
     '<div class="ask lists lists-workspace list-import-workspace" aria-label="Import email list">'
-    + '<div class="lists-title"><div><h3>Import email list</h3>'
-    + '<p>Match email addresses to current app contacts, then review the territory lists before saving.</p></div>'
-    + '<button type="button" class="ask-btn ghost" data-lists="import-back">Back to lists</button></div>'
-    + '<label class="list-import-field">' + (imp.parsed ? 'Add another CSV' : 'CSV file')
-    + ' <input id="listImportFile" type="file" multiple accept=".csv,.txt,text/csv,text/plain"'
-    + (imp.created.size ? ' disabled' : '') + '></label>'
-    + '<p class="lists-section-note">Excel: save the selected rows as CSV. Use a column headed Email or Email Address, or a one-column file of addresses. The file is read in this browser.</p>'
+      + `<div class="lists-title"><div><h3>${imp.target?"Add contacts":"Import contacts"}</h3>
+        <p>${imp.target?"Adding to "+esc(imp.target.name):"Match email addresses and review before creating lists."}</p></div>
+        <button type="button" class="ask-btn ghost" data-lists="import-back">Back</button></div>`
+      + importSource(imp)
     + (imp.fileName ? '<p class="list-import-file">Selected: ' + esc(imp.fileName) + '</p>' : '')
     + (imp.parsed ? '<button type="button" class="ask-btn ghost" data-lists="import-reset">Start over</button>' : '')
-    + (imp.busy ? '<p class="list-import-status" role="status">Matching contacts...</p>' : '')
+
     + (imp.error ? '<p class="lists-error" role="alert">' + esc(imp.error) + '</p>' : '')
-    + (result ? '<div class="list-import-summary"><b>' + result.matched.length
-        + ' matched</b><span>' + imp.parsed.duplicateRows + ' duplicate rows | '
+    + (result ? '<div class="list-import-summary"><b>' + imp.parsed.rows + ' rows · ' + result.matched.length
+        + ' matched</b><span>' + result.unmatched.length + ' unmatched | ' + imp.parsed.duplicateRows + ' duplicate rows | '
         + imp.parsed.invalidRows + ' invalid rows | ' + exceptions.length + ' need review</span></div>' : '')
     + (exceptions.length ? '<button type="button" class="ask-btn list-import-review-download" data-lists="import-exceptions">Download review CSV</button>' : '')
-    + (result ? '<div class="list-import-options">'
+    + (merge ? `<div class="list-import-summary"><b>${merge.added} new ${merge.added===1?'contact':'contacts'}</b> · ${merge.duplicates} already on this list</div>`:"")
+    + (result && !imp.target ? '<div class="list-import-options">'
         + '<label class="list-import-field">List name <input id="listImportName" class="ask-name" maxlength="55" value="'
         + esc(imp.name) + '" placeholder="Edward Jones leadership"' + (imp.created.size ? ' disabled' : '') + '></label>'
         + '<label class="list-import-field">Also add ranked advisors'
@@ -3731,7 +3730,7 @@ function paintListImporter(){
         + '<option value="dd"' + (imp.role === "dd" ? ' selected' : '') + '>Research</option>'
         + '<option value="scheduler"' + (imp.role === "scheduler" ? ' selected' : '') + '>Scheduler</option>'
         + '</select></label><p class="lists-section-note">Labels appear to colleagues; each person&#39;s label records who applied it. Saved lists belong to your account.</p></div>' : '')
-    + (plan ? '<div class="list-import-preview"><h4>Lists to create</h4><ul>'
+    + (plan && !imp.target ? '<div class="list-import-preview"><h4>Lists to create</h4><ul>'
         + (groups || '<li>No eligible contacts</li>') + '</ul>'
         + '<p>' + plan.people.length + ' unique people | ' + plan.added
         + ' ranked advisors added | ' + plan.dnc + ' excluded by do-not-call'
@@ -3740,10 +3739,11 @@ function paintListImporter(){
         + '</p><p class="lists-section-note">' + plan.scope.text + '</p></div>' : '')
     + (imp.saved ? '<p class="list-import-status" role="status">' + esc(imp.saved) + '</p>' : '')
     + (result ? '<div class="list-import-actions"><button type="button" class="ask-btn primary" data-lists="import-save"'
-        + (imp.busy || !plan || !plan.people.length ? ' disabled' : '')
-        + '>' + (imp.finished ? 'Saved' : imp.created.size ? 'Continue saving' : 'Create lists') + '</button>'
+        + (imp.busy || imp.preview || imp.finished || !plan || !plan.people.length || merge?.added===0 ? ' disabled' : '')
+        + '>' + (imp.target ? 'Add '+merge.added+(merge.added===1?' contact':' contacts') : imp.finished ? 'Saved' : imp.created.size ? 'Continue saving' : 'Create lists') + '</button>'
         + '<button type="button" class="ask-btn ghost" data-lists="import-back">Done</button></div>' : '')
     + '</div>';
+  wireImport(imp);
   const field = listsBack.querySelector("#listImportFile");
   if (field) field.addEventListener("change", readListImportFile);
   for (const selector of ["#listImportRanked", "#listImportSplit", "#listImportRole"]) {
@@ -3762,17 +3762,129 @@ function paintListImporter(){
   });
 }
 
+function columnLabel(i) {
+  return (i>=26 ? columnLabel(Math.floor(i/26)-1) : "") + String.fromCharCode(65+i%26);
+}
+
+function importSource(imp) {
+  if (imp.busy) return '<span role="status">Reading contacts…</span>';
+  if (imp.created.size || imp.finished) return "";
+  const p=imp.preview;
+  if (p) {
+    const {rows,width,column,header}=p;
+    return `<div class="import-mapping">
+      <strong>${esc(imp.book.name)}</strong>
+      ${imp.book.names.length>1 ? `<label class="list-import-field">Worksheet<select id="importSheet">${imp.book.names.map((name,i)=>`<option value="${i}" ${i===p.index?"selected":""}>${esc(name)}</option>`).join("")}</select></label>` : ""}
+      ${width ? `<label class="list-import-field">Email column<select id="importColumn">${Array.from({length:width},(_,i)=>`<option value="${i}" ${i===column?"selected":""}>${columnLabel(i)} · ${esc(String(rows[0]?.[i]||"").slice(0,65))}</option>`).join("")}</select></label>
+      <label><input type="checkbox" id="importHeader" ${header?"checked":""}> First row contains headings</label>
+      <div class="import-sample"><table><thead><tr>${Array.from({length:width},(_,i)=>`<th class="${i===column?"chosen":""}">${columnLabel(i)} ${header?esc(rows[0][i]||""):""}</th>`).join("")}</tr></thead>
+      <tbody>${rows.slice(+header,+header+5).map(row=>`<tr>${Array.from({length:width},(_,i)=>`<td class="${i===column?"chosen":""}">${esc(row[i]||"")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      <button type="button" class="ask-btn primary" id="importMatch">Review ${rows.length-Number(header)} ${rows.length-Number(header)===1?'row':'rows'}</button>` : "No data on this sheet. Choose another sheet or file."}
+      <button type="button" class="ask-btn ghost" id="importCancel">Cancel selection</button></div>`;
+  }
+  return `${imp.target && !imp.parsed ? `<label class="list-import-field">Find an advisor<input id="importSearch" type="search" class="ask-name" placeholder="Search advisors by name"></label><div class="import-results"></div>`:""}
+    ${imp.book?.names.length>1 ? '<button class="ask-btn" id="importAnother">Add another worksheet</button>':""}
+    <label class="import-drop">${imp.parsed?"Add another file":"Choose or drop a file"}<input id="listImportFile" type="file" multiple accept=".xlsx,.csv,.txt">
+      <small>Excel (.xlsx), CSV or text · 5 MB per selection · read on this device</small></label>
+    <details class="import-paste"><summary>Paste email addresses</summary><textarea aria-label="Pasted contacts" rows="4" placeholder="Paste a column or table from Excel"></textarea>
+    <button type="button" class="ask-btn" id="importPaste">Preview pasted contacts</button></details>`;
+}
+
+async function loadImportSheet(imp,index){
+  imp.busy=true; imp.error=""; paintListImporter();
+  try {
+    const rows=await imp.book.read(index);
+    imp.preview={index,rows,...ListImport.suggestColumn(rows)};
+  } catch(error) { imp.error=error.message; imp.preview={index,rows:[],width:0}; }
+  finally { imp.busy=false; if(listImport===imp) paintListImporter(); }
+}
+
+async function nextImportFile(imp) {
+  const file=imp.files.shift();
+  if(!file) return;
+  imp.busy=true;imp.error="";paintListImporter();
+  try {
+    imp.book={...await ListImport.workbook(file),name:file.name};
+    await loadImportSheet(imp,0);
+  } catch(error) {
+    imp.busy=false;imp.error=file.name+" — "+error.message;imp.files=[];
+    if(listImport===imp) paintListImporter();
+  }
+}
+
+function wireImport(imp){
+  const find=selector=>listsBack.querySelector(selector);
+  const bind=(selector,event,fn)=>find(selector)?.addEventListener(event,fn);
+  bind("#importSheet","change",e=>loadImportSheet(imp,Number(e.target.value)));
+  bind("#importColumn","change",e=>{imp.preview.column=Number(e.target.value);paintListImporter();find("#importColumn").focus();});
+  bind("#importHeader","change",e=>{imp.preview.header=e.target.checked;paintListImporter();find("#importHeader").focus();});
+  bind("#importMatch","click",()=>matchImport(imp));
+  bind("#importAnother","click",()=>loadImportSheet(imp,(imp.lastSheet+1)%imp.book.names.length));
+  bind("#importCancel","click",()=>{imp.files=[];imp.preview=null;imp.error="";paintListImporter();});
+  bind(".import-drop","dragover",e=>e.preventDefault());
+  bind(".import-drop","drop",e=>{e.preventDefault();readListImportFile({target:e.dataTransfer});});
+  bind("#importPaste","click",()=>readListImportFile({target:{files:[new File([find(".import-paste textarea").value],"Pasted contacts.txt")]}}));
+  const preview=find(".import-sample"), chosen=preview?.querySelector(".chosen");
+  if(chosen) preview.scrollLeft=chosen.offsetLeft-preview.offsetLeft-12;
+  const results=find(".import-results");
+  bind("#importSearch","input",async e=>{
+    const input=e.target, query=input.value.trim();
+    results.replaceChildren();
+    if(query.length<2) return;
+    try {
+      const hits=await searchContactAttendees(query);
+      if(!input.isConnected || input.value.trim()!==query) return;
+      if(!hits.length) results.textContent="No matching advisors.";
+      for(const hit of hits){
+        const btn=document.createElement("button");
+        btn.type="button";btn.className="ask-btn";
+        btn.disabled=imp.target.items.some(item=>String(item.crd)===hit.id);
+        btn.textContent=[hit.name,hit.email||hit.subtitle,btn.disabled?"Already in list":"+ Add"].filter(Boolean).join(" · ");
+        btn.onclick=async()=>{
+          if(imp.busy) return;
+          imp.busy=true;btn.disabled=true;
+          try {
+            const {items}=await loadActionContacts([hit.id]);
+            if(listImport!==imp) return;
+            if(Dial.isDnc(hit.id)) throw Error("This advisor is marked do not call.");
+            await appendImported(imp,items);
+          } catch(error) {imp.error=error.message;imp.busy=false;if(listImport===imp) paintListImporter();}
+        };
+        results.append(btn);
+      }
+    } catch(error){results.textContent=error.message;}
+  });
+}
+
+async function appendImported(imp, additions) {
+  const target=imp.target;
+  const {items,added}=mergeListContacts(target.items,additions);
+  if(!added) throw Error("These contacts already belong to this list.");
+  if(items.length>Dial.MAX_QUEUE) throw Error("Too many contacts for this list.");
+  const saved=await Dial.updateSavedList(target,{items});
+  if(listImport===imp){
+    listImport=null;
+    updateListDetail(saved);
+    showNotice("Added "+added+" to "+target.name);
+  }
+}
+
 async function readListImportFile(event){
   const files = [...(event.target.files || [])], imp = listImport;
   if (!files.length || !imp || imp.busy || imp.created.size) return;
-  imp.busy = true; imp.error = ""; imp.saved = "";
-  paintListImporter();
+  if(files.some(file=>!/[.](csv|txt|xlsx)$/i.test(file.name)) || files.reduce((n,f)=>n+f.size,0)>5*1024*1024){
+    imp.error="Choose Excel (.xlsx), CSV or text files under 5 MB total.";return paintListImporter();
+  }
+  imp.files=files;
+  return nextImportFile(imp);
+}
+
+async function matchImport(imp) {
+  const p=imp.preview;
+  if(!p || imp.busy) return;
+  imp.busy=true;imp.error="";paintListImporter();
   try {
-    if (files.some(file => !/\.(csv|txt)$/i.test(file.name))
-        || files.reduce((total, file) => total + file.size, 0) > 5 * 1024 * 1024)
-      throw new Error("Choose CSV or text files under 5 MB total. Excel can export selected rows as CSV.");
-    const parts = await Promise.all(files.map(async file =>
-      ListImport.parseEmails(await file.text())));
+    const parts=[ListImport.selectedEmails(p.rows,p.column,p.header)];
     const before = imp.parsed || { emails:[], rows:0, duplicateRows:0, invalidRows:0 };
     const combined = new Set(before.emails);
     let repeats = 0;
@@ -3792,10 +3904,13 @@ async function readListImportFile(event){
       throw new Error("Current contact, advisor, or territory data could not be loaded.");
     if (!ME)
       throw new Error("Your account identity could not be checked. Reopen the importer and try again.");
+    if(parsed.rows>10000) throw Error("Choose up to 10,000 total rows.");
     imp.parsed = parsed;
-    imp.fileName = [imp.fileName, ...files.map(file => file.name)].filter(Boolean).join(", ");
-    if (!imp.name) imp.name = files[0].name.replace(/\.[^.]+$/, "")
-      .replace(/[_-]+/g, " ").trim().slice(0, 55);
+    const book=imp.book;
+    imp.fileName = [imp.fileName, [book.name,book.names.length>1?book.names[p.index]:"",columnLabel(p.column)].filter(Boolean).join(" · ")].filter(Boolean).join(", ");
+    if (!imp.name) imp.name = book.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 55);
+    imp.lastSheet=p.index;
+    imp.preview=null;
     imp.resolved = ListImport.resolve(parsed.emails, CONTACTS.advisors, ADV_INDEX,
       state => STATE_TO_TERRITORY[state] || "",
       contact => Dial.tierCanEmail(contact.t, contact.src));
@@ -3803,7 +3918,10 @@ async function readListImportFile(event){
     imp.error = error.message || "The file could not be read.";
   } finally {
     imp.busy = false;
-    if (listImport === imp) paintListImporter();
+    if (listImport === imp) {
+      if (!imp.error && imp.files.length) await nextImportFile(imp);
+      else paintListImporter();
+    }
   }
 }
 
@@ -3837,7 +3955,7 @@ async function updateListImportChoice(){
 function downloadListImportExceptions(){
   const rows = listImportExceptions();
   if (!rows.length) return;
-  const cell = value => '"' + String(value).replace(/"/g, '""') + '"';
+  const cell = value => '"' + String(value).replace(/^[=+@-]/, "'$&").replace(/"/g, '""') + '"';
   const csv = "Email,Reason\r\n" + rows.map(row => row.map(cell).join(",")).join("\r\n");
   const url = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type:"text/csv;charset=utf-8" }));
   const link = document.createElement("a");
@@ -3861,6 +3979,13 @@ async function saveListImport(){
   if (!imp || !plan || imp.busy || imp.finished || !plan.people.length) return;
   if (plan.scope.kind === "unassigned")
     throw new Error("No sales territory is assigned to this account. Ask an administrator to assign coverage.");
+  if (imp.preview) return;
+  if (imp.target) {
+    imp.busy=true;
+    try { await appendImported(imp,plan.people.map(listImportSnapshot)); }
+    finally { imp.busy=false; }
+    return;
+  }
   imp.name = String((listsBack.querySelector("#listImportName") || {}).value || imp.name).trim();
   if (!imp.name || imp.name.length > 55)
     throw new Error("Choose a list name of 1 to 55 characters.");
@@ -3989,8 +4114,8 @@ function paintListManager(){
       <button type="button" class="ask-btn ghost list-close" data-lists="close" aria-label="Close Lists" title="Close Lists">×</button></div>
     <div data-list-owner-picker>${listWorkspacePicker()}</div>
     <div class="list-toolbar">
-      <button type="button" class="ask-btn primary" data-lists="new">New list</button>
-      ${listWorkspace ? "" : `<button type="button" class="ask-btn" data-lists="import-open">Import emails</button>`}
+      <button type="button" class="ask-btn primary" data-lists="new">＋ New list</button>
+      ${listWorkspace ? "" : `<button type="button" class="ask-btn" data-lists="import-open" title="Import an Excel or CSV file, or paste addresses">↑ Import contacts</button>`}
       <button type="button" class="ask-btn ghost" data-lists="expand">${listExpanded ? "Dock" : "Full view"}</button>
     </div>
     <div class="list-toolbar">
@@ -4142,6 +4267,27 @@ document.addEventListener("click", async e => {
       const { items } = await loadActionContacts(saved.items.map(item => String(item.crd)), saved.items);
       return await startListFromContacts(items, `${saved.name} · ${items.length} selected`);
     }
+    if (act === "reorder-mode" && detail && !detail.smart) {
+      detail.reordering=!detail.reordering;
+      if(detail.reordering) {
+        const {query,order,attributes,outreach,filtersOpen}=detail;
+        detail.beforeReorder={query,order,attributes,outreach,filtersOpen};
+        Object.assign(detail,{query:"",order:"saved",attributes:{},outreach:{kind:"all"},filtersOpen:false});
+      } else {
+        Object.assign(detail,detail.beforeReorder);
+        delete detail.beforeReorder;
+      }
+      paintListEdit(); return;
+    }
+    if (act === "reorder" && detail && !detail.smart) {
+      const index=detail.items.findIndex(item=>String(item.crd)===id), dest=index+Number(b.dataset.step);
+      if(index<0 || !detail.items[dest]) return;
+      const items=[...detail.items], current=items[detail.cursor];
+      [items[index],items[dest]]=[items[dest],items[index]];
+      const saved=await Dial.updateSavedList(detail,{items,cursor:current?items.indexOf(current):detail.cursor},owner?.id);
+      if(listDetail===detail) updateListDetail(saved);
+      return;
+    }
     if (act === "remove-members" && detail?.selected.size) {
       const removed = new Set(detail.selected);
       if (!confirm(`Remove ${removed.size} of ${detail.items.length} contacts from "${detail.name}"${owner ? ` in ${owner.email}'s lists` : ""}?`)) return;
@@ -4228,8 +4374,10 @@ document.addEventListener("click", async e => {
     }
     if (owner) return;
     if (act === "import-open" || act === "import-reset") {
+      if(listImport?.busy) return;
       captureListScroll();
-      listImport = { name:"", split:true, ranked:false, role:"", created:new Set(), busy:false };
+      if(detail?.smart) return;
+      listImport = { target:detail, name:detail?.name||"", split:!detail, ranked:false, role:"", created:new Set(), busy:false };
       paintListImporter(); return focusListDialog("#listImportFile");
     }
     if (act === "import-back") { listImport = null; return paintListManager(); }
@@ -5139,6 +5287,28 @@ function closeSettings(){
   setBack = null;
 }
 
+function settingsIcon(name){
+  const paths = {
+    General:"M3 6h4m4 0h10M3 18h10m4 0h4M3 12h11m4 0h3M7 4h4v4H7zM14 10h4v4h-4zM13 16h4v4h-4z",
+    Email:"M3 5h18v14H3zM3 6l9 7 9-7",
+    Signature:"M3 17l12-12 4 4L7 21H3zM15 5l2-2 4 4-2 2M12 21h9",
+    Admin:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6",
+    templates:"M4 3h16v18H4zM4 9h16M10 9v12",
+    docs:"M3 6h7l2 2h9v12H3zM3 6V4h7l2 2",
+    health:"M2 12h5l3-8 4 16 3-8h5",
+    caps:"M4 19v-5m8 5V9m8 10V4M2 20h20",
+    freshness:"M4 10a8 8 0 1 1 1 7M4 4v6h6M12 8v5l3 2",
+    next:"M9 6l6 6-6 6",
+  };
+  return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
+}
+
+function settingsTool(action,label,description){
+  return `<button type="button" class="settings-tool" data-set="${action}">
+    ${settingsIcon(action)}<span><strong>${label}</strong><small>${description}</small></span>${settingsIcon("next")}
+  </button>`;
+}
+
 function paintSettings(){
   if (!setBack) return;
   const g = (k, d) => Dial.setting(k, d);
@@ -5152,23 +5322,23 @@ function paintSettings(){
       <header><h3>Settings</h3><p class="set-saved" id="setSaved" role="status"></p>
       <button type="button" aria-label="Close settings" data-set="close">×</button></header>
       <nav aria-label="Settings sections">${pages.map(page =>
-        `<button type="button" data-page="${page}" aria-controls="settings${page}">${page}</button>`).join("")}</nav>
+        `<button type="button" data-page="${page}" aria-controls="settings${page}">${settingsIcon(page)}${page}</button>`).join("")}</nav>
       <section id="settingsGeneral" class="settings-page" aria-label="General">`
 
-    + `<label class="set-row"><span>Area this map opens on</span>`
+    + `<div class="set-row set-block settings-defaults"><h4>On startup</h4><label><span>Map area</span>`
     + `<select id="setScope"><option value="">Wherever I was last</option>`
     + opts.map(o => `<option value="${esc(o.value)}"`
         + `${g("defaultScope") === o.value ? " selected" : ""}>${esc(o.textContent)}</option>`).join("")
     + `</select></label>`
 
-    + `<label class="set-row"><span>Call list that opens first</span>`
+    + `<label><span>Call list</span>`
     + `<select id="setList"><option value="">Wherever I left off</option>`
     + (Dial.state.lists || []).map(l => `<option value="${esc(l.id)}"`
         + `${g("defaultListId") === l.id ? " selected" : ""}>${esc(l.name)}</option>`).join("")
-    + `</select></label>`
+    + `</select></label></div>`
 
     + `<div class="set-row set-block"><label for="setListDelegates">List delegates</label>
-      <p class="set-sub">Let EIC colleagues create, edit, and prepare email for your static contact lists. Enter their EIC addresses separated by commas.</p>
+      <p class="set-sub">Delegates can create and edit static lists and prepare emails for them. Separate EIC addresses with commas.</p>
       <div class="set-actions"><input id="setListDelegates" value="${esc(listDelegatesDraft || "")}"
         placeholder="name@eicatlanta.com" maxlength="1000"${listDelegatesDraft === null ? " disabled" : ""}>
         <button type="button" class="ask-btn" data-set="save-list-delegates"${listDelegatesDraft === null ? " disabled" : ""}>Save delegates</button></div>
@@ -5190,41 +5360,39 @@ function paintSettings(){
      * setting, and the server re-checks it on every send -- what is saved here
      * is a preference, never a permission.
      */
-    + `<div class="set-row set-block"><span>Copy me on outgoing email</span>`
-    + `<p class="set-sub">Applies to every message you send from the app. `
-    + `A cc is visible to the advisor; a bcc is not.</p>`
-    + `<p class="set-actions">`
+    + `<div class="set-row set-block"><h4>Automatic copies</h4>
+      <p class="set-sub">These settings apply to every email you send from Advisor Map.</p>
+      <div class="settings-copy"><span id="copySelfLabel">Copy me</span>`
+    + `<p class="set-actions" role="radiogroup" aria-labelledby="copySelfLabel">`
     + ["", "cc", "bcc"].map(v => `<label class="set-radio"><input type="radio" name="setCopySelf"`
         + ` value="${v}"${(g("copySelf") || "") === v ? " checked" : ""}> `
         + `${v === "" ? "Off" : v.toUpperCase()}</label>`).join("")
     + `</p></div>`
 
-    + `<div class="set-row set-block"><span>Copy a colleague</span>`
+    + `<div class="settings-copy"><span id="copyColleagueLabel">Copy a colleague</span>`
     + (settingsCatalogState === "loading"
       ? `<p class="set-sub">Loading approved colleagues...</p>`
       : settingsCatalogState === "error"
       ? `<p class="set-sub">Could not load approved colleagues: ${esc(settingsCatalogError)}. Close and reopen Settings to try again.</p>`
       : catalogInternal().length
-      ? `<p class="set-sub">Chosen from the approved internal list.</p>`
-        + `<p class="set-actions">`
+      ? `<p class="set-actions" role="radiogroup" aria-labelledby="copyColleagueLabel">`
         + ["", "cc", "bcc"].map(v => `<label class="set-radio"><input type="radio" name="setCopyInternal"`
             + ` value="${v}"${(g("copyInternal") || "") === v ? " checked" : ""}> `
             + `${v === "" ? "Off" : v.toUpperCase()}</label>`).join("")
         + `</p>`
-        + `<select id="setCopyInternalTo"><option value="">Choose a colleague…</option>`
+        + `<select id="setCopyInternalTo" aria-label="Approved colleague"><option value="">Choose a colleague…</option>`
         + catalogInternal().map(r => `<option value="${esc(r.address)}"`
             + `${g("copyInternalTo") === r.address ? " selected" : ""}>${esc(r.name)}</option>`).join("")
         + `</select>`
-      : `<p class="set-sub">No internal recipients are configured. An administrator sets `
-        + `<code>EMAIL_INTERNAL_RECIPIENTS</code> on the Function App.</p>`)
-    + `</div>`
+      : `<p class="set-sub">Ask an administrator to add approved colleagues.</p>`)
+    + `</div><p class="settings-hint"><b>CC</b> shows the copied address to the advisor. <b>BCC</b> keeps it private.</p></div>`
 
     + (Dial.state.settingsFeatures.actEmailWrite
-      ? `<label class="set-row set-check"><input id="setActEmailWrite" type="checkbox"`
+      ? `<div class="set-row set-block"><label class="set-check"><input id="setActEmailWrite" type="checkbox"`
         + `${g("actEmailWrite") === "1" ? " checked" : ""}>`
-        + `<span>Write app emails to ACT!</span></label>`
-        + `<p class="set-sub">Off by default. Turn on only if your sent email is not already recorded in ACT!. `
-        + `Only external advisor recipients are recorded; EIC employees are excluded.</p>`
+        + `<span>Record sent emails in ACT!</span></label>`
+        + `<p class="set-sub">Only external advisor emails are recorded. Leave this off if ACT! already captures them.</p>`
+        + `</div>`
       : "")
 
     + `</section><section id="settingsSignature" class="settings-page" aria-label="Signature">
@@ -5233,18 +5401,16 @@ function paintSettings(){
       <div data-signature-settings></div></div></section>
       <section id="settingsAdmin" class="settings-page" aria-label="Administration" hidden>`
     + `<div class="set-row set-block" id="setAdmin"${ADMIN ? "" : " hidden"}>`
-    + `<span>Email administration</span>`
-    + `<p class="set-sub">Approved templates, documents, and sender controls.</p>`
-    + `<p class="set-actions">`
-    + `<button type="button" class="set-btn" data-set="templates">Manage templates</button>`
-    + `<button type="button" class="set-btn" data-set="docs">Manage approved documents</button>`
-    + `<button type="button" class="set-btn" data-set="health">Sender health</button>`
-    + `<button type="button" class="set-btn" data-set="caps">Email sending limits</button>`
-    + `</p></div>`
-
-    + (ADMIN ? `<div class="set-row set-block"><span>Data administration</span>`
-      + `<p class="set-sub">Source dates, refresh outcomes, and release provenance.</p>`
-      + `<button type="button" class="set-btn" data-set="freshness">Data freshness</button></div>` : "")
+    + `<h4>Email content</h4>`
+    + settingsTool("templates","Manage templates","Edit shared messages, required fields and inline images.")
+    + settingsTool("docs","Manage approved documents","Review materials, versions and platform approvals.")
+    + `</div>`
+    + (ADMIN ? `<div class="set-row set-block"><h4>Email delivery</h4>`
+      + settingsTool("health","Sender health","Check mailbox connections, reply tracking and sending activity.")
+      + settingsTool("caps","Email sending limits","Adjust daily limits and pacing for each sender.")
+      + `</div><div class="set-row set-block"><h4>Map data</h4>`
+      + settingsTool("freshness","Data freshness","Check source dates, refresh results and the live release.")
+      + `</div>` : "")
 
     + `</section></div>`;
   function showPage(page) {
@@ -5530,57 +5696,30 @@ document.addEventListener("click", async e => {
     // in a dock this size was cluttered regardless.
     if (!w.hidden) dialMenuOpen = false;
     renderDialer();
-  } else if (act === "start") { Dial.start(); renderDialer(); }
+  } else if (act === "start") { document.getElementById("dialerQueue").hidden=true; Dial.start(); renderDialer(); }
   else if (act === "pause") { Dial.pause(); renderDialer(); }
   else if (act === "cycle") {
     // The list is untouched; only the clock moves, so everyone becomes pending
     // again without deleting the history that says they were called last month.
     await Dial.startCycle(); Dial.start(); renderDialer();
-  } else if (act === "menu") {
-    dialMenuOpen = !dialMenuOpen;
-    // The same rule in the other direction.
-    if (dialMenuOpen) document.getElementById("dialerQueue").hidden = true;
+  } else if (act === "product") {
+    const cur=Dial.current();
+    if (!cur) return;
+    d.setAttribute("aria-pressed",String(d.getAttribute("aria-pressed")!=="true"));
+    const codes=[...document.querySelectorAll('.dial-products [aria-pressed="true"]')].map(el=>el.textContent);
+    sessionStorage.setItem(dialProductKey(cur),codes.join(","));
+  } else if (act === "email-options") {
+    dialMenuOpen=!dialMenuOpen;
     renderDialer();
-  } else if (act === "lists") {
-    dialMenuOpen = false;
+  } else if (act === "email-group") {
+    const state=Dial.state, items=dialGroups(state.items)[d.dataset.group];
+    if (!items?.length || state.running) return;
+    const saved={id:state.listId,name:state.listName,count:state.items.length,items:[...items]};
+    dialMenuOpen=false;
     renderDialer();
-    await openListManager();
-  } else if (act === "edit") {
-    dialMenuOpen = false;
-    renderDialer();
-    if (listWorkspace) {
-      listWorkspace = null;
-      listDetail = null;
-      listDirectory.selected = null;
-      if (mapListFilter?.ownerId) { mapListFilter = null; redraw(); }
-      refreshActiveFilters();
-    }
-    await openListManager();
-    await selectSavedList(Dial.state.listId);
-  } else if (act === "rename") {
-    // Dial.state, not S. `S` is a local of renderDialer(), and reading it from
-    // here threw a ReferenceError inside an async handler -- which rejects
-    // silently, so the button simply did nothing at all.
-    const cur = Dial.state.listName;
-    const name = prompt("Name for this list", cur);
-    dialMenuOpen = false;
-    if (name && name.trim() && name.trim() !== cur) await Dial.renameList(name.trim());
-    renderDialer();
-  } else if (act === "empty") {
-    const st = Dial.state;
-    dialMenuOpen = false;
-    if (confirm(`Remove all ${st.items.length} people from "${st.listName}"?\n\n`
-                + `The list stays; your call history is kept.`)) await Dial.clear();
-    renderDialer();
-  } else if (act === "drop") {
-    const st = Dial.state;
-    dialMenuOpen = false;
-    if (confirm(`Delete the list "${st.listName}"?\n\nYour call history is kept.`))
-      await Dial.deleteList(st.listId);
-    renderDialer();
-  } else if (act === "up") { await Dial.move(crd, -1); renderDialer(); }
-  else if (act === "down") { await Dial.move(crd, 1); renderDialer(); }
-  else if (act === "remove") { await Dial.remove(crd); renderDialer(); }
+    try { await emailSavedList(saved,null); }
+    catch (error) { showNotice(error.message); }
+  }
   else if (act === "outcome") { await recordDialOutcome(d.dataset.outcome); }
   else if (act === "dialled" || act === "mailed") {
     const cur = Dial.current();
@@ -5610,12 +5749,9 @@ document.addEventListener("change", e => {
   if (!el) return;
   const act = el.dataset.dial;
   if (act === "pick") {
-    if (el.value === "__new") {
-      const name = prompt("Name for the new list", "");
-      // Re-render on cancel, or the <select> is left showing "+ New list…".
-      if (!name) { renderDialer(); return; }
-      Dial.createList(name.trim()).then(renderDialer);
-    } else if (["__key", "__dd", "__scheduler"].includes(el.value)) {
+    dialMenuOpen=false;
+    document.getElementById("dialerQueue").hidden=true;
+    if (["__key", "__dd", "__scheduler"].includes(el.value)) {
       // Switches to the list without dialling, exactly like picking any other.
       openFlagList(el.value.slice(2))
         .catch(err => { showNotice(err.message || "That list could not be built."); renderDialer(); });

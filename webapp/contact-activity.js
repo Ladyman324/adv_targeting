@@ -15,7 +15,6 @@
     meeting: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',
     email: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>',
     search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
-    mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6"/>',
     other: '<path d="M6 4h12v16H6zM9 9h6m-6 4h6"/>',
   };
   const escape = value => String(value ?? "").replace(/[&<>"']/g,
@@ -351,7 +350,6 @@
     host.classList.toggle("ca-field", field);
     host.classList.toggle("ca-inline-activity", !!inline);
     let staffData;
-    let recognition = null;
     const me = () => staffData?.self?.id ? staffData.self : config.me?.() || {};
     function personName(value) {
       const key = staffKey(value);
@@ -471,7 +469,6 @@
     }
 
     function begin(kind, dial, connected = false) {
-      endVoice();
       if (!state || state.kind !== kind || dial || connected) {
         const shared = state?.mode === "form" && !dial ? state : null;
         state = { id: crypto.randomUUID(), kind, mode: !connected && (dial || (field && kind === "call")) ? "prompt" : "form",
@@ -494,102 +491,7 @@
       if (sheet?.open) document.getElementById(formId + "-title")?.focus({ preventScroll:true });
     }
 
-    let voiceMessage = "";
-    let listening = false;
-    let voiceTimer, voiceObserver;
-    function voiceStatus(message) {
-      voiceMessage = message;
-      const status = region.querySelector(".ca-dictate-hint");
-      if (status) status.textContent = message;
-      const button = region.querySelector("[data-ca-dictate]");
-      if (!button) return;
-      button.title = recognition ? "Stop dictation" : "Dictate note";
-      button.setAttribute("aria-label", button.title);
-      button.setAttribute("aria-pressed", String(listening));
-      button.innerHTML = recognition ? "Stop" : icon("mic");
-    }
-    function endVoice(message = "") {
-      const active = recognition;
-      recognition = null;
-      listening = false;
-      clearTimeout(voiceTimer);
-      voiceObserver?.disconnect();
-      if (active) {
-        try { active.abort(); } catch { /* Already ended. */ }
-      }
-      voiceStatus(message);
-    }
-    function dictate() {
-      const fallback = " Tap the note and use your keyboard microphone or type.";
-      if (recognition) {
-        const active = recognition;
-        voiceStatus("Finishing dictation…");
-        clearTimeout(voiceTimer);
-        voiceTimer = setTimeout(() => endVoice("Dictation stopped."), 2000);
-        try { active.stop(); } catch { endVoice("Dictation stopped."); }
-        return;
-      }
-      const Speech = root.SpeechRecognition || root.webkitSpeechRecognition;
-      if (!Speech) {
-        voiceStatus("Speech recognition is unavailable in this browser." + fallback);
-        return;
-      }
-      const initial = state.note;
-      const errors = {
-        "not-allowed":"Microphone or speech access denied. Check site permissions.",
-        "service-not-allowed":"Speech recognition is disabled. Check Siri and browser settings.",
-        "audio-capture":"Microphone unavailable or already in use.",
-        "no-speech":"No speech detected. Tap Dictate to try again.",
-        "network":"Speech recognition lost its connection.",
-        "language-not-supported":"Speech recognition is unavailable for this language.",
-        "aborted":"Dictation was interrupted."
-      };
-      try {
-        const active = recognition = new Speech();
-        active.lang = document.documentElement.lang || navigator.language || "en-US";
-        active.continuous = true;
-        active.interimResults = true;
-        active.onstart = () => {
-          if (recognition !== active) return;
-          clearTimeout(voiceTimer);
-          listening = true;
-          voiceStatus("Recording · Listening…");
-        };
-        active.onresult = event => {
-          if (recognition !== active || !state) return;
-          const input = region.querySelector("[data-ca-note]");
-          if (!input || !sheet.open) return endVoice();
-          if (!event.results.length) return;
-          // Each event contains the full session, including revised interim words.
-          const words = Array.from(event.results, r => r[0].transcript.trim()).filter(Boolean).join(" ");
-          const text = words ? initial + (initial && !/\s$/.test(initial) ? " " : "") + words : initial;
-          state.note = input.value = text.slice(0, input.maxLength);
-          sizeNote(input);
-          if (text.length > input.maxLength) endVoice("Note limit reached. Dictation stopped.");
-        };
-        active.onerror = e => {
-          if (recognition === active) endVoice((errors[e.error] || "Speech recognition failed.") + fallback);
-        };
-        active.onend = () => {
-          if (recognition !== active) return;
-          recognition = null;
-          endVoice("Dictation ended. Tap Dictate to continue.");
-        };
-        voiceStatus("Starting microphone…");
-        voiceObserver = new MutationObserver(() => {
-          if (!sheet.isConnected || !sheet.open) endVoice();
-        });
-        voiceObserver.observe(document.body, { childList:true, subtree:true });
-        voiceObserver.observe(sheet, { attributes:true, attributeFilter:["open"] });
-        voiceTimer = setTimeout(() => endVoice("Microphone did not start. Check permissions." + fallback), 20000);
-        active.start();
-      } catch (error) {
-        endVoice((error.name === "NotAllowedError" ? errors["not-allowed"] : "Could not start speech recognition.") + fallback);
-      }
-    }
-
     function closeForm() {
-      endVoice();
       drafts.delete(crd);
       state = null;
       if (picker.open) picker.close();
@@ -709,12 +611,9 @@
         ${sheet ? '<div class="ca-voice"><div class="ca-note-box">' : ""}
         <textarea class="ca-note" rows="2" maxlength="4000" data-ca-note aria-label="${placeholder}"
           placeholder="${placeholder}"${sheet ? ` aria-describedby="${formId}-dictate"` : ""}>${escape(state.note)}</textarea>
-        ${sheet ? `<button type="button" class="ca-mic" data-ca-dictate aria-label="${recognition ? "Stop dictation" : "Dictate note"}"
-          title="${recognition ? "Stop dictation" : "Dictate note"}" aria-pressed="${Boolean(recognition)}" aria-describedby="${formId}-dictate">${icon("mic")}</button></div>
-          <p class="ca-dictate-hint" id="${formId}-dictate" role="status">${recognition ? "Listening…" : "Tap the microphone to dictate."}</p></div>` : ""}
+        ${sheet ? `</div><p class="ca-dictate-hint" id="${formId}-dictate">To dictate, tap the note and use the microphone on your keyboard.</p></div>` : ""}
       </form>`;
       showSheet();
-      if (sheet && voiceMessage) voiceStatus(voiceMessage);
       if (sheet && state.note) sizeNote(region.querySelector("[data-ca-note]"));
     }
 
@@ -1017,7 +916,6 @@
       if (chosen.result === "wrong-number" && chosen.phone.replace(/\D/g, "").length < 5) {
         showStatus("There’s no phone number on this activity to flag.", true); return;
       }
-      endVoice();
       saving = true;
       renderForm();
       region.querySelectorAll("button").forEach(button => { button.disabled = true; });
@@ -1201,9 +1099,7 @@
       if (d.caOpen) { begin(d.caOpen); return; }
       if (!state) return;
       if ("caCancel" in d) { closeForm(); showStatus(""); return; }
-      if ("caDictate" in d) { dictate(); return; }
       if ("caChange" in d) {
-        endVoice();
         state.mode = "prompt";
         renderForm();
         focusSheetTitle();
@@ -1324,7 +1220,6 @@
       if (!state) return;
       const target = event.target;
       if (target.matches("[data-ca-note]")) {
-        if (recognition) endVoice("Dictation stopped for editing.");
         state.note = target.value;
         sizeNote(target);
       }

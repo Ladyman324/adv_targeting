@@ -3110,12 +3110,12 @@ function renderSettings(){
 
     <p class="set-saved" id="setSaved"></p>`;
 
-  if (global.EmailComposer) EmailComposer.mountSignatureSettings($("settingsInner").querySelector("[data-signature-settings]"));
+  if (window.EmailComposer?.mountSignatureSettings) EmailComposer.mountSignatureSettings($("settingsInner").querySelector("[data-signature-settings]"));
 
   // Asked after the panel is painted so opening Settings never blocks on a
   // round trip. Every write is re-checked server-side; this only decides
   // whether the rows are drawn.
-  if (global.EmailComposer && EmailComposer.isAdmin) {
+  if (window.EmailComposer?.isAdmin) {
     EmailComposer.isAdmin().then((yes) => {
       const row = $("setAdmin");
       if (row && yes) row.hidden = false;

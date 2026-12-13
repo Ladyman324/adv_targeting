@@ -2202,46 +2202,122 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .member-filter-panel:has(#membersKind option[value=all]:checked) .member-filter-help:has(button[hidden]){display:none}
 
 /* Desktop account settings. Only the selected section scrolls. */
-.ask.lists.map-settings{width:min(620px,94vw);height:min(540px,86dvh);padding:0;overflow:hidden;font-size:13px}
-.map-settings header,.map-settings nav{display:flex;align-items:center;gap:12px;padding:14px 22px 8px}
-.map-settings header h3{font-size:18px;font-weight:600;margin:0}
-.map-settings header .set-saved{margin:0 0 0 auto}
-.map-settings header button,.map-settings nav button{border:0;background:none;color:var(--muted);font:inherit;cursor:pointer}
-.map-settings header h3{margin-right:auto}
+.ask.lists.map-settings{width:min(760px,94vw);height:min(632px,90dvh);padding:0;overflow:hidden;font-size:13px;color:var(--ink);--set-pad:26px;--set-muted:color-mix(in srgb,var(--muted) 80%,var(--ink))}
+.map-settings header,.map-settings nav{display:flex;align-items:center;padding:16px var(--set-pad) 8px;gap:12px}
+.map-settings header h3{font-size:19px;font-weight:650;margin:0 auto 0 0}
+.map-settings header .set-saved{margin:0}
+.map-settings header button,.map-settings nav button,.map-settings .settings-tool{border:0;background:none;color:var(--set-muted);font:inherit;cursor:pointer}
 .map-settings header button{width:32px;height:32px;font-size:22px;border-radius:8px}
-.map-settings header button:hover{background:var(--panel-2);color:var(--ink)}
-.map-settings nav{padding-block:0;border-bottom:1px solid var(--hair);gap:18px}
-.map-settings nav button{font-weight:600;padding:10px 2px;border-bottom:2px solid transparent}
+.map-settings header button:hover,.map-settings .settings-tool:hover{background:var(--panel-2);color:var(--ink)}
+.map-settings nav{padding-block:0;border-bottom:1px solid var(--hair);gap:20px}
+.map-settings nav button{font-weight:600;display:flex;align-items:center;justify-content:center;gap:7px;padding:12px 6px;border-bottom:2px solid transparent}
 .map-settings nav button:hover{color:var(--ink)}
-.map-settings nav [aria-pressed=true]{color:var(--accent);border-color:currentColor}
-.map-settings .settings-page{overflow:auto;overscroll-behavior:contain;padding:0 22px 16px;scrollbar-width:thin;scrollbar-color:var(--muted) transparent}
-.map-settings .settings-page>.set-row{font-size:13px;padding:16px 0}
+.map-settings nav button[aria-pressed=true]{color:var(--accent);border-color:currentColor}
+.map-settings :is(nav,.settings-tool) svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+.map-settings .settings-page{overflow:auto;overscroll-behavior:contain;padding:0 var(--set-pad) 14px;scrollbar-width:thin;scrollbar-color:var(--muted) transparent}
+.map-settings .settings-page>.set-row{font-size:13px;padding:20px 0}
 .map-settings .settings-page>.set-row:not(:first-child){border-top:1px solid var(--hair)}
-.map-settings .set-row>span,.map-settings .set-block>label{font-weight:600}
-.map-settings p.set-sub{font-size:12px;line-height:1.5;margin:4px 0 8px;overflow-wrap:anywhere}
+.map-settings h4,.map-settings .set-row>span,.map-settings .set-block>label,.map-settings .settings-account>div{margin:0;font-size:14px;font-weight:600}
+.map-settings p.set-sub,.map-settings .settings-tool small{font-family:inherit;font-size:12.5px;line-height:1.5;font-weight:400;margin:5px 0 0;overflow-wrap:anywhere;color:var(--set-muted)}
 .map-settings p.set-actions{margin:10px 0 0}
-.map-settings .set-saved:empty{display:none}
-.map-settings .set-saved.bad{color:var(--warn)}
-.map-settings .set-row :is(select,input[type=text],#setListDelegates){background:var(--panel-2);border:1px solid var(--hair);color:var(--ink);border-radius:8px;padding:0 10px;min-width:0;height:36px;font:inherit}
-.map-settings .set-row select{width:55%}
-.map-settings #setListDelegates{flex:1 1 210px}
-.map-settings .set-check{justify-content:flex-start;gap:8px}
-.map-settings [data-set="save-list-delegates"]{width:auto;margin:0;height:36px}
-.map-settings nav button[aria-pressed=true]{color:var(--accent)}
-.map-settings .settings-page .set-actions .set-radio:has(:checked){color:var(--accent)}
-.map-settings #setCopyInternalTo{margin-top:10px}
-.map-settings .set-actions .set-radio{margin:0;padding:7px 12px;background:var(--panel-2);border:1px solid var(--hair);border-radius:8px;cursor:pointer}
-.map-settings .set-radio:has(:checked){border-color:var(--accent);color:var(--accent)}
-.map-settings input{accent-color:var(--accent)}
-.map-settings #setAdmin .set-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-.map-settings .set-signout{width:auto;flex:none}
-.map-settings .set-btn{font-size:12.5px;min-height:36px;height:auto;padding-block:7px}
+.map-settings .set-saved:empty,.map-settings .signature-photo-status:empty{display:none}
+.map-settings .set-saved.bad,.map-settings .set-sub.bad{color:var(--warn)}
+.map-settings .set-row :is(select,input[type=text],#setListDelegates){background:var(--panel-2);border:1px solid var(--hair);color:var(--ink);border-radius:8px;padding:0 10px;min-width:0;max-width:100%;width:100%;height:36px;font:inherit;font-weight:400}
+.map-settings .settings-defaults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px}
+.map-settings .settings-defaults h4{grid-column:1/-1}
+.map-settings .settings-defaults label{font-size:12px;color:var(--set-muted)}
+.map-settings .settings-defaults select{display:block;margin-top:6px;font-size:13px}
+.map-settings #setListDelegates{flex:1 1 220px}
+.map-settings .set-btn,.map-settings .set-signout,.map-settings [data-set="save-list-delegates"]{width:auto;min-height:36px;margin:0;padding:7px 13px;height:auto;font-size:12.5px;font-weight:600}
+.map-settings .set-signout{flex:none}
 .map-settings .settings-account>div{min-width:0}
-.map-settings :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media(max-width:540px){
- .map-settings header,.map-settings nav,.map-settings .settings-page{padding-inline:14px}
+.map-settings .training-setting{display:grid;grid-template-columns:1fr auto;gap:0 20px}
+.map-settings .training-setting .set-actions{grid-column:2;grid-row:1/3;margin:0}
+.map-settings :is([data-set="save-list-delegates"],[data-signature-save-designation]){background:var(--accent);color:var(--accent-ink);box-shadow:none}
+.map-settings :is([data-set="save-list-delegates"],[data-signature-save-designation]):hover{filter:brightness(1.06)}
+.map-settings button:disabled{opacity:.55;cursor:default}
+.map-settings .settings-copy{display:grid;grid-template-columns:1fr 260px;gap:10px 20px;align-items:center;margin-top:20px}
+.map-settings .settings-copy>span{font-weight:600}
+.map-settings .settings-copy .set-actions{display:flex;margin:0;padding:3px;gap:2px;border-radius:9px;border:1px solid var(--hair);background:var(--bg)}
+.map-settings .settings-copy .set-radio{flex:1;justify-content:center;margin:0;height:30px;cursor:pointer;position:relative;color:var(--set-muted);border-radius:6px;font-weight:600}
+.map-settings .settings-copy input{position:absolute;opacity:0;inset:0;width:100%;height:100%;cursor:pointer}
+.map-settings .settings-copy .set-radio:hover{background:var(--panel-2)}
+.map-settings .settings-copy .set-radio:has(:checked){background:color-mix(in srgb,var(--accent) 17%,var(--panel));color:var(--accent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent)}
+.map-settings #setCopyInternalTo{grid-column:2}
+.map-settings .settings-hint{margin:20px 0 0;padding:12px 14px;background:var(--panel-2);border-radius:8px;color:var(--set-muted);line-height:1.5}
+.map-settings .settings-hint b{color:var(--ink)}
+.map-settings .set-check,.map-settings .signature-photo-toggle{display:flex;align-items:center;justify-content:space-between;cursor:pointer;gap:8px}
+.map-settings :is(.set-check,.signature-photo-toggle) input{appearance:none;flex:none;order:1;margin:0;cursor:pointer;border:1px solid var(--set-muted);border-radius:12px;width:36px;height:20px;padding:3px;background:var(--bg)}
+.map-settings :is(.set-check,.signature-photo-toggle) input:before{content:"";display:block;background:var(--set-muted);width:12px;height:12px;border-radius:50%}
+.map-settings :is(.set-check,.signature-photo-toggle) input:checked{background:var(--accent);border-color:var(--accent)}
+.map-settings :is(.set-check,.signature-photo-toggle) input:checked:before{background:var(--accent-ink);transform:translateX(16px)}
+.map-settings .signature-photo-toggle input:disabled{opacity:.45}
+.map-settings [data-signature-settings]{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;align-items:end;margin-top:16px}
+.map-settings [data-signature-settings]>*{grid-column:1/-1;min-width:0}
+.map-settings [data-signature-settings]>.set-row{grid-column:1;display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;padding:0;gap:7px;font-weight:600}
+.map-settings [data-signature-designation]{margin-top:0}
+.map-settings [data-signature-settings]>[data-signature-save-designation]{grid-column:2}
+.map-settings .signature-photo-toggle{margin:18px 0 0;border-top:1px solid var(--hair);padding-top:18px;font-size:14px;font-weight:600}
+.map-settings .signature-photo-controls{gap:16px;margin:14px 0 6px}
+.map-settings .signature-photo-controls>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.map-settings .signature-photo-controls .set-btn{flex:none;margin:0;padding-inline:10px;font:600 12px system-ui}
+.map-settings .signature-photo-controls p{flex-basis:100%;margin:0}
+.map-settings .signature-photo-thumbnail{width:54px;border-radius:8px}
+.map-settings details{border-top:1px solid var(--hair);margin:10px 0 0;padding-top:12px;font-size:13px}
+.map-settings details summary,.map-settings .signature-outlook-help a{color:var(--accent);font-weight:600}
+.map-settings #settingsAdmin>.set-row{padding:16px 0 8px}
+.map-settings #settingsAdmin h4{color:var(--set-muted);font-size:11px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px}
+.map-settings .settings-tool{display:grid;width:100%;grid-template-columns:34px 1fr 18px;gap:12px;text-align:left;padding:10px 8px;align-items:center;border-radius:8px}
+.map-settings .settings-tool strong,.map-settings .settings-tool small{display:block;margin:0}
+.map-settings .settings-tool strong{color:var(--ink);font-size:13.5px;font-weight:600}
+.map-settings .settings-tool svg:first-child{width:34px;height:34px;padding:8px;border-radius:8px;background:color-mix(in srgb,var(--accent) 9%,var(--panel));color:var(--accent)}
+.map-settings :focus-visible,.map-settings .set-radio:has(:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:600px){
+ .ask.lists.map-settings{--set-pad:16px}
  .map-settings nav{gap:0;justify-content:space-between}
- .map-settings .set-row:has(select),.map-settings [data-signature-settings] .set-row{flex-direction:column;align-items:stretch;gap:6px}
- .map-settings .set-row select{width:100%;max-width:none}
- .map-settings #setAdmin .set-actions{grid-template-columns:1fr}
+ .map-settings nav button{padding:10px 2px;font-size:12.5px}
+ .map-settings nav svg{display:none}
+ .map-settings .settings-defaults,.map-settings .settings-copy,.map-settings [data-signature-settings]{grid-template-columns:minmax(0,1fr)}
+ .map-settings #setCopyInternalTo,.map-settings [data-signature-settings]>[data-signature-save-designation]{grid-column:1}
+ .map-settings .training-setting{display:block}
+ .map-settings .training-setting .set-actions,.map-settings [data-signature-save-designation]{margin-top:10px}
+ .map-settings .signature-photo-controls{align-items:flex-start;gap:8px}
+ .map-settings .signature-photo-controls .set-btn{white-space:normal;max-width:100%}
 }
+/* Desktop calling and contact import */
+#dialerBar .dial-count{border:0;background:none;font:inherit;color:var(--accent);cursor:pointer;padding:3px}
+#dialerBar progress{display:block;width:100%;height:4px;accent-color:var(--accent);border:none;border-radius:5px;overflow:hidden}
+#dialerBar progress::-webkit-progress-bar{background:var(--hair)}
+#dialerBar progress::-webkit-progress-value{background:var(--accent)}
+#dialerBar .dial-row-actions{display:grid;grid-template-columns:1.25fr 1fr}
+#dialerBar .dial-row-actions .dial-btn{margin:0;height:34px;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 5px}
+#dialerBar svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7}
+#dialerBar .dial-list{height:32px}
+.dial-current-list{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+#dialerMenu button{display:flex;align-items:center;justify-content:space-between;min-height:32px}
+#dialerMenu button b{color:var(--accent)}
+#dialerMenu button:disabled{cursor:default}
+.dial-queue li>small{color:var(--muted)}
+.dial-products{display:grid;grid-template-columns:auto repeat(5,minmax(0,1fr));align-items:center;gap:4px;margin:10px 0;font-size:12px;color:var(--muted)}
+.dial-products button{height:30px;font-weight:500;font-family:inherit;font-size:11px;border:1px solid var(--hair);border-radius:14px;background:var(--panel-2);color:var(--ink);padding:0;cursor:pointer}
+.dial-products button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 17%,var(--panel));border-color:var(--accent);color:var(--accent);font-weight:650}
+.dial-products button[aria-pressed=true]:before{content:"✓";margin-right:1px}
+.list-member-title .member-add{width:auto;flex:none;margin:0;color:var(--accent);font-size:12px;padding:0 8px}
+.list-member-workspace .member-find[hidden]{display:none}
+.list-member-workspace .member-tools [data-lists=reorder]{margin:0;width:30px;color:var(--accent)}
+.list-import-workspace .import-drop,.import-mapping,.import-paste{display:grid;gap:10px;min-width:0;padding:14px;align-items:center;border-radius:10px;background:var(--panel-2);font-size:13px;overflow-wrap:anywhere}
+.list-import-workspace .import-drop{border:1px dashed var(--muted);cursor:pointer;color:var(--accent);font-weight:600}
+.import-drop input{min-width:0;width:100%;color:var(--ink);font:inherit}
+.import-drop input::file-selector-button{background:var(--panel);color:var(--ink);border:1px solid var(--hair);border-radius:7px;padding:8px;margin-right:10px;cursor:pointer}
+.import-drop small{color:var(--muted);font-weight:400}
+.import-paste summary{cursor:pointer;color:var(--accent)}
+.import-paste textarea{width:100%;background:var(--panel);border:1px solid var(--hair);border-radius:6px;padding:8px;color:var(--ink);font:inherit;margin-top:8px}
+.import-mapping>*{min-width:0}
+.import-sample{overflow:auto;max-height:205px;position:relative;background:var(--panel);border-radius:6px}
+.import-sample table{border-collapse:collapse;font-size:12px;text-align:left;min-width:100%}
+.import-sample th,.import-sample td{padding:7px;white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.import-sample .chosen{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.import-results:empty{display:none}
+.import-results .ask-btn{height:auto;text-align:left;padding:9px;overflow-wrap:anywhere}
+.import-mapping .ask-btn{margin:0}
+.list-import-file{overflow-wrap:anywhere}

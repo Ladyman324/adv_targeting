@@ -349,21 +349,13 @@
 .ca-sheet .ca-note-box { position:relative; }
 .ca-field { --ca-note-surface:#10171d; --ca-note-border:#283640; }
 .ca-field .ca-sheet textarea {
-  display:block; box-sizing:border-box; min-height:55px; padding:9px 57px 8px 10px;
+  display:block; box-sizing:border-box; min-height:55px; padding:9px 10px 8px;
   line-height:1.35; font-size:16px; resize:none; background:var(--ca-note-surface); border-color:var(--ca-note-border);
 }
 .ca-field .ca-sheet textarea:focus-visible { outline-color:var(--ca-selected-border); outline-offset:0; }
 @media (prefers-color-scheme:light) {
   .ca-field { --ca-note-surface:#f4f7f9; --ca-note-border:#bccbd5; }
 }
-.ca-field .ca-sheet button.ca-mic {
-  position:absolute; inset-inline-end:5px; bottom:5px; display:grid; place-items:center;
-  min-width:44px; min-height:44px; padding:0; border-radius:50%;
-  color:var(--accent-ink); background:var(--accent); border-color:var(--accent);
-}
-.ca-field .ca-sheet button.ca-mic[aria-pressed="true"] { background:#b62235; border-color:#fa8892; color:white; font-size:12px; }
-.ca-note-box:has([aria-pressed="true"]) + .ca-dictate-hint::before { content:""; display:inline-block; width:9px; height:9px; margin-right:6px; border-radius:50%; background:#f44755; }
-.ca-sheet .ca-mic svg { width:19px; height:19px; }
 .ca-sheet .ca-dictate-hint { margin:5px 0 0; font-size:12px; color:var(--ca-muted); }
 .ca-sheet-status { grid-row:3; color:var(--ca-teal); padding:0 16px; margin:0 0 4px; font-size:12px; }
 .ca-sheet-status.ca-error { color:var(--ca-danger); }

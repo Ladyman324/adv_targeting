@@ -539,19 +539,14 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await prompt.getByRole("button", { name: "Connected", exact:true }).tap();
       const connectedForm = page.getByRole("dialog", { name: "Call · Connected", exact: true });
       const callNote = connectedForm.getByRole("textbox", { name: "Note on call" });
-      const mic = connectedForm.getByRole("button", { name: "Dictate note" });
       assert.equal(await callNote.evaluate(note => getComputedStyle(note).backgroundColor), "rgb(16, 23, 29)");
       await connectedForm.getByRole("button", { name:"Remove Bo Ladyman" }).tap();
       await connectedForm.getByRole("button", { name:"Remove Christopher (Andrew) Harbour" }).tap();
       assert.equal(await connectedForm.getByRole("button", { name:/Remove Bo Ladyman/ }).count(), 0);
-      assert.ok((await mic.boundingBox()).height >= 44);
-      await page.evaluate(() => {
-        window.SpeechRecognition = undefined;
-        window.webkitSpeechRecognition = undefined;
-      });
-      await mic.tap();
-      assert.equal(await callNote.evaluate(note => note === document.activeElement), false);
-      await connectedForm.getByText(/unavailable in this browser/i).waitFor();
+      assert.equal(await connectedForm.locator("[data-ca-dictate]").count(),0);
+      await connectedForm.getByText(/microphone on your keyboard/).waitFor();
+      await callNote.tap();
+      assert.equal(await callNote.evaluate(note=>note===document.activeElement),true);
       await callNote.fill("Send the material on Thursday.");
       const lcv = connectedForm.getByRole("button", { name: /Large-Cap Value/ });
       assert.equal(await lcv.evaluate(button => getComputedStyle(button).backgroundColor), "rgb(16, 23, 29)");
@@ -597,46 +592,17 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal(await detail.locator("[data-ca-recent]").isVisible(),true);
       assert.equal(await sheet.isVisible(), false);
       assert.equal(await meeting.getByRole("group", { name: "Call result" }).count(), 0);
-      await meeting.getByRole("button", { name:"Dictate note" }).tap();
-      const meetingNote = meeting.getByRole("textbox", { name: "Note on meeting" });
-      assert.equal(await meetingNote.evaluate(note => note === document.activeElement), false);
-      await page.evaluate(() => {
-        Object.defineProperty(navigator,"standalone",{configurable:true,value:true});
-        window.webkitSpeechRecognition = class {
-          start() { window.speechFixture = this; this.onstart(); }
-          emit(...parts) { this.onresult({results:parts.map(([transcript,isFinal])=>Object.assign([{transcript}],{isFinal}))}); }
-          stop() { this.onend(); }
-          abort() { this.aborted = true; }
-        };
-      });
-      await meetingNote.fill("Existing.");
-      const startVoice = meeting.getByRole("button",{name:"Dictate note"});
-      await startVoice.tap();
-      assert.equal(await meetingNote.evaluate(note => note === document.activeElement),false);
-      await page.evaluate(() => speechFixture.emit(["Inter",false]));
-      assert.equal(await meetingNote.inputValue(),"Existing. Inter");
-      await page.evaluate(() => {
-        speechFixture.emit(["Interim",true],["text",false]);
-        speechFixture.emit(["Interim",true],["text",true]);
-      });
-      await meeting.getByRole("button",{name:"Stop dictation"}).tap();
-      assert.equal(await meetingNote.inputValue(),"Existing. Interim text");
-      await startVoice.tap();
-      await page.evaluate(() => { speechFixture.emit(["More.",true]); speechFixture.onend(); });
-      assert.equal(await meetingNote.inputValue(),"Existing. Interim text More.");
-      await startVoice.tap();
-      await page.evaluate(() => speechFixture.onerror({error:"not-allowed"}));
-      await meeting.getByText(/speech access denied/).waitFor();
-      await startVoice.tap();
-      await meetingNote.fill("Manual edit");
-      assert.ok(await page.evaluate(() => speechFixture.aborted));
-      await page.evaluate(() => speechFixture.emit(["late",true]));
-      assert.equal(await meetingNote.inputValue(),"Manual edit");
+      const meetingNote = meeting.getByRole("textbox", { name:"Note on meeting" });
+      assert.equal(await meeting.locator("[data-ca-dictate]").count(),0);
+      await meeting.getByText(/microphone on your keyboard/).waitFor();
+      await meetingNote.tap();
+      await meetingNote.fill("Reviewed");
+      await meetingNote.blur();
+      await meetingNote.tap();
+      assert.equal(await meetingNote.inputValue(),"Reviewed");
       assert.equal(await meetingNote.evaluate(note => getComputedStyle(note).backgroundColor), "rgb(16, 23, 29)");
       await meetingNote.fill("Reviewed the portfolio.");
-      await startVoice.tap();
       await meeting.getByRole("button", { name: "Save meeting" }).tap();
-      assert.ok(await page.evaluate(() => speechFixture.aborted));
       await meeting.waitFor({ state:"hidden" });
       await activeList.waitFor({state:"visible"});
       assert.equal(await trigger.getAttribute("aria-expanded"), "true");
@@ -667,12 +633,14 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal(await sheet.isVisible(), false);
       assert.equal(writes.length, 0);
 
-      await page.locator("#workBtn").tap();
+      await page.locator("#settingsBtn").tap();
+      await page.locator("[data-field-work-open]").tap();
       const work = page.getByRole("dialog", { name: "Needs attention" });
       await work.getByText("Mark done", { exact: true }).tap();
       await work.getByText(/Nothing waiting/).waitFor();
       assert.deepEqual(writes, [["/api/email", { op: "reply_state", crd: advisor[0], state: "done" }]]);
       await work.getByRole("button", { name: "Close Needs attention" }).tap();
+      await page.locator("#settingsClose").tap();
 
       const search = page.locator("#q");
       await page.evaluate(crd => Dial.state.dnc.set(crd, { by: "fixture" }), blocked[0]);
@@ -787,19 +755,9 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal(await queuePanel.locator(".sess-count").count(),0);
       assert.equal(writes.length,beforeSave);
       await queueForm.getByRole("button",{name:/All-Cap Value/}).tap();
-      await page.evaluate(() => {
-        Object.defineProperty(navigator,"userAgent",{configurable:true,value:"iPhone Safari"});
-        window.webkitSpeechRecognition = class {
-          start() {
-            this.onstart();
-            this.onresult({resultIndex:0,results:[Object.assign([{transcript:"Sample dictation"}],{isFinal:true})]});
-          }
-          stop() { this.onend(); }
-          abort() {}
-        };
-      });
-      await queueForm.getByRole("button",{name:"Dictate note"}).tap();
-      assert.equal(await queueForm.getByRole("textbox",{name:"Note on call"}).inputValue(),"Sample dictation");
+      assert.equal(await queueForm.locator("[data-ca-dictate]").count(),0);
+      await queueForm.getByText(/microphone on your keyboard/).waitFor();
+      await queueForm.getByRole("textbox",{name:"Note on call"}).fill("Sample dictation");
       await queueForm.getByRole("button",{name:"Save call"}).tap();
       await queuePanel.getByRole("heading",{name:remote[1],exact:true}).waitFor();
       assert.equal(writes.length,beforeSave+1);
