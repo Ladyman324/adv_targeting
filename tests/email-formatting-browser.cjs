@@ -65,7 +65,13 @@ async function saveIndividual(page) {
           return route.fulfill({ json: {saved:{id:template.id,version:2},templates:[template]} });
         }
         if (op === "update_message") {
-          const m = data.messages[0];
+          const m = data.messages.find(x=>x.id===body.messageId);
+          if(data.messages.length===165){
+            m.reviewed=true;
+            const snapshot=clone(data);
+            await new Promise(resolve=>setTimeout(resolve,body.messageId==="recipient-20"?120:35));
+            return route.fulfill({json:snapshot});
+          }
           if (body.bodyText != null || body.bodyRichHtml != null) Object.assign(m, core.renderBody(body.bodyText, body.bodyRichHtml, null, null), { bodyOverridden: true });
           if (body.resetBody) Object.assign(m, core.renderBody(data.batch.commonBodyText, data.batch.commonBodyRichHtml, recipient, null), { bodyOverridden: false });
         }
@@ -165,6 +171,29 @@ async function saveIndividual(page) {
       assert.match(await page.locator("#emailOneBody").inputValue(),/\{\{image:test\}\}/);
       assert.doesNotMatch(await page.locator("#emailOneBody").evaluate(el=>el._richHtml),/img src|template_image/);
       assert.equal(await page.locator(".email-preview img[width='200']").count(),1);
+      if(viewport.width===1440){
+        data.messages=Array.from({length:165},(_,i)=>({...data.messages[0],id:"recipient-"+i,
+          recipientName:"Advisor "+i,recipientEmail:"advisor"+i+"@example.test",reviewed:false}));
+        await page.evaluate(id=>window.EmailComposer.openBatch(id),batchId);
+        const focused=()=>page.evaluate(()=>document.activeElement?.dataset.index);
+        const first=await focused();
+        assert.equal(first,"0","ArrowDown works immediately on entry");
+        for(let i=1;i<=164;i++){
+          await page.keyboard.press("ArrowDown");
+          if(i===20||i===100)await page.waitForTimeout(350);
+          assert.equal(await focused(),String(i),"Focus lost at recipient "+(i+1));
+        }
+        assert.equal(await page.locator(".email-jump li.on").evaluate(el=>el.getBoundingClientRect().bottom<=el.closest(".email-jump").getBoundingClientRect().bottom+1),true);
+        const scroll=await page.locator(".email-jump").evaluate(el=>el.scrollTop);
+        await page.keyboard.press("ArrowUp");
+        assert.equal(await focused(),"163");
+        assert.equal(await page.locator(".email-jump").evaluate(el=>el.scrollTop),scroll);
+        await page.locator("#emailOneBodyEditor").focus();
+        await page.keyboard.press("ArrowDown");
+        assert.equal(await page.evaluate(()=>document.activeElement.id),"emailOneBodyEditor");
+        assert.equal(await page.locator(".email-jump li.on [data-email=pick]").getAttribute("data-index"),"163");
+        console.log("PASS 165 recipients with inline charts and delayed read acknowledgements");
+      }
       assert.equal(requests.filter(r => ["approve", "send", "direct_send"].includes(r.op)).length, 0);
       assert.deepEqual(errors, []);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

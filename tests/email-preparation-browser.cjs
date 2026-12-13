@@ -158,7 +158,8 @@ const materialAvailability = require("../api/shared/email-materials")
       const writeOps = calls.filter((item) => ["save_list", "create_batch"].includes(item.op));
       assert.deepEqual(writeOps.map((item) => item.op), ["create_batch"]);
       assert.equal(writeOps[0].input.fieldValues.city,"Nashville");
-      await page.locator(".mail-search input[type=search]").press("ArrowDown");
+      assert.equal(await page.evaluate(()=>document.activeElement?.dataset.index),"0");
+      await page.keyboard.press("ArrowDown");
       await page.locator('[data-email="pick"][data-index="1"]').locator("..").filter({has:page.locator("button")}).waitFor();
       assert.equal(await page.locator(".email-jump li.on [data-email=pick]").getAttribute("data-index"),"1");
       await page.locator('.email-jump [data-index="2"]').click();

@@ -3353,22 +3353,31 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
    * opened" against it, which is the more damaging of the two errors: the
    * counter is there to find the messages nobody has looked at, and one that
    * cries wolf gets ignored. Approval does its own checking regardless. */
+  const openingMessages=new WeakSet();
   function markOpened() {
     if (!detail || !detail.messages) return;
     const m = detail.messages[cursor];
     if (!m || m.reviewed) return;
     if (!["editing", "invalid"].includes(detail.batch.status)) return;
-    const id = m.id;
+    if(openingMessages.has(m))return;
+    openingMessages.add(m);
+    const batch=detail, id=m.id;
     (async () => {
       try {
-        detail = await api("update_message", { batchId: detail.batch.id, messageId: id,
-          reviewed: true });
-        // Only repaint if the rep is still on this message -- the request is
-        // in flight while they are free to move on, and re-rendering under
-        // them would throw away where they had got to.
-        const still = detail && detail.messages && detail.messages[cursor];
-        if (still && still.id === id) composerView();
+        const result=await api("update_message",{batchId:batch.batch.id,messageId:id,reviewed:true});
+        // A late acknowledgement must never restore an old batch, undo a newer edit
+        // or rebuild the focused recipient list. Merge only the acknowledged flag.
+        if(detail!==batch || !result.messages?.some(x=>x.id===id && x.reviewed))return;
+        m.reviewed=true;
+        const grid=document.querySelector("#emailBody .email-grid");
+        if(!grid)return;
+        const counts=grid.querySelector(".email-tally-row");
+        if(counts)counts.outerHTML=tallyRow();
+        if(detail.messages[cursor]===m && !m.validation?.errors?.length){
+          grid.querySelector(".email-pager-who .warnish")?.classList.replace("warnish","good");
+        }
       } catch { /* advisory; approval still checks for itself */ }
+      finally { openingMessages.delete(m); }
     })();
   }
 
@@ -3464,7 +3473,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
   }
 
   let workspace={};
-  function messageWorkspace(b,m,locked){
+  function messageWorkspace(b,m,locked,listScroll){
     const root=document.getElementById("emailBody"), grid=root.querySelector(".email-grid");
     if(locked || !grid || document.body.classList.contains("field-app")) return;
     if(workspace.id!==b.id) workspace={id:b.id,stage:1,query:"",edited:false};
@@ -3493,7 +3502,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       let i=rows[cursor].hidden?(dir===1?0:rows.length-1):cursor+dir;
       while(rows[i]?.hidden)i+=dir;
       const target=rows[i]?.querySelector('[data-email="pick"]');
-      if(target){workspace.restoreFocus=true;target.click();}
+      if(target)target.click();
     };
     const count=detail.messages.length, own=detail.messages.filter(x=>x.bodyOverridden||x.subjectOverridden).length;
     const common=grid.querySelector(".email-common"), individual=grid.querySelector(".email-individual");
@@ -3531,13 +3540,17 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         document.querySelector(".email-editor").scrollTop=0;
       };
     }
-    requestAnimationFrame(()=>{
-      if(!jump.isConnected || workspace.stage!==1)return;
-      const active=jump.querySelector("li.on");
-      active?.scrollIntoView({block:"nearest"});
-      if(workspace.restoreFocus&&!active?.hidden) active?.querySelector("button").focus({preventScroll:true});
-      workspace.restoreFocus=false;
-    });
+    if(workspace.stage===1){
+      // Focus before the next key event, even when held arrows outrun animation frames.
+      jump.scrollTop=listScroll;
+      const active=rows[cursor];
+      const target=active.hidden?find:active.querySelector('[data-email="pick"]');
+      target.focus({preventScroll:true});
+      if(!active.hidden){
+        const top=active.getBoundingClientRect().top-jump.getBoundingClientRect().top;
+        jump.scrollTop+=top<0?top:Math.max(0,top+active.offsetHeight-jump.clientHeight);
+      }
+    }
   }
 
   function composerView() {
@@ -3621,6 +3634,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
      * desktop and behaved correctly on a phone.
      */
     const keepScroll = {
+      recipients:document.querySelector('.mail-desktop[data-stage="1"] .email-jump')?.scrollTop||0,
       body: (document.getElementById("emailBody") || {}).scrollTop || 0,
       editor: (document.querySelector(".email-editor") || {}).scrollTop || 0,
     };
@@ -3744,7 +3758,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     wireRichEditor("emailOneBody", m.bodyRichHtml);
     for(const id of ["emailOneBodyEditor","emailCommonBodyEditor"])
       illustrate(document.getElementById(id),b.templateId,m.inlineImages,b.id,m.id);
-    messageWorkspace(b,m,locked);
+    messageWorkspace(b,m,locked,keepScroll.recipients);
     wireAutoSave();
     if(document.querySelector(".email-grid")?.dataset.stage!=="0") markOpened();
     wireCommonApply();
@@ -5095,7 +5109,6 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     }
     if (action === "pick") {
       if (!await saveOne()) return;
-      if(button.closest(".mail-desktop"))workspace.restoreFocus=true;
       cursor = Number(button.dataset.index) || 0; composerView(); return;
     }
     if (action === "step") {
