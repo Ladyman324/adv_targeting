@@ -3053,6 +3053,9 @@ ${t.bodyText}`);
     });
   }
 
+  function messageLabel(m) {
+    return m.bounceKind==="hard" ? "Hard bounce" : m.bounceKind==="soft" ? "Temporary deferral" : stateLabel(m.state);
+  }
   function stateLabel(state) {
     return ({ editing: "Editing", invalid: "Needs attention", draft_pending: "Queued for draft",
       draft_creating: "Creating draft", draft_ambiguous: "Reconciling draft", draft_ready: "Outlook draft ready",
@@ -3087,7 +3090,7 @@ ${t.bodyText}`);
         ${detail.messages.map(m => `<tr><td><input type="checkbox" name="emailReviewSelection" value="${esc(m.id)}"
           aria-label="Select ${esc(m.recipientName || m.recipientEmail)}" ${reviewSelected.has(m.id) ? "checked" : ""} ${reviewBusy ? "disabled" : ""}></td>
           <td>${esc(m.recipientName || m.recipientEmail)}<small>${esc(m.recipientEmail)}</small></td>
-          <td>${esc(m.handledManuallyUtc ? "Handled manually" : stateLabel(m.state))}
+          <td>${esc(m.handledManuallyUtc ? "Handled manually" : messageLabel(m))}
             ${m.handledManuallyUtc ? `<small>Recorded ${esc(new Date(m.handledManuallyUtc).toLocaleString())}; not verified delivery</small>` : ""}
             ${m.bounceKind ? `<small class="bad">Bounced: ${esc(m.bounceKind)}</small>` : ""}</td>
           <td>${esc(statusText[m.outlookCheckStatus] || "Not checked")}${m.outlookCheckedUtc ? `<small>${esc(new Date(m.outlookCheckedUtc).toLocaleString())}</small>` : ""}</td>
@@ -3200,7 +3203,9 @@ ${t.bodyText}`);
         <b>Drafts</b> to review and send. Nothing has been sent from this app.</p>` : ""}
       ${failed ? `<p class="email-next">Open the details below to see which recipients
         failed and why. Retrying only affects those.</p>` : ""}
+      ${b.domainWarning?`<p class="email-next">${esc(b.domainWarning)}</p>`:""}
       <div class="email-done-actions">
+        ${bounceReviewButton(detail.messages)}
         ${document.body.classList.contains("field-app")?"":'<button type="button" class="ask-btn" data-email="history">← History</button>'}
         <button type="button" class="ask-btn" data-email="details">Review messages</button>
         ${b.status === "completed" && b.mode === "send" && !b.parentBatchId && !b.followUpSentUtc && sent
@@ -3273,13 +3278,13 @@ ${t.bodyText}`);
 
   function pagerRow() {
     const m = detail.messages[cursor], n = detail.messages.length;
-    const flag = (m.validation && m.validation.errors || []).length ? "bad"
+    const flag = m.bounceKind==="hard" || (m.validation && m.validation.errors || []).length ? "bad"
       : m.reviewed ? "good" : "warnish";
     return `<div class="email-pager">
       <button type="button" data-email="step" data-by="-1" ${cursor ? "" : "disabled"} aria-label="Previous recipient">&#9664;</button>
       <span class="email-pager-who"><b>${esc(m.recipientName || m.recipientEmail)}</b>
         <small>${esc(identityLabel(m))}</small>
-        <small class="${flag}">${cursor + 1} of ${n} &middot; ${esc(stateLabel(m.state))}</small></span>
+        <small class="${flag}">${cursor + 1} of ${n} &middot; ${esc(messageLabel(m))}</small></span>
       <button type="button" data-email="step" data-by="1" ${cursor < n - 1 ? "" : "disabled"} aria-label="Next recipient">&#9654;</button>
       ${["editing", "invalid"].includes(detail.batch.status) && n > 1
         ? `<button type="button" class="email-drop" data-email="drop-recipient"
@@ -4010,6 +4015,17 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     }
   }
 
+  function bounceReviewButton(messages){
+    const count=messages.filter(m=>m.bounceKind==="hard").length;
+    return count ? `<button type="button" class="ask-btn" data-email="review-bounces">Review ${count} bounced address${count===1?"":"es"}</button>` : "";
+  }
+
+  function pauseSummary(batch,messages){
+    const submitted=messages.filter(m=>["sent","submitted"].includes(m.state)).length;
+    const reason=batch.pauseReason==="manual" ? "Paused manually." : batch.warningMessage||"Review the remaining recipients before resuming.";
+    return `<strong class="batch-paused" role="status">Sending paused · ${submitted} of ${messages.length} submitted</strong>${esc(reason)}`;
+  }
+
   function composerView() {
     reviewOpen = false;
     if (detail?.batch?.status === "building" && detail.batch.retrySourceBatchId) {
@@ -4107,7 +4123,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
           <button type="button" data-email="pick" data-index="${i}">
             <span>${esc(x.recipientName || x.recipientEmail)}</span>
             <small>${esc(x.recipientEmail)} &middot; ${esc(identityLabel(x))}</small>
-            <em class="state-${esc(x.state)}">${esc(stateLabel(x.state))}${
+            <em class="state-${esc(x.state)}">${esc(messageLabel(x))}${
               over ? ` &middot; own wording` : ""}</em></button>
           ${!locked && detail.messages.length > 1
             ? `<button type="button" class="email-row-drop" data-email="drop-recipient"
@@ -4180,12 +4196,15 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
           ${capacityPlanCardHtml(deliveryPlan, b, locked)}</aside>
       </main></div>
       <footer class="email-footer">${scheduleHtml}<p class="email-footer-status">
+        ${b.status==="paused"?pauseSummary(b,detail.messages):""}
+        ${b.domainWarning?`<span class="batch-paused">${esc(b.domainWarning)}</span>`:""}
         <span id="emailCapacityCompact">${esc(compactCapacityPlan(deliveryPlan))}</span>
         <span id="emailNotice" class="email-notice${sendBlocked ? " bad" : ""}">${esc(((!locked && sendBlocked) ? sendBlocked
-          : (b.warningMessage || (locked ? lockedNotice : ""))) + supportReference)}</span></p><div>
+          : b.status==="paused" ? "" : (b.warningMessage || (locked ? lockedNotice : ""))) + supportReference)}</span></p><div>
         ${b.status === "completed" && b.mode === "send" && !b.parentBatchId && !b.followUpSentUtc
           ? `<button type="button" class="ask-btn" data-email="follow-up-open" data-id="${esc(b.id)}">Follow up on no reply</button>` : ""}
         ${b.status === "action_required" ? `<button type="button" class="ask-btn" data-email="connect">Reconnect Microsoft 365</button>` : ""}
+        ${locked ? bounceReviewButton(detail.messages) : ""}
         ${locked ? `<button type="button" class="ask-btn" data-email="review-safety">Check status &amp; retry</button>` : ""}
         ${["held", "needs_review", "schedule_held"].includes(b.status) ? `<button type="button" class="ask-btn primary" data-email="review-reschedule">Review &amp; reschedule</button>` : ""}
         ${locked && b.mode === "send" && !["completed", "canceled", "action_required", "held", "needs_review", "schedule_held"].includes(b.status) ? `<button type="button" class="ask-btn" data-email="pause">${b.status === "paused" ? "Resume remaining" : "Pause remaining"}</button>` : ""}
@@ -4301,7 +4320,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
   function startCountdown() {
     clearInterval(tickTimer);
     const until = detail && detail.batch && detail.batch.sendNotBeforeUtc;
-    if (!until) return;
+    if (!until || detail.batch.status==="paused") return;
     const target = new Date(until).getTime();
     if (!target || target <= Date.now()) return;
     if (!document.getElementById("emailNotice")) return;
@@ -4335,7 +4354,12 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       try {
         const result = await api(`batch&id=${encodeURIComponent(expected.batch.id)}`, null, "GET");
         if (reviewOpen || detail!==expected || shell().hidden || !document.querySelector("#emailBody .email-grid")) return;
+        const paused=result.batch.status==="paused";
+        if(paused && expected.batch.status==="paused" && result.batch.etag && result.batch.etag===expected.batch.etag){
+          schedulePoll();return;
+        }
         detail = result; composerView();
+        if(paused!==(expected.batch.status==="paused"))refreshBatchAlerts();
       }
       catch { schedulePoll(); }
     }, 3000);
@@ -4581,7 +4605,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       if (!host.isConnected) return;
       if (disclosure.dataset.kind === "recipients") {
         host.innerHTML = rows.map((m) => `<p><b>${esc(m.recipientName || m.recipientEmail)}</b> &lt;${esc(m.recipientEmail)}&gt;
-          <small>${esc(stateLabel(m.state))}${m.sentUtc ? " - " + esc(new Date(m.sentUtc).toLocaleString()) : ""}</small></p>`).join("") || "No saved recipients.";
+          <small>${esc(messageLabel(m))}${m.sentUtc ? " - " + esc(new Date(m.sentUtc).toLocaleString()) : ""}</small></p>`).join("") || "No saved recipients.";
       } else {
         host.innerHTML = `<p class="email-fine">Saved message from this batch, not today's template. Individual messages may differ.</p>
           <label class="email-label">Message for <select>${rows.map((m, i) => `<option value="${i}">${esc(m.recipientName || m.recipientEmail)}</option>`).join("")}</select></label><div class="email-saved-message"></div>`;
@@ -4728,7 +4752,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       return `<article class="eh-row"><button type="button" class="eh-open" aria-expanded="false" data-batch="${esc(b.id)}">
         <span><strong>${b.parentBatchId?"↳ Follow-up · ":""}${esc(historyTitle(parent||b))}</strong>
         <span>${esc(historySubject(b))}</span>
-        <small>${esc([b.templateName!==historySubject(b)&&b.templateName,schedule,follow].filter(Boolean).join(" · "))}</small></span>
+        <small>${esc([b.templateName!==historySubject(b)&&b.templateName,schedule,follow,b.domainWarning].filter(Boolean).join(" · "))}</small></span>
         <span class="eh-progress"><b class="eh-chip ${tone}">${label}</b>
           <small>${!sent && ["draft","scheduled","discarded"].includes(tone)?total+" recipients":sent+" of "+total+(["completed","partial_failure"].includes(b.status)?" sent":" submitted")}${b.hardBounceCount?" · "+Number(b.hardBounceCount)+" hard bounce"+(b.hardBounceCount===1?"":"s"):""}</small>
           ${sent && sent<total?`<progress value="${sent}" max="${total}"></progress>`:""}</span>
@@ -5861,15 +5885,33 @@ They stay on your call list and keep their history — this only takes them out 
       } catch (e) { notice(e.message, true); }
       return;
     }
+    if(action==="review-bounces"){
+      const rows=detail.messages.filter(m=>m.bounceKind==="hard").map(m=>({
+        name:m.recipientName,email:m.recipientEmail,reason:m.bounceReason||"Hard bounce"
+      }));
+      return recipientGroup("Bounced addresses · "+rows.length,rows);
+    }
     if (["pause", "cancel", "retry"].includes(action)) {
       const actual = action === "pause" && detail.batch.status === "paused" ? "resume" : action;
+      const reviewedHardBounces=detail.messages.filter(m=>m.bounceKind==="hard").length;
+      if(actual==="resume" && !confirm((reviewedHardBounces?reviewedHardBounces+" hard bounce"+(reviewedHardBounces===1?"":"s")+" recorded. ":"")+
+        "Resume only the remaining approved emails? Already submitted messages will not be resent. Suppressed addresses are excluded."))return;
       if (actual === "cancel" && !confirm("Cancel every email that has not already been submitted? Sent emails will not be recalled.")) return;
       // Stop the ticker before the round trip, not after. Cancelling inside the
       // send window used to leave it counting down for another second or two,
       // which is precisely the moment a rep needs to be told it stopped.
       if (actual === "cancel") { clearInterval(tickTimer); notice("Cancelling…"); }
-      try { detail = await api(actual, { batchId: detail.batch.id }); composerView(); }
-      catch (e) { notice(e.message, true); } return;
+      clearTimeout(pollTimer);
+      const before=detail;
+      button.disabled=true;
+      try {
+        const result=await api(actual,{batchId:before.batch.id,...(actual==="resume"?{reviewedHardBounces}:{})});
+        refreshBatchAlerts();
+        if(detail===before&&!shell().hidden){detail=result;composerView();}
+      } catch (e) {
+        if(detail===before&&!shell().hidden){notice(e.message,true);schedulePoll();}
+      } finally {button.disabled=false;}
+      return;
     }
     if (action === "open-batch") {
       const body=button.closest(".eh-body");
@@ -6253,6 +6295,7 @@ They stay on your call list and keep their history — this only takes them out 
    * harmless -- the file picker beside it still works, and the server validates
    * every document id regardless of what the client offered. */
   const documents = () => (catalog && catalog.documents) || [];
+  let refreshBatchAlerts=()=>{};
   function installNotifications() {
     const bell=document.querySelector("#workQueueBtn,#workBtn");
     if(!bell) return;
@@ -6286,8 +6329,8 @@ They stay on your call list and keep their history — this only takes them out 
           <strong>${esc(x.batchName||x.name||x.advisorName||x.advisorEmail||x.mailbox||x.label||"Review activity")}</strong>
           ${x.detail?`<p>${esc(x.detail)}</p>`:""}${x.dueAt?`<p>Due ${esc(new Date(x.dueAt).toLocaleDateString())}</p>`:""}
           <div>${filter==="Later"?'<button data-inbox="restore">Restore</button>':`
-            <button data-inbox="review">${x.reason==="mailbox_reconnect"?"Reconnect Microsoft 365":x.reason==="mailbox_sync_failed"?"Check status":x.group==="Ready"?"Prepare remaining":x.group==="Due"?"Review non-responders":"Review"}</button>
-            <button data-inbox="later">Tomorrow</button>${x.group==="Attention"?"":'<button data-inbox="dismiss">Dismiss</button>'}`}</div></article>`).join("")}</main>
+            <button data-inbox="review">${x.reason==="mailbox_reconnect"?"Reconnect Microsoft 365":x.reason==="mailbox_sync_failed"?"Check status":x.reason==="batch_delivery_warning"?"Review paused batch":x.group==="Ready"?"Prepare remaining":x.group==="Due"?"Review non-responders":"Review"}</button>
+            ${x.reason==="batch_delivery_warning"?"":'<button data-inbox="later">Tomorrow</button>'}${x.group==="Attention"?"":'<button data-inbox="dismiss">Dismiss</button>'}`}</div></article>`).join("")}</main>
         <footer><button data-inbox="legacy">All work items</button><button data-inbox="refresh">Refresh</button></footer><p role="status"></p>`;
       panel.querySelector("main").scrollTop=top;
       if(failed)panel.querySelector('[role="status"]').textContent="Showing the last available items. Check your connection and refresh.";
@@ -6313,7 +6356,7 @@ They stay on your call list and keep their history — this only takes them out 
       try{if(localStorage.getItem(key))return;localStorage.setItem(key,"1");}catch{return;}
       const n=document.createElement("aside");
       n.className="mail-brief";n.setAttribute("role","status");
-      n.innerHTML=`<strong>${tasks.length===1?esc(tasks[0].reasonLabel):tasks.length+" email updates"}</strong><button>Review</button><button aria-label="Close">×</button>`;
+      n.innerHTML=`<strong>${tasks.some(x=>x.reason==="batch_delivery_warning")?"Email sending paused":tasks.length===1?esc(tasks[0].reasonLabel):tasks.length+" email updates"}</strong><button>Review</button><button aria-label="Close">×</button>`;
       n.querySelector("button").onclick=show;n.lastChild.onclick=()=>n.remove();
       document.body.append(n);setTimeout(()=>n.remove(),15000);
     }
@@ -6366,9 +6409,10 @@ They stay on your call list and keep their history — this only takes them out 
       }catch(err){panel.querySelector('[role="status"]').textContent=err.message;btn.disabled=false;}
       finally{busy=false;}
     };
+    refreshBatchAlerts=()=>refresh();
     global.addEventListener("online",()=>refresh());
     setTimeout(()=>refresh(true),2200);
-    setInterval(()=>{if(!document.hidden&&!panel.open)refresh();},300000);
+    setInterval(()=>{if(!document.hidden&&!panel.open)refresh(true);},300000);
     document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
   }
   setTimeout(installNotifications,0);

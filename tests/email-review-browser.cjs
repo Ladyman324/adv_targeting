@@ -20,7 +20,7 @@ const childId = "22222222-2222-4222-8222-222222222222";
       await page.route("**/*", async route => {
         const url = new URL(route.request().url());
         if (url.origin !== "https://email-test.invalid") throw new Error("Unexpected external request");
-        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/' + (viewport.width < 500 ? 'field.css' : 'style.css') + '"><link rel="stylesheet" href="/email.css"></head><body><script src="/email.js"></script></body></html>' });
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/' + (viewport.width < 500 ? 'field.css' : 'style.css') + '"><link rel="stylesheet" href="/email.css"></head><body><script src="/email.js"></script></body></html>' });
         if (["/style.css", "/field.css", "/email.css", "/email.js"].includes(url.pathname)) return route.fulfill({
           contentType: url.pathname.endsWith("js") ? "text/javascript" : "text/css",
           body: fs.readFileSync(path.join(root, "webapp", url.pathname.slice(1)), "utf8") });
@@ -56,6 +56,7 @@ const childId = "22222222-2222-4222-8222-222222222222";
               bodyHtml: "<p>Preserved wording</p>", attachments: [], validation: { errors: [], warnings: [] } }] };
           return route.fulfill({ json: child });
         }
+        if (op === "resume") data.batch.status="sending";
         if (op === "check_status") {
           const m = data.messages.find(m => m.id === body.messageId);
           Object.assign(m, { outlookCheckStatus: "draft", outlookCheckedUtc: new Date().toISOString(), retryEligibility: { phase: "draft", reason: "Original draft found; retry preparation." } });
@@ -148,8 +149,28 @@ const childId = "22222222-2222-4222-8222-222222222222";
       assert.equal(requests.filter(r => r.op === "approve").length, 0);
       assert.equal(requests.filter(r => r.op === "retry_selected").length, 1, "preparation must not queue retry");
       assert.ok(requests.some(r => r.op === "capacity_plan" && r.body.batchId === childId));
-      assert.deepEqual(errors, []);
       assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get("emailBatch")), childId);
+      data.batch.status="paused";
+      data.batch.pauseReason="bounces";
+      data.batch.warningMessage="Review these addresses before resuming.";
+      data.messages[0].state="sent";
+      data.messages[0].bounceKind="hard";
+      data.messages[1].state="send_scheduled";
+      await page.evaluate(id=>window.EmailComposer.openBatch(id),batchId);
+      await page.getByText("Sending paused · 1 of 2 submitted").waitFor();
+      assert.match(await page.locator(".email-pager-who").innerText(),/Hard bounce/);
+      await page.getByRole("button",{name:"Review 1 bounced address"}).click();
+      await page.locator(".recipient-group").getByText("example1@example.test",{exact:false}).waitFor();
+      assert.equal(await page.locator(".recipient-group li").count(),1);
+      await page.locator(".recipient-group button").click();
+      page.once("dialog",d=>d.dismiss());
+      await page.getByRole("button",{name:"Resume remaining"}).click();
+      assert.equal(requests.filter(r=>r.op==="resume").length,0);
+      page.once("dialog",d=>d.accept());
+      await page.getByRole("button",{name:"Resume remaining"}).click();
+      await page.getByRole("button",{name:"Pause remaining"}).waitFor();
+      assert.equal(requests.find(r=>r.op==="resume").body.reviewedHardBounces,1);
+      assert.deepEqual(errors, []);
       console.log(`PASS ${viewport.width}px: selection, check-only, confirmation, selective retry, manual handling, prepare unapproved review, layout`);
       await context.close();
     }

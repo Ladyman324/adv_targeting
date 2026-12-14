@@ -1631,3 +1631,5 @@
 .mail-desktop button.inspect-count{display:block;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer;text-align:inherit}
 .mail-desktop button.inspect-count:hover,.mail-desktop button.inspect-count:focus-visible{text-decoration:underline;text-underline-offset:3px}
 .mail-next .paper-counts{flex-wrap:wrap}
+
+.email-footer-status .batch-paused{display:block;color:var(--warn,#ffc674);font-weight:600;margin-bottom:4px}

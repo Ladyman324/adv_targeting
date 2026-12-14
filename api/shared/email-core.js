@@ -773,14 +773,32 @@ function campaignHealth(sentCount, hardBounces, cfg = config()) {
   if (sent < cfg.bounceMinSample) {
     return { pause: false, rate, sent, bounced, reason: "too few sent to judge" };
   }
-  if (rate > cfg.bouncePausePercent) {
+  if (bounced >= 5 && rate > cfg.bouncePausePercent) {
     return { pause: true, rate, sent, bounced,
-      reason: `${bounced} of the first ${sent} messages hard bounced (${rate.toFixed(1)}%), `
+      reason: `${bounced} of ${sent} submitted messages hard bounced (${rate.toFixed(1)}%), `
         + `above the ${cfg.bouncePausePercent}% limit. Sending is paused so the list can be checked.` };
   }
   return { pause: false, rate, sent, bounced, reason: "" };
 }
 
+
+// A cluster at one domain is a review cue, not a reason to block that domain.
+function bounceSummary(messages) {
+  const hard = messages.filter(m => m.bounceKind === "hard");
+  const domains = new Map();
+  for (const m of hard) {
+    const address = String(m.recipientEmail || "").trim().toLowerCase();
+    const domain = address.split("@")[1];
+    if (!domain) continue;
+    if (!domains.has(domain)) domains.set(domain, new Set());
+    domains.get(domain).add(address);
+  }
+  const clusters = [...domains].filter(([, addresses]) => addresses.size >= 3)
+    .sort((a,b) => b[1].size - a[1].size);
+  return { hardBounceCount: hard.length, domainWarning: clusters.length
+    ? "Check delivery to " + clusters.slice(0,3).map(([domain, addresses]) =>
+      domain + " (" + addresses.size + " hard bounces)").join(", ") + "." : "" };
+}
 
 /* WHY direct sending is unavailable, in words.
  *
@@ -847,6 +865,6 @@ module.exports = {
   ABSOLUTE_BATCH_STOP, BUILTIN_TEMPLATES, ALLOWED_FIELDS, IMAGE_TOKEN, config, splitName,
   mergeValues, renderTemplate, plainTextToSafeHtml, sanitizeEmailHtml, normalizeRichBody, renderBody, extraRecipients,
   corporateSignature, signatureDisplayName, validEmail, isExternal, guardrail, lintTemplate,
-  passcodeRequired, passcodeMatches, archiveFooter, complianceBcc, FORESIDE_DEFAULT, interleaveByDomain, campaignHealth, directSendBlockedBy,
+  passcodeRequired, passcodeMatches, archiveFooter, complianceBcc, FORESIDE_DEFAULT, interleaveByDomain, campaignHealth, bounceSummary, directSendBlockedBy,
   internalRecipientAllowed, effectiveMailboxSetting
 };

@@ -106,7 +106,7 @@ async function sweepMailbox(connection, context, deps) {
         reason: verdict.reason, messageId: verdict.message.id });
       await deps.store.patchMessage(connection.userId, verdict.message.batchId, verdict.message.id,
         { bounceKind: "hard", bounceAtUtc: new Date().toISOString(),
-          bounceReason: String(verdict.reason).slice(0, 500) }, verdict.message.etag).catch(() => {});
+          bounceReason: String(verdict.reason).slice(0, 500) }, verdict.message.etag);
       await deps.store.audit(connection.userId, verdict.message.batchId, "hard_bounce_suppressed",
         { messageId: verdict.message.id, address, code: verdict.verdict.code });
       // Telemetry, in its own try: a failure to record the statistic must never
@@ -120,14 +120,7 @@ async function sweepMailbox(connection, context, deps) {
       } catch (err) { context.log.warn(`delivery event not recorded: ${err.message}`); }
       summary.suppressed++;
 
-      /* Campaign health.
-       *
-       * The counting and the brake live in refreshBatch(), which already has
-       * every message in hand and cannot race itself. Asking it to recount here
-       * matters because a batch may have finished sending before its bounces
-       * arrive -- a paused batch is still the signal a rep needs before building
-       * the next one from the same list.
-       */
+      // Recount late reports even after completion. Only outstanding sends can pause.
       try { await deps.refreshBatch(connection.userId, verdict.message.batchId, deps); }
       catch (err) { context.log.warn(`campaign health update failed: ${err.message}`); }
 

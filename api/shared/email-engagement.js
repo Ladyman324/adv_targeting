@@ -423,12 +423,13 @@ async function batchAttention(userId, deps = {}) {
     const status = String(batch.status || "");
     const health = policy.campaignHealth(Number(batch.sentCount) || 0,
       Number(batch.hardBounceCount) || 0);
-    if (status === "paused" && health.pause && String(batch.warningLevel || "") === "blocked") {
+    if (status === "paused") {
       out.push({ kind: "batch", batchId: batch.id, batchName: batch.name || "Email batch",
-        reason: "batch_delivery_warning", reasonLabel: "Email batch paused — delivery problems",
-        detail: batch.warningMessage || health.reason,
+        reason: "batch_delivery_warning", reasonLabel: "Email batch paused",
+        detail: batch.pauseReason==="manual" ? "Paused manually. Review remaining recipients before resuming."
+          : batch.warningMessage || health.reason || "Review the batch before resuming.",
         actions: [...ACTIONS_BY_REASON.batch_delivery_warning],
-        lastActivityAt: batch.updatedUtc || batch.createdUtc || "" });
+        lastActivityAt: batch.pausedUtc || batch.updatedUtc || batch.createdUtc || "" });
       continue;
     }
     if (["held", "needs_review", "schedule_held", "action_required"].includes(status)) {

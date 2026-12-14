@@ -59,7 +59,11 @@ test("campaign health pauses only on a real signal", () => {
   // A percentage over three messages is noise, not a signal.
   assert.equal(core.campaignHealth(10, 5).pause, false, "sample too small to judge");
   assert.equal(core.campaignHealth(100, 3).pause, false, "3% is at the limit, not over it");
-  assert.equal(core.campaignHealth(100, 4).pause, true);
+  for(const [sent,bounced] of [[25,1],[50,2],[100,4],[24,5],[200,6],[338,5]])
+    assert.equal(core.campaignHealth(sent,bounced).pause,false);
+  assert.equal(core.campaignHealth(25,5).pause,true);
+  assert.equal(core.campaignHealth(100,5).pause,true);
+  assert.equal(core.campaignHealth(200,7).pause,true);
   assert.equal(core.campaignHealth(250, 10).pause, true);
   assert.equal(core.campaignHealth(0, 0).pause, false);
 });

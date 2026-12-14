@@ -147,6 +147,8 @@ function batchFromEntity(e) {
     // than incremented, so concurrent workers cannot race the counter.
     sentCount: Number(e.sentCount) || 0, hardBounceCount: Number(e.hardBounceCount) || 0,
     warningLevel: e.warningLevel || "normal", warningMessage: e.warningMessage || "",
+    pauseReason: e.pauseReason || "", domainWarning: e.domainWarning || "",
+    reviewedHardBounces: Number(e.reviewedHardBounces) || 0,
     signatureHtml: e.signatureHtml || "", graphMailboxId: e.graphMailboxId || "",
     graphMailbox: e.graphMailbox || "", reviewedUtc: e.reviewedUtc || "",
     copySelf: e.copySelf || "", copyInternal: e.copyInternal || "",
@@ -249,7 +251,7 @@ const getBatch = async (userId, batchId) => batchFromEntity(await getOptional("b
 async function patchBatch(userId, batchId, patch, etag) {
   const entity = { partitionKey: userId, rowKey: batchId, updatedUtc: now() };
   const strings = ["status", "mode", "name", "commonSubject", "commonBodyText", "commonBodyRichHtml", "warningLevel",
-    "warningMessage", "reviewedUtc", "approvedUtc", "listLastSentUtc", "sendNotBeforeUtc", "scheduledForUtc",
+    "warningMessage", "pauseReason", "domainWarning", "reviewedUtc", "approvedUtc", "listLastSentUtc", "sendNotBeforeUtc", "scheduledForUtc",
     "scheduleState", "scheduleLeaseUntilUtc", "scheduleRetryAfterUtc",
     "scheduleLastErrorCode", "scheduleLastErrorStage", "scheduleLastErrorId",
     "schedulePassedUtc", "scheduleHeldUtc",
@@ -262,7 +264,7 @@ async function patchBatch(userId, batchId, patch, etag) {
     "capacityReservationId", "capacityPlanHash", "capacityTimeZone"];
   for (const k of strings) if (k in patch) entity[k] = clean(patch[k], k.includes("Body") ? 50000 : 500);
   for (const k of ["commonRevision", "recipientCount", "externalCount", "sentCount",
-                   "hardBounceCount", "followUpDays", "scheduleRevision",
+                   "hardBounceCount", "reviewedHardBounces", "followUpDays", "scheduleRevision",
                    "schedulePreflightAttempts", "templateVersion", "capacityPlanVersion",
                    "capacityExternalCount"]) if (k in patch) entity[k] = Number(patch[k]) || 0;
   for (const [key, field] of [["attachmentIds", "attachmentIdsJson"], ["attachmentSummary", "attachmentSummaryJson"]])
@@ -278,7 +280,7 @@ async function listBatches(userId, limit = 30, includeActiveScheduled = false) {
   for await (const e of iter) out.push(batchFromEntity(e));
   const ordered = out.sort((a, b) => String(b.createdUtc).localeCompare(String(a.createdUtc)));
   if (!includeActiveScheduled) return ordered.slice(0, limit);
-  const active = ordered.filter((batch) => ["scheduled", "schedule_held"].includes(batch.status));
+  const active = ordered.filter((batch) => ["scheduled", "schedule_held", "paused"].includes(batch.status));
   return [...new Map([...active, ...ordered.slice(0, limit)].map((batch) => [batch.id, batch])).values()];
 }
 

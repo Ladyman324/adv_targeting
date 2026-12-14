@@ -2370,3 +2370,18 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
  .list-member-workspace .list-scroll{min-height:100px}
  .list-member-workspace .member-filter-panel{max-height:24vh;overflow:auto}
 }
+
+/* List delegation */
+.delegate-rows>div,.delegate-picker button[data-add]{display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--hair)}
+.delegate-avatar{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;background:var(--panel-2);color:var(--accent);font:600 12px system-ui}
+.delegate-id{display:grid;min-width:0;flex:1;text-align:left;overflow-wrap:anywhere;color:var(--ink);font:13px system-ui}
+.delegate-id b{font-weight:600}
+.delegate-id small{font-size:12px;color:var(--muted)}
+.delegate-rows button{color:var(--muted);font-size:20px;line-height:1;border:0;background:transparent;border-radius:8px;width:36px;height:36px;cursor:pointer}
+.delegate-rows button:hover{color:var(--ink);background:var(--panel-2)}
+.delegate-picker button[data-add]{width:100%;min-height:48px;padding:7px}
+.delegate-picker button[data-add]:hover{background:var(--panel-2)}
+.delegate-picker>div{margin-top:8px}
+.map-settings [data-delegates] .set-actions{flex-wrap:wrap;margin-top:10px;gap:8px}
+.map-settings [data-delegates] button:disabled{opacity:.55;cursor:default}
+.managing-lists{display:block;margin:5px 0;color:var(--accent);font:12px system-ui;overflow-wrap:anywhere}

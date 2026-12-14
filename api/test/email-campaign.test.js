@@ -73,3 +73,34 @@ test("material reminders exclude sent, copied, changed, blocked and old editions
   assert.equal(create.mock.callCount(),1);
   assert.deepEqual(await campaign.notifications(who,[]),[]);
 });
+
+test("resume acknowledges only seen bounces and queues only untouched remaining messages",async t=>{
+  const batch={userId:"u",id:"batch",status:"paused",mode:"send",pauseReason:"bounces",warningLevel:"blocked"};
+  const messages=Array.from({length:25},(_,i)=>({id:String(i),state:"sent",recipientEmail:i+"@example.test",
+    bounceKind:i<5?"hard":""}));
+  messages.push({id:"submitted",state:"submitted"},{id:"remaining",state:"send_scheduled"},
+    {id:"manual",state:"send_scheduled",handledManuallyUtc:"today"},
+    {id:"moved",state:"send_scheduled",retryBatchId:"other"});
+  const jobs=[], who={id:"u"};
+  t.mock.method(db,"getBatch",async()=>({...batch}));
+  t.mock.method(db,"patchBatch",async(u,id,patch)=>Object.assign(batch,patch));
+  t.mock.method(db,"listMessages",async()=>messages);
+  t.mock.method(db,"audit",async()=>{});
+  const {QueueClient}=require("@azure/storage-queue");
+  const old=process.env.AZURE_STORAGE_CONNECTION_STRING;
+  t.after(()=>{if(old===undefined)delete process.env.AZURE_STORAGE_CONNECTION_STRING;
+    else process.env.AZURE_STORAGE_CONNECTION_STRING=old;});
+  process.env.AZURE_STORAGE_CONNECTION_STRING="UseDevelopmentStorage=true";
+  t.mock.method(QueueClient.prototype,"createIfNotExists",async()=>{});
+  t.mock.method(QueueClient.prototype,"sendMessage",async text=>jobs.push(JSON.parse(Buffer.from(text,"base64"))));
+  const resume=reviewedHardBounces=>service.control(who,{batchId:batch.id,action:"resume",reviewedHardBounces});
+  await assert.rejects(resume(4),/bounce count changed/);
+  assert.equal(batch.status,"paused");
+  assert.equal(jobs.length,0);
+  await resume(5);
+  assert.equal(batch.status,"sending");
+  assert.equal(batch.reviewedHardBounces,5);
+  assert.deepEqual(jobs.map(j=>j.messageId),["remaining"]);
+  await assert.rejects(resume(5),/not paused/);
+  assert.equal(jobs.length,1);
+});

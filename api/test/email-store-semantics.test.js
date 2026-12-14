@@ -56,7 +56,13 @@ test("batch source-list names and follow-up copy provenance survive storage with
     const saved = await store.getBatch("u1", "source-batch");
     assert.equal(saved.sourceListName, "Priority contacts-SH");
     assert.equal(saved.sourceRecipientName, "Bo Ladyman");
-    await store.patchBatch("u1", saved.id, { status: "completed" }, saved.etag);
+    const paused=await store.patchBatch("u1",saved.id,{status:"paused",pauseReason:"bounces",
+      reviewedHardBounces:5,domainWarning:"Check example.test"},saved.etag);
+    assert.equal(paused.pauseReason,"bounces");
+    assert.equal(paused.reviewedHardBounces,5);
+    assert.equal(paused.domainWarning,"Check example.test");
+    assert.equal((await store.listBatches("u1",0,true))[0].id,saved.id);
+    await store.patchBatch("u1", saved.id, { status: "completed" }, paused.etag);
     assert.equal((await store.listBatches("u1"))[0].sourceListName, "Priority contacts-SH");
     await store.createMessage("u1", "source-batch", { id: "m", ordinal: 0,
       followUpOfGraphId: "original", originalAttachmentCount: 1,

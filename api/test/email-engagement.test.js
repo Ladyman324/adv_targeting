@@ -646,3 +646,15 @@ test("the projection is rebuildable: fold is a pure function of the log", () => 
   const b = engagement.fold(log);
   assert.deepEqual(a, b, "a cache that cannot be regenerated is a second source of truth");
 });
+
+test("all paused batches alert including manual, restricted and legacy pauses, then clear",async()=>{
+  const rows=["manual","administrator","microsoft","bounces",""].map((pauseReason,i)=>({
+    id:String(i),pauseReason,status:"paused",mode:"send",hardBounceCount:0
+  }));
+  const deps={store:{listBatches:async()=>rows}};
+  const alerts=await engagement.batchAttention("u1",deps);
+  assert.equal(alerts.length,rows.length);
+  assert.ok(alerts.every(x=>x.reason==="batch_delivery_warning"&&x.actions.includes("open_batch")));
+  rows.forEach(r=>r.status="sending");
+  assert.deepEqual(await engagement.batchAttention("u1",deps),[]);
+});

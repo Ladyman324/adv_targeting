@@ -53,6 +53,7 @@ const materialAvailability = require("../api/shared/email-materials")
         const op = url.searchParams.get("op");
         calls.push({ op, input });
         if (op === "notifications") return route.fulfill({json:{items:[
+          {id:"pause",group:"Attention",kind:"batch",batchId:"paused",reason:"batch_delivery_warning",reasonLabel:"Email batch paused"},
           {id:"sync",group:"Attention",reason:"mailbox_sync_failed",reasonLabel:"Mailbox unavailable"},
           {id:"a",batchId:"a",group:"Due",batchName:"Reminder",reasonLabel:"Follow-up due"},
           {id:"b",batchId:"b",group:"Ready",batchName:"Ready list",reasonLabel:"Two ready"}]}});
@@ -106,6 +107,9 @@ const materialAvailability = require("../api/shared/email-materials")
       await page.goto(origin);
       if(field)await page.evaluate(()=>document.body.classList.add("field-app"));
       await page.locator("#workQueueBtn").click();
+      await page.locator('.campaign-inbox [data-group=Attention]').click();
+      await page.getByRole("button",{name:"Review paused batch"}).waitFor();
+      assert.equal(await page.locator(".campaign-inbox [data-inbox=later],.campaign-inbox [data-inbox=dismiss]").count(),0);
       await page.locator('.campaign-inbox [data-group=Sync]').click();
       await page.locator(".campaign-inbox").getByText("Mailbox unavailable").waitFor();
       assert.equal(await page.locator(".campaign-inbox [data-inbox=dismiss]").count(),0);

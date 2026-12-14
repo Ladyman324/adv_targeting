@@ -81,7 +81,14 @@ async function refreshBatch(userId, batchId, deps) {
   if (!batch) return;
   const messages = await deps.store.listMessages(userId, batchId);
   let status = batch.status;
-  if (batch.status === "canceled" || batch.status === "paused") return;
+  if (batch.status === "canceled") return;
+  const { hardBounceCount, domainWarning } = core.bounceSummary(messages);
+  if (batch.status === "paused") {
+    // Delayed reports must remain reviewable without changing the pause reason.
+    if (hardBounceCount !== batch.hardBounceCount || domainWarning !== (batch.domainWarning || ""))
+      await deps.store.patchBatch(userId, batchId, { hardBounceCount, domainWarning }, batch.etag);
+    return;
+  }
   if (messages.some((m) => m.state === "auth_required")) status = "action_required";
   else if (batch.mode === "drafts" && messages.every((m) => ["draft_ready", "failed", "canceled"].includes(m.state)))
     status = messages.some((m) => m.state === "failed") ? "partial_failure" : "drafts_ready";
@@ -102,9 +109,8 @@ async function refreshBatch(userId, batchId, deps) {
    */
   const sentMessages = messages.filter((m) => ["submitted", "sent"].includes(m.state));
   const sentCount = sentMessages.length;
-  const hardBounceCount = messages.filter((m) => m.bounceKind === "hard").length;
   const health = deps.core.campaignHealth(sentCount, hardBounceCount);
-  const patch = { sentCount, hardBounceCount };
+  const patch = { sentCount, hardBounceCount, domainWarning };
   if (batch.sourceListSize) {
     const last = sentMessages.reduce((latest, message) => {
       const at = message.submittedUtc || "";
@@ -112,7 +118,12 @@ async function refreshBatch(userId, batchId, deps) {
     }, "");
     if (last) patch.listLastSentUtc = last;
   }
-  if (health.pause && batch.mode === "send") {
+  const remaining = messages.some(m => !m.handledManuallyUtc && !m.retryBatchId &&
+    ["draft_pending","draft_creating","draft_ambiguous","draft_ready","send_scheduled"].includes(m.state));
+  if (remaining && health.pause && hardBounceCount > (batch.reviewedHardBounces || 0)
+      && batch.mode === "send" && ["sending","drafting"].includes(status)) {
+    patch.pauseReason = "bounces";
+    patch.pausedUtc = new Date().toISOString();
     status = "paused";
     patch.warningLevel = "blocked";
     patch.warningMessage = health.reason;
@@ -914,6 +925,7 @@ async function send(work, deps) {
           { state: "send_scheduled", leaseUntilUtc: "" }, claimed.etag);
         if (latestBatch.status !== "paused") {
           await deps.store.patchBatch(work.userId, work.batchId, { status: "paused",
+            pauseReason: "administrator", pausedUtc: new Date().toISOString(),
             warningLevel: "blocked",
             warningMessage: policy.reason
               || "Sending was stopped by the administrator kill switch." }, latestBatch.etag);
@@ -1006,6 +1018,14 @@ async function send(work, deps) {
         await waitForPlannedTime(work, batch, pendingAgain, deps);
         return;
       }
+      // A pause can arrive while mailbox pacing and recipient checks are running.
+      const finalBatch = await deps.store.getBatch(work.userId, work.batchId);
+      if (["paused","canceled"].includes(finalBatch.status)) {
+        await deps.store.patchMessage(work.userId, work.batchId, work.messageId,
+          { state: finalBatch.status === "paused" ? "send_scheduled" : "canceled", leaseUntilUtc: "" }, claimed.etag);
+        if (finalBatch.status === "paused") await deps.enqueue(work, 30);
+        return;
+      }
       Object.assign(claimed, await deps.store.patchMessage(work.userId, work.batchId, work.messageId, {
         sendOutcome: "started", sendStartedUtc: new Date().toISOString(),
         sendAttemptId: require("node:crypto").randomUUID(),
@@ -1020,6 +1040,28 @@ async function send(work, deps) {
           Object.assign(claimed, await deps.store.patchMessage(work.userId, work.batchId, work.messageId,
             { sendOutcome: "rejected", sendStartedUtc: "", reconcileStartedUtc: "" }, claimed.etag));
         } else error.ambiguous = true;
+        // A refused send is resumable. Never submit an uncertain send again.
+        const restricted = error.statusCode === 403 || error.statusCode === 507 ||
+          ["ErrorSendAsDenied","ErrorQuotaExceeded","ErrorExceededMessageLimit"].includes(error.graphCode);
+        const outage = error.statusCode === 503 && !error.deferred;
+        if (restricted || outage) {
+          const latest = await deps.store.getBatch(work.userId, work.batchId);
+          const certain = claimed.sendOutcome === "rejected";
+          if (["sending","drafting"].includes(latest.status) && (certain ||
+              (await deps.store.listMessages(work.userId,work.batchId)).some(m =>
+                m.id !== claimed.id && ["draft_pending","draft_creating","send_scheduled"].includes(m.state)))) {
+            await deps.store.patchBatch(work.userId, work.batchId, { status:"paused",
+              pauseReason:"microsoft", pausedUtc:new Date().toISOString(), warningLevel:"blocked",
+              warningMessage:restricted ? "Microsoft refused sending. Check mailbox permissions and limits before resuming."
+                : "Microsoft mail is unavailable. Check sent status and resume when service returns." },latest.etag);
+            if (certain) {
+              await deps.store.patchMessage(work.userId,work.batchId,work.messageId,
+                {state:"send_scheduled",leaseUntilUtc:""},claimed.etag);
+              await deps.store.audit(work.userId,work.batchId,"sending_restricted",{statusCode:error.statusCode});
+              return;
+            }
+          }
+        }
         throw error;
       }
       await deps.store.patchMessage(work.userId, work.batchId, work.messageId, { state: "submitted",

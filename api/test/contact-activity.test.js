@@ -127,6 +127,7 @@ test("ACT! Meeting Held uses the live catalog result, preserves time, and verifi
   assert.deepEqual(await logContactActivity(user,activity,deps),{ status:"written",historyIds:[historyId] });
   const task = activities.find(c => c.method==="POST").body;
   assert.equal(task.startTime,date);
+  assert.equal(task.details.split("Products discussed: ACV, EICIX").length,2);
   assert.equal(task.activityTypeId,21);
   assert.equal(task.contacts.length,2);
   assert.deepEqual(activities.find(c => c.method==="PUT").body.result,{ id:33,name:"Meeting Held" });
@@ -335,4 +336,26 @@ test("an ambiguous task creation never issues a second POST when its marker is m
   });
   assert.equal(result.status, "unverified");
   assert.deepEqual(calls, [["GET", "api/contacts/contact-one/history"]]);
+});
+
+test("queue products are validated and stored separately from the note, with one line in queue history", async t => {
+  const store=require("../shared/store"), log=require("../log"), table=fakeTable();
+  const events=[];
+  t.mock.method(store,"identity",()=>user);
+  t.mock.method(store,"contactActivityTable",async()=>table);
+  t.mock.method(store,"appendEvent",async(who,entry)=>{events.push(entry);return {};});
+  async function post(products,id=draft().id){
+    const ctx={log:{error(){}}};
+    await log(ctx,{method:"POST",body:{activityId:id,kind:"outcome",crd:"1234567",
+      disposition:"connected",name:"Test Advisor",note:"Call notes",products}});
+    return ctx.res.status;
+  }
+  assert.equal(await post(["ETF","LCV","ETF"]),200);
+  const activity=JSON.parse((await table.getEntity(user.id,"activity-"+draft().id)).data);
+  assert.deepEqual(activity.products,["ETF","LCV"]);
+  assert.equal(activity.note,"Call notes");
+  assert.equal(events[0].note,"Call notes\nProducts discussed: ETF, LCV");
+  assert.equal(await post(["INVALID"]),400);
+  assert.equal(await post(undefined,"22345678-1234-4234-9234-123456789abc"),200);
+  assert.equal(events[1].note,"Call notes");
 });

@@ -18,6 +18,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  const name=u.pathname.slice(1)||'index.html';
  if(name.startsWith('api/')||name.startsWith('.auth')){
  const obj=name==='.auth/me'?{clientPrincipal:{userDetails:'rep@example.test'}}:
+ u.searchParams.has("staff")?{self:{id:"rep@eicatlanta.com"},people:[
+   {id:"rep@eicatlanta.com",name:"Example Rep"},{id:"owner@eicatlanta.com",name:"External Rep"},
+   {id:"desk@eicatlanta.com",name:"Sales Desk",aliases:["Desk User"]}]}:
+ u.searchParams.has("delegated")?{owners:[{id:"owner-id",email:"owner@eicatlanta.com"}]}:
  u.searchParams.has("relationships")?{connected:[[key,now]],meetings:[]}:
  u.searchParams.has("timeline")?{rows:[{kind:"call",at:now,id:"abc",label:"Call · Voicemail",by:"Matt Keeter",source:"Map",note:"Example message"}],last:now}:
  {entries:[[key,now]],replyEntries:[],events:[],items:[],settings:{},lists:[],audiences:[]};
@@ -43,6 +47,35 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
    await waitFor(()=>page.evaluate(v=>colorMode===v,v));
  }
  if(await page.locator('[data-training-video="dismiss"]').isVisible()) await page.locator('[data-training-video="dismiss"]').click();
+ await page.evaluate(()=>{
+   Dial.saveListDelegates=async value=>window.savedGrant=value;
+   openSettings();
+ });
+ const grants=page.locator("[data-delegates]");
+ await grants.locator("[data-set=add-delegate]").click();
+ const directory=page.locator(".delegate-picker");
+ await directory.getByRole("searchbox").fill("desk user");
+ await directory.getByRole("button",{name:/Sales Desk/}).click();
+ await grants.getByText("Sales Desk").waitFor();
+ await grants.locator("[data-set=save-list-delegates]").click();
+ assert.equal(await page.evaluate(()=>window.savedGrant),"desk@eicatlanta.com");
+ await grants.locator("[data-set=add-delegate]").click();
+ assert.equal(await directory.locator("[data-add]").count(),1);
+ await directory.getByRole("searchbox").fill("outside@example.org");
+ assert.equal(await directory.locator("[data-add]").count(),0);
+ await directory.getByRole("button",{name:"Close"}).click();
+ await grants.getByLabel("Remove Sales Desk").click();
+ await grants.locator("[data-set=save-list-delegates]").click();
+ assert.equal(await page.evaluate(()=>window.savedGrant),"");
+ await page.locator("[data-set=close]").click();
+ await page.evaluate(()=>openListManager());
+ assert.equal(await page.locator("#listWorkspace option").last().textContent(),"External Rep");
+ await page.locator("#listWorkspace").selectOption("owner-id");
+ await page.getByText("Managing lists for External Rep").waitFor();
+ await page.locator("#listWorkspace").selectOption("");
+ await page.locator(".managing-lists").waitFor({state:"detached"});
+ await page.evaluate(()=>closeListManager());
+ console.log("Delegate search, grants, removal, owner labels and workspace switching verified");
  await page.locator(".stat-advisors").click();
  await page.locator("[data-freeze]").click();
  assert.equal(await page.evaluate(()=>detailsCurrent.roster.frozen),true);

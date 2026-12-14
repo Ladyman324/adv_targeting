@@ -1357,7 +1357,7 @@
   root.addEventListener("scroll", hideIconTip, true);
   root.addEventListener("resize", () => { hideIconTip(); positionOpenPicker?.(); });
 
-  root.ContactActivityView = { ownerEmail, callOutcome,
+  root.ContactActivityView = { ownerEmail, callOutcome, loadStaff,
     slot: staticSlot, mount, assets, hint,
     dial: (parent, phone) => lookup(parent)?.dial(phone),
     openConnected: parent => lookup(parent)?.openConnected(),

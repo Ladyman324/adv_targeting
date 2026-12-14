@@ -897,3 +897,53 @@ test("after-hours calendar work moves to its newly reserved slot without touchin
   assert.equal(f.message.capacityDay, "2026-09-07");
   assert.equal(f.enqueued.length, 1);
 });
+
+test("bounce pause needs pending work, and only new failures can re-trigger after review",async()=>{
+  const f=fixture("send","send_scheduled");
+  const sent=Array.from({length:100},(_,i)=>({state:"sent",recipientEmail:i+"@example.test",
+    bounceKind:i<4?"hard":"soft"}));
+  f.store.listMessages=async()=>[...sent,f.message];
+  const refresh=()=>worker.refreshBatch("user-1","batch-1",f);
+  await refresh();
+  assert.equal(f.batch.status,"sending");
+  assert.match(f.batch.domainWarning,/example.test/);
+  sent[4].bounceKind="hard";
+  await refresh();
+  assert.equal(f.batch.status,"paused");
+  assert.equal(f.batch.pauseReason,"bounces");
+  f.batch.status="sending";f.batch.reviewedHardBounces=5;
+  await refresh();
+  assert.equal(f.batch.status,"sending");
+  sent[5].bounceKind="hard";
+  await refresh();
+  assert.equal(f.batch.status,"paused");
+  f.batch.status="completed";f.message.state="sent";
+  await refresh();
+  assert.equal(f.batch.status,"completed");
+  assert.equal(f.batch.hardBounceCount,6);
+});
+test("a mailbox refusal pauses and preserves the draft without attempting a second send",async()=>{
+  const f=fixture("send","send_scheduled");
+  f.message.graphMessageId="draft-1";
+  let calls=0;
+  const graph={getMessage:async()=>routedDraft(),sendDraft:async()=>{
+    calls++;throw Object.assign(new Error("Sending denied"),{statusCode:403,graphCode:"ErrorAccessDenied"});
+  }};
+  const work={kind:"send",userId:"user-1",batchId:"batch-1",messageId:"message-1"};
+  await worker.processWork(work,{...f,graph});
+  await worker.processWork(work,{...f,graph});
+  assert.equal(calls,1);
+  assert.equal(f.batch.status,"paused");
+  assert.equal(f.batch.pauseReason,"microsoft");
+  assert.equal(f.message.state,"send_scheduled");
+});
+test("a pause during pacing prevents submission",async()=>{
+  const f=fixture("send","send_scheduled");
+  f.message.graphMessageId="draft-1";
+  f.mailboxGate.acquire=async()=>{f.batch.status="paused";return 0;};
+  let sends=0;
+  await worker.processWork({kind:"send",userId:"user-1",batchId:"batch-1",messageId:"message-1"},
+    {...f,graph:{ getMessage:async()=>routedDraft(),sendDraft:async()=>{sends++;} }});
+  assert.equal(sends,0);
+  assert.equal(f.message.state,"send_scheduled");
+});

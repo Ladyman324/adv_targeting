@@ -2029,7 +2029,7 @@ async function control(who, input) {
   }
   if (input.action === "pause") {
     if (batch.mode !== "send") throw httpError(409, "Only a direct-send batch can be paused.");
-    await store.patchBatch(who.id, batch.id, { status: "paused", pausedUtc: new Date().toISOString() }, batch.etag);
+    await store.patchBatch(who.id, batch.id, { status: "paused", pauseReason:"manual", pausedUtc: new Date().toISOString() }, batch.etag);
     await store.audit(who.id, batch.id, "remaining_paused", {});
   } else if (input.action === "review_schedule") {
     if (!['scheduled', 'schedule_held'].includes(batch.status))
@@ -2087,14 +2087,21 @@ async function control(who, input) {
     await store.audit(who.id, batch.id, "remaining_canceled", { discarded: discard });
   } else if (input.action === "resume") {
     if (batch.status !== "paused") throw httpError(409, "This batch is not paused.");
-    await store.patchBatch(who.id, batch.id, { status: "sending", pausedUtc: "" }, batch.etag);
-    for (const m of await store.listMessages(who.id, batch.id)) {
+    if (batch.mode !== "send") throw httpError(409, "Only a direct-send batch can resume.");
+    const messages = await store.listMessages(who.id, batch.id);
+    const {hardBounceCount,domainWarning}=core.bounceSummary(messages);
+    if (hardBounceCount && input.reviewedHardBounces !== hardBounceCount)
+      throw httpError(409, "The bounce count changed. Reopen the batch and review the latest addresses before resuming.");
+    await store.patchBatch(who.id, batch.id, { status:"sending", pausedUtc:"", pauseReason:"",
+      warningMessage:"", warningLevel:"normal", reviewedHardBounces:hardBounceCount, hardBounceCount, domainWarning }, batch.etag);
+    for (const m of messages) {
       if (m.handledManuallyUtc || m.retryBatchId) continue;
       if (!["draft_ready", "send_scheduled"].includes(m.state)) continue;
       if (m.state === "draft_ready") await store.patchMessage(who.id, batch.id, m.id, { state: "send_scheduled" }, m.etag);
       await enqueue({ kind: "send", userId: who.id, batchId: batch.id, messageId: m.id });
     }
-    await store.audit(who.id, batch.id, "remaining_resumed", {});
+    await store.audit(who.id, batch.id, "remaining_resumed", {reviewedHardBounces:hardBounceCount});
+    await require("../email-worker/index").refreshBatch(who.id,batch.id,{store,core});
   } else throw httpError(400, "Unknown batch control action.");
   return getBatchDetail(who, batch.id);
 }

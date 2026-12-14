@@ -3490,12 +3490,11 @@ function openQueueConnected() {
       if (Dial.state.listId !== listId || Dial.current()?.crd !== cur.crd)
         throw new Error("The call queue changed. Return to the queue before saving.");
       const details = [
-        products.length ? "Products discussed: " + products.join(", ") : "",
         attendees.length ? "Attendees: " + attendees.join(", ") : "",
         note.trim(),
       ].filter(Boolean).join("\n");
-      if (details.length > 4000) throw new Error("Shorten the note to allow room for products and attendees.");
-      await recordOutcome("connected", details, true, id);
+      if (details.length > 4000) throw new Error("Shorten the note to allow room for attendees.");
+      await recordOutcome("connected", details, true, id, products);
     },
   });
   host.querySelector(".ca-sheet").addEventListener("close", () => {
@@ -3512,7 +3511,7 @@ function openQueueConnected() {
 }
 
 let queueActivityAttempt;
-async function recordOutcome(disposition, note = "", keepForm = false, activityId = "") {
+async function recordOutcome(disposition, note = "", keepForm = false, activityId = "", products = []) {
   const cur = Dial.current();
   if(navigator.onLine===false){
     const reason="Offline. Reconnect to save this outcome.";
@@ -3525,10 +3524,10 @@ async function recordOutcome(disposition, note = "", keepForm = false, activityI
   renderDial();
   let saved = false;
   try {
-    const attemptKey = [Dial.state.listId, cur.crd, disposition, note].join("\n");
+    const attemptKey = JSON.stringify([Dial.state.listId, cur.crd, disposition, note, products]);
     if (queueActivityAttempt?.key !== attemptKey)
       queueActivityAttempt = { key:attemptKey, id:activityId || crypto.randomUUID() };
-    const res = await Dial.log({ ...cur, disposition, note,
+    const res = await Dial.log({ ...cur, disposition, note, products,
       activityId: disposition === "skipped" ? "" : queueActivityAttempt.id,
       kind:"outcome", listRun:Dial.currentListRun() });
     queueActivityAttempt = null;

@@ -94,6 +94,6 @@ async function notifications(who,entries) {
         reasonLabel:r.recipients.length+" ready for approved materials",detail:r.held.length+" still waiting"});
     } catch { items.push({id:key(m.rowKey),group:"Attention",batchId:m.rowKey.slice(5),reasonLabel:"Could not check material availability"}); }
   }
-  return items.map(x=>({...x,hiddenUntil:prefs.get("pref-"+x.id)||0}));
+  return items.map(x=>({...x,hiddenUntil:x.reason==="batch_delivery_warning"?0:prefs.get("pref-"+x.id)||0}));
 }
 module.exports={notifications,preference,hold,resume,inspect};

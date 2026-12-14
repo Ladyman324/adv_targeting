@@ -1498,7 +1498,7 @@ function openPersonActions(trigger){
       ${mapSelectedIds.has(crd) ? "Remove from map selection" : "Select for map action"}</button>
     <p class="person-action-label">Sales roles</p>
     <div class="person-action-roles">${flagMarks(crd)}</div>
-    <p class="person-action-label">${listWorkspace ? `Add to ${esc(listWorkspace.owner.email)}'s lists` : "Add to a list"}</p>
+    <p class="person-action-label">${listWorkspace ? `Add to ${esc(delegateName(listWorkspace.owner.email))}'s lists` : "Add to a list"}</p>
     <div class="person-action-lists">${lists.length ? lists.map((list) =>
       `<button type="button" class="ask-btn" data-person-list="${esc(list.id)}"
         data-person-crd="${esc(crd)}">${esc(list.name)} <small>${Number(list.count) || 0}</small></button>`).join("")
@@ -2466,17 +2466,16 @@ async function recordDialOutcome(disposition){
   if (!Dial.confirmGrave(disposition, cur)) return;
   const noteEl = document.getElementById("dialNote");
   const products=selectedDialProducts(cur);
-  const note = [noteEl?.value.trim(), products.length ? "Products discussed: "+products.join(", ") : ""].filter(Boolean).join("\n");
-  if (note.length > 4000) return showNotice("Shorten the note to make room for the products discussed.");
+  const note = noteEl?.value.trim() || "";
   const listId=Dial.state.listId;
-  const key=JSON.stringify([listId,cur.crd,disposition,note,dialPurpose]);
+  const key=JSON.stringify([listId,cur.crd,disposition,note,products,dialPurpose]);
   if(dialAttempt?.key!==key)dialAttempt={key,id:crypto.randomUUID()};
   let logged=false;
   dialSaving=true;
   if(Dial.state.pending)Dial.cancelAuto();
   renderDialer();
   try {
-    const res = await Dial.log({ ...cur, disposition, note, purpose: dialPurpose,
+    const res = await Dial.log({ ...cur, disposition, note, products, purpose: dialPurpose,
                                  kind: "outcome", listRun: Dial.currentListRun(),
                                  activityId:disposition==="skipped"?"":dialAttempt.id });
     logged=true;
@@ -2581,7 +2580,7 @@ async function openMapListAction(sourceList){
   let preparing = false;
   host.innerHTML = `<form><div class="lists-title"><h3 id="mapListActionTitle">Add to List</h3>
     <button type="button" class="ask-btn ghost" data-map-list-action="close">Close</button></div>
-    ${owner ? `<p>${esc(owner.email)}’s lists</p>` : ""}
+    ${owner ? `<p>${esc(delegateName(owner.email))}’s lists</p>` : ""}
     <label>Save as<select class="ask-name" id="mapListMode">
       <option value="new">Create static list</option>
       <option value="existing"${destinations.length ? "" : " disabled"}>Add to existing list</option>
@@ -3240,11 +3239,14 @@ function refreshListUsageBadges(){
 }
 
 
+function managingLists(owner){
+  return owner?`<span class="managing-lists">Managing lists for <strong data-owner-email="${esc(owner.email)}">${esc(delegateName(owner.email))}</strong></span>`:"";
+}
 function listWorkspacePicker(){
   if (!listOwners.length && !listWorkspace) return "";
   return `<label class="email-label">List workspace
     <select id="listWorkspace"><option value="">My lists</option>${listOwners.map(owner =>
-      `<option value="${esc(owner.id)}"${listWorkspace?.owner.id === owner.id ? " selected" : ""}>${esc(owner.email)}</option>`).join("")}</select></label>`;
+      `<option value="${esc(owner.id)}" data-owner-email="${esc(owner.email)}" title="${esc(owner.email)}"${listWorkspace?.owner.id === owner.id ? " selected" : ""}>${esc(delegateName(owner.email))}</option>`).join("")}</select></label>${managingLists(listWorkspace?.owner)}`;
 }
 
 async function refreshDelegatedLists(workspace){
@@ -3335,6 +3337,10 @@ async function openListManager(){
   if (listsBack) return;
   const panel = mountListWorkspace();
   listRuns={};
+  loadDelegateDirectory().then(()=>{
+    if(listsBack!==panel)return;
+    for(const node of panel.querySelectorAll("[data-owner-email]"))node.textContent=delegateName(node.dataset.ownerEmail);
+  });
   fetch("/api/log?list_outreach=1",{cache:"no-store"}).then(r=>r.ok?r.json():{}).then(data=>{
     if (listsBack!==panel) return;
     listRuns=data.lists||{};
@@ -3537,7 +3543,7 @@ function paintListEdit(){
     <div class="list-member-title">
       <div>
         <h3 id="listsWorkspaceTitle" tabindex="-1">${esc(d.name)}</h3>
-        <p class="list-meta">${owner ? `${esc(owner.email)} · ` : ""}${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}${d.smart ? " · Smart view" : ""}<span data-member-assets title="Shared accounts counted once"></span></p>
+        <p class="list-meta">${owner ? managingLists(owner) : ""}${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}${d.smart ? " · Smart view" : ""}<span data-member-assets title="Shared accounts counted once"></span></p>
         ${listUsageBadges(d.smart ? "smart" : "list", d.smart || d.id)}
         <span data-runs>${d.smart?"":runPreview({type:"list",id:d.id})}</span>
       </div>
@@ -5376,15 +5382,90 @@ function catalogInternal(){
   return (window.EmailComposer && EmailComposer.internalRecipients()) || [];
 }
 
-let listDelegatesDraft = null;
+let delegateDirectory=[], delegateSelf="", delegateLoaded=false;
+const delegateAddress=value=>String(value||"").trim().toLowerCase();
+const delegateMail=/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@eicatlanta\.com$/;
+function delegateName(email){
+  const key=delegateAddress(email);
+  return delegateDirectory.find(p=>p.addresses.includes(key))?.name || email;
+}
+async function loadDelegateDirectory(){
+  if(delegateLoaded)return;
+  try{
+    const {people,self}=await ContactActivityView.loadStaff();
+    delegateSelf=delegateAddress(self?.id);
+    if(!Array.isArray(people))return;
+    const seen=new Set();
+    delegateDirectory=people.flatMap(person=>{
+      const id=delegateAddress(person.id);
+      if(!delegateMail.test(id)||seen.has(id))return [];
+      seen.add(id);
+      const addresses=[id,...(person.aliases||[]).map(delegateAddress).filter(v=>delegateMail.test(v))];
+      return [{id,name:person.name||id,addresses,search:[person.name,id,...(person.aliases||[])].join(" ").toLowerCase()}];
+    }).sort((a,b)=>a.name.localeCompare(b.name));
+    delegateLoaded=!!delegateDirectory.length;
+  }catch{ /* Keep existing grants editable by email when the directory is unavailable. */ }
+}
+function delegatePerson(email){
+  const name=delegateName(email);
+  const initials=name===email?"@":name.split(/\s+/).filter(Boolean).map(s=>s[0]).filter((_,i,a)=>i===0||i===a.length-1).join("").toUpperCase();
+  return `<span class="delegate-avatar" aria-hidden="true">${esc(initials)}</span><span class="delegate-id"><b>${esc(name)}</b>${name===email?"":"<small>"+esc(email)+"</small>"}</span>`;
+}
+function delegateSettings(){
+  const s=setBack._grants;
+  const disabled=s.saving||!s.loaded;
+  const changed=s.original!==s.members.join(",");
+  return `<h4>List delegates</h4>
+    <p class="set-sub">Delegates can create, edit and delete your static lists and prepare emails. They cannot send as you.</p>
+    <div class="delegate-rows">${s.members.map(email=>`<div>${delegatePerson(email)}
+      <button type="button" data-delegate-remove="${esc(email)}" aria-label="Remove ${esc(delegateName(email))}" ${disabled?"disabled":""}>×</button></div>`).join("")}</div>
+    <div class="set-actions"><button type="button" class="ask-btn" data-set="add-delegate" ${disabled||s.members.length>=12?"disabled":""}>＋ Add colleague</button>
+    <button type="button" class="ask-btn" data-set="save-list-delegates" ${disabled||!changed?"disabled":""}>${s.saving?"Saving…":"Save delegates"}</button></div>
+    <p class="set-saved" role="status">${esc(s.message||(!s.loaded?"Loading delegates…":changed?"Save to apply access changes.":""))}</p>`;
+}
+function refreshDelegates(focus=false){
+  const section=setBack?.querySelector("[data-delegates]");
+  if(!section)return;
+  section.innerHTML=delegateSettings();
+  if(focus)section.querySelector("button[data-set]:enabled")?.focus({preventScroll:true});
+}
+function chooseDelegate(){
+  const s=setBack._grants;
+  const dialog=document.createElement("dialog");
+  dialog.className="target-picker delegate-picker";
+  dialog.setAttribute("aria-label","Add a list delegate");
+  dialog.innerHTML='<form method="dialog"><input type="search" autofocus aria-label="Search EIC colleagues" placeholder="Name or EIC email"><button>Close</button></form><div></div>';
+  const input=dialog.querySelector("input"), results=dialog.lastChild;
+  function render(){
+    const query=delegateAddress(input.value),self=delegateSelf||delegateAddress(ME?.userDetails);
+    const excluded=new Set([self,...s.members]);
+    for(const p of delegateDirectory)if(p.addresses.some(a=>excluded.has(a)))p.addresses.forEach(a=>excluded.add(a));
+    const matches=delegateDirectory.filter(p=>!excluded.has(p.id)&&query.split(/\s+/).every(t=>p.search.includes(t))).map(p=>p.id);
+    if(!matches.length&&delegateMail.test(query)&&!excluded.has(query)&&query.length<=254)matches.push(query);
+    results.innerHTML=matches.map(email=>`<button type="button" data-add="${esc(email)}">${delegatePerson(email)}<span aria-hidden="true">＋</span></button>`).join("")||
+      '<p class="set-sub">'+(excluded.has(query)&&query?"Already added or your own address.":delegateLoaded?"No matching colleagues. Enter a full EIC email if needed.":"Enter a full EIC email to add a colleague.")+'</p>';
+  }
+  input.oninput=render;
+  results.onclick=event=>{
+    const email=event.target.closest("[data-add]")?.dataset.add;
+    if(!email||setBack?._grants!==s)return;
+    s.members.push(email);s.members.sort();s.message="";
+    dialog.close();refreshDelegates(true);
+  };
+  dialog.onclose=()=>dialog.remove();
+  document.body.append(dialog);
+  render();dialog.showModal();
+  loadDelegateDirectory().then(()=>{if(dialog.open)render();});
+}
+
 function openSettings(){
   if (setBack) return;
-  listDelegatesDraft = null;
   const request = ++settingsCatalogRequest;
   setBack = document.createElement("div");
   setBack.className = "ask-back";
   setBack._opener=document.activeElement;
   setBack._offsets=new Map();
+  setBack._grants={members:[],original:"",loaded:false,saving:false,message:""};
   document.body.appendChild(setBack);
   const onKey = (e) => {
     if(e.key==="Escape" && !document.querySelector("dialog[open],#emailComposerBack:not([hidden])")){
@@ -5401,9 +5482,16 @@ function openSettings(){
   Dial.loadSettings().then(() => { if (setBack && request === settingsCatalogRequest) paintSettings(); });
   Dial.readListDelegates().then(value => {
     if (!setBack || request !== settingsCatalogRequest) return;
-    listDelegatesDraft = value;
-    paintSettings();
-  }).catch(() => {});
+    const members=value.split(",").map(delegateAddress).filter(Boolean).sort();
+    Object.assign(setBack._grants,{members,original:members.join(","),loaded:true});
+    refreshDelegates();
+  }).catch(()=>{
+    if(setBack&&request===settingsCatalogRequest){
+      setBack._grants.message="Unable to load access. Reopen Settings to retry.";
+      refreshDelegates();
+    }
+  });
+  loadDelegateDirectory().then(()=>{if(request===settingsCatalogRequest)refreshDelegates();});
   if (!ME) Dial.whoAmI().then((p) => { ME = p; paintSettings(); });
   if (window.EmailComposer && EmailComposer.loadSettingsData)
     EmailComposer.loadSettingsData().then((data) => {
@@ -5426,6 +5514,8 @@ function openSettings(){
 
 function closeSettings(){
   if (!setBack) return;
+  const s=setBack._grants;
+  if(s.saving||s.original!==s.members.join(",")&&!confirm("Discard unsaved delegate changes?"))return;
   settingsCatalogRequest += 1;
   document.removeEventListener("keydown", setBack._onKey);
   const opener=setBack._opener;
@@ -5486,12 +5576,7 @@ function paintSettings(){
         + `${g("defaultListId") === l.id ? " selected" : ""}>${esc(l.name)}</option>`).join("")
     + `</select></label></div>`
 
-    + `<div class="set-row set-block"><label for="setListDelegates">List delegates</label>
-      <p class="set-sub">Delegates can create and edit static lists and prepare emails for them. Separate EIC addresses with commas.</p>
-      <div class="set-actions"><input id="setListDelegates" value="${esc(listDelegatesDraft || "")}"
-        placeholder="name@eicatlanta.com" maxlength="1000"${listDelegatesDraft === null ? " disabled" : ""}>
-        <button type="button" class="ask-btn" data-set="save-list-delegates"${listDelegatesDraft === null ? " disabled" : ""}>Save delegates</button></div>
-      <p class="set-saved" id="listDelegatesStatus" role="status"></p></div>`
+    + `<div class="set-row set-block" data-delegates>${delegateSettings()}</div>`
 
     + TrainingVideo.settingsCard()
     + `<div class="set-row settings-account"><div>Signed in as<p class="set-sub">${esc((ME && ME.userDetails) || "not signed in")}</p></div>
@@ -5698,37 +5783,40 @@ document.addEventListener("click", async e => {
   }
   if (e.target.closest("#workQueueBtn")) { openWorkQueue(); return; }
   if (e.target.closest("#settingsBtn")) { openSettings(); return; }
-  const saveDelegates = e.target.closest('[data-set="save-list-delegates"]');
-  if (saveDelegates && setBack) {
-    saveDelegates.disabled = true;
-    const input = document.getElementById("setListDelegates");
-    const status = document.getElementById("listDelegatesStatus");
-    try {
-      listDelegatesDraft = await Dial.saveListDelegates(input.value);
-      input.value = listDelegatesDraft;
-      status.textContent = "Delegates saved.";
-    } catch (error) {
-      status.textContent = error.message || "List delegates could not be saved.";
-    } finally { saveDelegates.disabled = false; }
+  if(setBack && e.target.closest("[data-delegates] button")){
+    const s=setBack._grants;
+    if(!s.loaded||s.saving)return;
+    if(e.target.closest('[data-set="add-delegate"]'))return chooseDelegate();
+    const remove=e.target.closest("[data-delegate-remove]");
+    if(remove){
+      s.members=s.members.filter(email=>email!==remove.dataset.delegateRemove);
+      s.message="";
+      return refreshDelegates(true);
+    }
+    if(!e.target.closest('[data-set="save-list-delegates"]'))return;
+    s.saving=true;refreshDelegates();
+    try{
+      const saved=await Dial.saveListDelegates(s.members.join(", "));
+      s.members=saved.split(",").map(delegateAddress).filter(Boolean).sort();
+      s.original=s.members.join(",");
+      s.message="Delegates saved.";
+    }catch(error){s.message=error.message||"Access could not be saved. Try again.";}
+    finally{s.saving=false;refreshDelegates(true);}
     return;
   }
-  if (e.target.closest('[data-set="freshness"]')) { closeSettings(); openDataFreshness(); return; }
+  if (e.target.closest('[data-set="freshness"]')) { closeSettings(); if(!setBack)openDataFreshness(); return; }
   // Confirmed, because this signs out of Microsoft in this browser, not just the
   // app -- a mis-click costs a sign-in everywhere, and that is worth one question.
   const adm = e.target.closest('[data-set="templates"], [data-set="docs"], [data-set="health"], [data-set="caps"]');
   // Back from an admin list returns to Settings, the panel it was opened from,
   // rather than closing outright -- otherwise Back and Close do the same thing.
-  if (adm) { const which = adm.dataset.set; closeSettings();
+  if (adm) { const which = adm.dataset.set; closeSettings(); if(setBack)return;
              EmailComposer.openAdmin(which, openSettings); return; }
   if (e.target.closest('[data-set="signout"]')) {
     if (confirm("Log out of the advisor map and of Microsoft in this browser?")) Dial.signOut();
     return;
   }
   if (e.target.closest('[data-set="close"]')) { closeSettings(); return; }
-});
-
-document.addEventListener("input", e => {
-  if (setBack && e.target.id === "setListDelegates") listDelegatesDraft = e.target.value;
 });
 
 document.addEventListener("change", e => {

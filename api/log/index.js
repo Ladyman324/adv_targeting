@@ -213,10 +213,14 @@ module.exports = async function (context, req) {
     if (body.activityId && body.kind === "outcome" && disposition !== "skipped") {
       const { activity, dnc } = await activities.save(who, {
         ...body, id:body.activityId, activityType:"call",
-        result:disposition === "attempted" ? "no-answer" : disposition, products:[], attendees:[],
+        result:disposition === "attempted" ? "no-answer" : disposition, products:body.products === undefined ? [] : body.products, attendees:[],
         confirmedDoNotCall:disposition === "do-not-call", source:"dialer_prompt",
       });
-      const progress = await store.appendEvent(who, { ...body, disposition, purpose,
+      // The queue history is text-only. Keep its product line separate from
+      // the activity note, since ACT! already renders activity.products.
+      const note = [activity.note, activity.products?.length && "Products discussed: " + activity.products.join(", ")]
+        .filter(Boolean).join("\n");
+      const progress = await store.appendEvent(who, { ...body, disposition, purpose, note,
         contactActivity: { id:activity.id, at:activity.at } });
       return store.ok(context, { ok:true, ...progress, dnc, by:who.name, act:activity.syncStatus });
     }

@@ -79,7 +79,8 @@ def main():
         page.click('.dial-products button:text("ETF")')
         page.fill("#dialNote","Asked for materials")
         page.click("[data-outcome=connected]")
-        assert page.evaluate("lastSaved.note")=="Asked for materials\nProducts discussed: ETF"
+        assert page.evaluate("lastSaved.note")=="Asked for materials"
+        assert page.evaluate("lastSaved.products")==["ETF"]
         page.set_input_files("#listImportFile",dict(name="Sample.xlsx",mimeType="application/octet-stream",buffer=spreadsheet()))
         assert page.input_value("#importColumn")=="2"
         page.click("#importMatch")

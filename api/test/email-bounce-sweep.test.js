@@ -210,3 +210,16 @@ test("a genuine report is still acted on whatever folder it was filed into", asy
   assert.equal(s.scanned, 1);
   assert.equal(s.suppressed, 1);
 });
+
+test("a conflicting message update leaves the report available for the next sweep",async()=>{
+  const f=fixture([hardNdr]);
+  const patch=f.deps.store.patchMessage;
+  f.deps.store.patchMessage=async()=>{throw Object.assign(new Error("stale"),{statusCode:412});};
+  await sweeper.sweepMailbox(f.connection,context,f.deps);
+  assert.equal(f.suppressed.length,1);
+  assert.equal(f.seen.length,0);
+  f.deps.store.patchMessage=patch;
+  await sweeper.sweepMailbox(f.connection,context,f.deps);
+  assert.equal(f.refreshed.length,1);
+  assert.equal(f.seen.length,1);
+});

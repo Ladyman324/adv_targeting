@@ -777,7 +777,8 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await queuePanel.getByRole("heading",{name:remote[1],exact:true}).waitFor();
       assert.equal(writes.length,beforeSave+1);
       assert.equal(writes.at(-1)[1].disposition,"connected");
-      assert.match(writes.at(-1)[1].note,/Products discussed: ACV/);
+      assert.deepEqual(writes.at(-1)[1].products,["ACV"]);
+      assert.doesNotMatch(writes.at(-1)[1].note,/Products discussed:/);
       assert.match(writes.at(-1)[1].note,/Sample dictation/);
       await queuePanel.getByText("1 of 2 worked",{exact:true}).waitFor();
       await queuePanel.locator(".sess-count").waitFor();

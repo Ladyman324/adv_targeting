@@ -1110,7 +1110,7 @@
       method: "POST",
       body: JSON.stringify({
         crd: String(entry.crd),
-        ...(entry.activityId ? { activityId:entry.activityId } : {}),
+        ...(entry.activityId ? { activityId:entry.activityId, products:entry.products ?? [] } : {}),
         email: entry.email || '',
         name: entry.name || "",
         firm: entry.firm || "",
