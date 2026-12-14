@@ -395,7 +395,7 @@ def build_steps(mode, act_file="", rankings=()):
             dependency = "rankings_barrons"
         steps.append(step("export_" + provider, ["src/export_" + provider + ".py"], [dependency, "display_names"], ["webapp/data/" + provider + ".json"]))
         previous = ["export_" + provider]
-    steps += [step("field_tiles", ["src/build_field_tiles.py"], ["assets", "advisor_history"] + previous, ["webapp/data/tiles", "webapp/data/tile_index.json"]),
+    steps += [step("field_tiles", ["src/build_field_tiles.py"], ["assets", "advisor_history"] + previous, ["webapp/data/tiles", "webapp/data/tile_index.json", "webapp/data/field_directory.json"]),
               step("field_search", ["src/build_name_index.py"], ["field_tiles"], ["webapp/data/names", "webapp/data/name_index.json"]),
               step("desktop_search", ["src/build_advisor_search.py"], ["display_names", "contacts"], ["webapp/data/search", "webapp/data/advisor_search.json"]),
               step("act_lookup", ["src/build_act_lookup.py"], ["identity", "contacts"], ["api/shared/act_contacts.json"]),

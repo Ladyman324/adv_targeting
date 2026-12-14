@@ -3103,6 +3103,25 @@ function runPreview(entry) {
   }).join("")+"</small>";
 }
 const {interactionNames,interactionControls,loadOutreachRules,matchesOutreach}=Outreach;
+function desktopInteractionRows(opts){
+  return Object.entries(interactionNames).map(([key,label])=>{
+    const rule=opts.interactions?.[key];
+    const period=mode=>[30,60,90,180,365].map(days=>
+      `<option value="${mode}-${days}" ${rule?.mode===mode && rule.days===days?"selected":""}>${mode==="within"?"Within":"None in"} ${days}d</option>`).join("");
+    return `<div class="filter-row" data-interaction="${key}">
+      <label class="label" for="geo-${key}">${label}
+        <span class="info-wrap"><button type="button" class="info-button" aria-label="About ${label.toLowerCase()}">i</button>
+          <span class="info-popover" role="tooltip">${key==="meeting"?"Meetings you recorded as held.":"Replies to your connected mailbox. Known automatic replies and bounces are excluded."}</span></span>
+      </label>
+      <div class="seg scope-seg" title="Only your own ${key==="meeting"?"meetings":"replies"} are available">
+        <button type="button" disabled aria-pressed="true">Me</button>
+        <button type="button" disabled aria-pressed="false">Team</button>
+      </div>
+      <select id="geo-${key}" class="filter-select">
+        <option value="">Any</option>${period("within")}${period("none")}
+      </select></div>`;
+  }).join("");
+}
 function historyControls(prefix,opts={}) {
   const kind=opts.kind||"all";
   return `<div class="outreach-controls" id="${prefix}Controls">
@@ -3110,8 +3129,7 @@ function historyControls(prefix,opts={}) {
       `<option value="${key}"${kind===key?" selected":""}>${key==="all"?"All contacts":label}</option>`).join("")}</select>
     <select aria-label="Whose outreach" id="${prefix}Scope"${Outreach.personal(kind)?" disabled":""}><option value="me">Me</option><option value="team"${opts.scope==="team"?" selected":""}>Team</option></select>
     <select aria-label="Outreach period" id="${prefix}Days">${Outreach.ranges(opts.days || 30)}</select>
-    ${interactionControls(opts)}
-    <small>Meetings and replies are yours. Known auto-replies and bounces are excluded. Mailbox coverage varies.</small>
+    ${prefix==="geo"?desktopInteractionRows(opts):interactionControls(opts)}
     <small role="status" id="${prefix}Status"></small></div>`;
 }
 document.addEventListener("change",async e=>{
@@ -3123,8 +3141,11 @@ document.addEventListener("change",async e=>{
   const options={kind:kind.value,days:Number(period.value),scope:scopeSelect.value,now:Date.now()};
   for(const row of parent.querySelectorAll("[data-interaction]")){
     const [mode,days]=row.querySelectorAll("select");
-    days.disabled=!mode.value;
-    if(mode.value) (options.interactions??={})[row.dataset.interaction]={mode:mode.value,days:Number(days.value)};
+    if (days) days.disabled=!mode.value;
+    if (mode.value){
+      const [condition,period]=mode.value.split("-");
+      (options.interactions??={})[row.dataset.interaction]={mode:condition,days:Number(days?.value||period)};
+    }
   }
   const isMap=parent.id==="geoControls";
   const detail=listDetail;
@@ -3166,7 +3187,7 @@ function resetMapOutreach(){
   if (kind) {
     for (const row of kind.closest(".outreach-controls").querySelectorAll("[data-interaction]")){
       row.querySelector("select").value="";
-      row.lastElementChild.disabled=true;
+      row.lastElementChild.disabled=scope==="US";
     }
     kind.value="all";
     document.getElementById("geoScope").disabled=false;
@@ -7393,8 +7414,10 @@ function applyScopeUI(){
     resetMapOutreach();
     document.getElementById("geoScope").disabled=true;
   } else if(document.getElementById("geoScope")) document.getElementById("geoScope").disabled=Outreach.personal(document.getElementById("geoKind").value);
-  for(const row of document.querySelectorAll("#geoControls [data-interaction]"))
-    row.lastElementChild.disabled=national || !row.querySelector("select").value;
+  for(const row of document.querySelectorAll("#geoControls [data-interaction]")){
+    row.querySelector("select").disabled=national;
+    for (const button of row.querySelectorAll("button")) button.disabled=true;
+  }
   const advNote = document.getElementById("advisorFilterNote");
   if (advNote) advNote.hidden = !national;
   document.querySelectorAll("[data-national-only]").forEach(el => { el.hidden = !national; });
@@ -8711,6 +8734,7 @@ function installMapControls(){
   group("Advisors and rankings","people",[get("rankedOnly").closest(".filter-switch-grid"),row("regToggle"),row("joinedFirm")]);
   group("EIC relationships","relationship",[row("roleToggle"),row("assetProductToggle"),get("assetFilterStatus")]);
   const sales=group("Sales activity","sales",[row("lastEmailed"),row("lastCalled")]);
+  sales.classList.add("sales-activity");
   sales.querySelector("summary").insertAdjacentHTML("afterend",'<div id="geoOutreach"></div>');
   sales.insertAdjacentHTML("afterend",'<div class="filter-row"><label class="label" for="mapColor">Map color</label><select id="mapColor" class="filter-select"><option value="standard">Standard</option><option value="assets">EIC assets</option><option value="opportunity">Opportunity</option><option value="touch">My latest interaction</option></select></div><div id="mapLegend"></div>');
   document.getElementById("geoOutreach").innerHTML=historyControls("geo");

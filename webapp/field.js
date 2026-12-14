@@ -473,7 +473,7 @@ function contactRowHtml(r, i, depth = 0){
       </div>
       <div class="contact-bottom">
         <div class="contact-badges">${badges}</div>
-        <div class="acts">${tel || '<span aria-label="Phone unavailable">'+FIELD_PHONE_ICON+'</span>'}${mail || '<span aria-label="Email unavailable">'+FIELD_MAIL_ICON+'</span>'}</div>
+        <div class="acts"${r.directoryOnly && !r[COL.phone] && !r[COL.email]?" hidden":""}>${tel || '<span aria-label="Phone unavailable">'+FIELD_PHONE_ICON+'</span>'}${mail || '<span aria-label="Email unavailable">'+FIELD_MAIL_ICON+'</span>'}</div>
       </div>
     </div>
     <div class="field-advisor-detail" id="${detailId}" data-slot="${i}" data-crd="${esc(r[COL.crd])}"${expanded ? "" : " hidden"}></div>
@@ -692,6 +692,17 @@ function mountInlineAdvisor(detail, row) {
     detail.innerHTML = '<p class="field-detail-status" role="status">Loading advisor details…</p>';
     return;
   }
+  if(row.directoryOnly && !row.officeChecked){
+    detail.innerHTML='<p class="field-detail-status" role="status">Loading office…</p>';
+    const placeholder=detail.firstChild;
+    directoryOffice(row).catch(()=>{}).then(()=>{
+      if (!placeholder.isConnected) return;
+      row.officeChecked=true;
+      mountInlineAdvisor(detail,row);
+      if (!row[COL.office]) delete row.officeChecked;
+    });
+    return;
+  }
   const scope = detail.closest(".field-roster")?._key;
   const teamName = row[COL.team];
   const showTeam = teamName && scope !== "team:" + (row[COL.team_key] || teamName);
@@ -706,6 +717,7 @@ function mountInlineAdvisor(detail, row) {
   const inBuilding=scope?.startsWith("office:");
   let neighbors=inBuilding ? [] : sameBuilding(row);
   detail.innerHTML = `<div class="field-inline-contact">${contactLine}
+    ${row.directoryOnly && !phone && !email?`<small class="field-detail-status">CRD ${esc(row[COL.crd])} · No phone or email available</small>`:""}
     ${showTeam ? `<button type="button" class="field-inline-team" data-inline-team>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2q0-5 7-5t7 5v2M16 4q6 3 0 7m2 4q4 1 4 6"/></svg>
       <span>${esc(teamName)} ›</span></button>` : ""}</div>
@@ -862,14 +874,17 @@ function stateOffices(state){
     officeRequest=fetch(dataUrl("pins_"+state+".json")).then(async response=>{
       if (!response.ok) throw Error("Building data unavailable");
       const {pins,addrs,cities,firms}=await response.json();
-      const byStreet=new Map();
+      const byStreet=new Map(),byId=new Map();
       for (const pin of pins){
+        const id=String(pin[6]);
+        if (!byId.has(id)) byId.set(id,[]);
+        byId.get(id).push(pin);
         const key=OfficeIndex.key(addrs[pin[3]],cities[pin[4]],state);
         if (!key) continue;
         if (!byStreet.has(key)) byStreet.set(key,[]);
         byStreet.get(key).push({streetKey:key,lon:pin[0],lat:pin[1],pin});
       }
-      return {byStreet,firms,addrs,cities};
+      return {byStreet,byId,firms,addrs,cities};
     }).catch(error=>{ if (officeState===state) officeRequest=null; throw error; });
   }
   return officeRequest;
@@ -2160,7 +2175,7 @@ function openFieldAddPeople(list, opener) {
         add(ActAddresses.snapshot(contact), button);
       }, contact => !members.has(String(contact.contactKey)));
       try {
-        const people = (await searchFieldAttendees(query)).filter(person => !members.has(person.id));
+        const people = (await searchFieldAttendees(query,true)).filter(person => !members.has(person.id));
         if (!dialog.open || current !== request) return;
         group.hidden = !people.length;
         status.textContent = people.length || !actResults.hidden ? "" : "No matching advisors to add.";
@@ -2238,7 +2253,7 @@ function openPersonActionsField(trigger){
       <span>${Dial.inQueue(crd) ? "Remove from " : "Add to "}${esc(Dial.state.listName || "Call list")}</span></button>`}
     <button type="button" data-person-choose aria-expanded="false">Choose list…</button>
     <div class="person-action-lists" data-person-list-choices hidden>${choices}</div>
-    <button type="button" data-person-act>Open in ACT!</button>
+    <button type="button" data-person-act>${row?.directoryOnly && !isCRM(row)?"ACT! contact options":"Open in ACT!"}</button>
     <button type="button" data-flag="dd" data-advisor="${esc(crd)}" aria-pressed="${Dial.flaggedByMe(crd,"dd")}">Research</button>
     ${ActAddresses.isContactKey(crd) ? "" : `<a href="https://adviserinfo.sec.gov/individual/summary/${encodeURIComponent(crd)}" target="_blank" rel="noopener noreferrer">Credentials</a>`}
     <button type="button" data-flag="scheduler" data-advisor="${esc(crd)}" aria-pressed="${Dial.flaggedByMe(crd,"scheduler")}">Schedule</button>
@@ -2441,7 +2456,7 @@ function flaggedField(kind){
  * list is drawn -- it is one fetch per person who is not already in a loaded
  * tile, and drawing a list should not cost that.
  */
-async function locateFlagged(crd, name){
+async function contactTileFor(crd, name){
   await loadNameIndex();
   const words = String(name || "").toLowerCase()
     .replace(/[^a-z ]/g, " ").split(/\s+/).filter((w) => w.length > 1);
@@ -2453,6 +2468,14 @@ async function locateFlagged(crd, name){
     if (hit) return await hydrate(String(crd), hit[NAMES.C.cell]);
   }
   return null;
+}
+
+async function locateFlagged(crd,name){
+  const contact=await contactTileFor(crd,name);
+  if(contact) return contact;
+  const row=(await directorySearch(String(crd))).find(r=>r[COL.crd]===String(crd));
+  if(row) await directoryRanks([row]).catch(()=>{});
+  return row||null;
 }
 
 // Old saved lists are reconciled only when a rep reaches the row. This keeps
@@ -3630,13 +3653,110 @@ async function loadShard(key){
   return NAME_CACHE.get(key);
 }
 
+// Desktop's name and CRD shards cover people without a Field contact tile.
+// Load only the matching prefix, and keep these rows out of Near Me.
+let directoryManifest, directoryRankings, directoryContacts;
+const directoryShards = new Map();
+async function directoryFile(path){
+  const response=await fetch(dataUrl(path));
+  if (!response.ok) throw Error("Directory unavailable");
+  return response.json();
+}
+async function directorySearch(query){
+  const numeric=/^\d+$/.test(query);
+  const words=query.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  const token=words.reduce((best,next)=>next.length>best.length?next:best,"");
+  if (numeric ? query.length<3 : token.length<2) return [];
+  directoryManifest ??= directoryFile("advisor_search.json").then(data=>({
+    ...data,split:new Set(data.split),shards:new Set(data.shards),crdShards:new Set(data.crdShards)
+  })).catch(err=>{directoryManifest=null;throw err;});
+  const index=await directoryManifest;
+  let key;
+  if (numeric){
+    const prefix=query.slice(0,index.crdPrefix);
+    if (!index.crdShards.has(prefix)) return [];
+    key="crd/"+prefix;
+  } else {
+    let length=index.prefix;
+    while (length<token.length && index.split.has(token.slice(0,length))) length++;
+    key=token.slice(0,length);
+    if (index.split.has(key)) key+=".";
+    if (!index.shards.has(key)) return [];
+  }
+  if (!directoryShards.has(key)){
+    if (directoryShards.size>=20) directoryShards.delete(directoryShards.keys().next().value);
+    directoryShards.set(key,directoryFile("search/"+key+".json").catch(err=>{
+      directoryShards.delete(key);throw err;
+    }));
+  }
+  const {rows}=await directoryShards.get(key);
+  // Only a small subset of desktop contacts lack a usable Field location.
+  // Keep these out of the tile cache so Near Me never estimates a distance.
+  directoryContacts ??= directoryFile("field_directory.json").catch(()=>{
+    directoryContacts=null;
+    return {};
+  });
+  const contacts=await directoryContacts;
+  const result=[];
+  for (const [id,name,fi,state,ci,,filed,alt] of rows){
+    const hay=[name,filed,alt].join(" ").toLowerCase();
+    if (numeric ? !String(id).startsWith(query) : !words.every(w=>hay.includes(w))) continue;
+    const row=[];
+    row[COL.crd]=String(id);
+    row[COL.name]=name;
+    row[COL.state]=state;
+    row[COL.city]=index.cities[ci]||"";
+    row[COL.firm]=index.firms[fi]||"";
+    row.directoryOnly=true;
+    const contact=contacts[id];
+    if (["confirmed","high"].includes(contact?.tier)){
+      for(const [field,value] of Object.entries(contact)){
+        if(COL[field]!=null) row[COL[field]]=value;
+      }
+    }
+    result.push(row);
+  }
+  return result;
+}
+
+async function directoryRanks(rows){
+  directoryRankings ??= Promise.all(["barrons","forbes"].map(name=>directoryFile(name+".json")))
+    .then(sources=>{
+      const years=new Map();
+      for (const data of sources) for(const id of Object.keys(data.advisors||{})){
+        const year=data.latestYear?.[id] || 0;
+        years.set(id,Math.max(years.get(id)||0,year));
+      }
+      return years;
+    }).catch(err=>{directoryRankings=null;throw err;});
+  const years=await directoryRankings;
+  for(const row of rows){
+    const id=row[COL.crd];
+    row[COL.ranked]=Number(years.has(id));
+    row[COL.ranked_year]=years.get(id)||"";
+  }
+}
+
+async function directoryOffice(row){
+  const state=row[COL.state];
+  if (!/^[A-Z]{2}$/.test(state)) return;
+  const data=await stateOffices(state);
+  const pins=data.byId.get(String(row[COL.crd]))||[];
+  const pin=pins.find(p=>data.firms[p[2]][0]===row[COL.firm] && data.cities[p[4]]===row[COL.city])
+    || pins.find(p=>data.cities[p[4]]===row[COL.city]) || pins[0];
+  if (!pin) return;
+  row[COL.city]=data.cities[pin[4]]||row[COL.city];
+  row[COL.lon]=pin[0]; row[COL.lat]=pin[1];
+  row[COL.office]=[data.addrs[pin[3]],data.cities[pin[4]],pin[5]].join("|");
+}
+
 // Resolve the same versioned tile for search results, cards, and list routes.
 async function hydrate(crd, cell){
   const rows = await loadTiles([cell]);
-  return rows.find((r) => r[COL.crd] === crd) || null;
+  return rows.find((r) => String(r[COL.crd]) === String(crd)) || null;
 }
 
-async function searchFieldAttendees(query) {
+async function searchFieldAttendees(query, includeDirectory=false) {
   const terms = query.trim().toLowerCase().split(/\s+/);
   await loadNameIndex();
   const key = shardFor(terms[0]);
@@ -3655,7 +3775,15 @@ async function searchFieldAttendees(query) {
     return { kind:"contact", id, name:row[NAMES.C.name], email:contact?.[COL.email] || "",
       subtitle:contact?.[COL.title] || contact?.[COL.firm] || "" };
   }));
-  return [...new Map([...matches, ...local].map(person=>[person.id,person])).values()].slice(0,8);
+  const people=new Map([...matches,...local].map(person=>[person.id,person]));
+  if(includeDirectory && people.size<8){
+    for(const row of await directorySearch(query).catch(()=>[])){
+      const id=row[COL.crd];
+      if(!people.has(id))people.set(id,{id,name:row[COL.name],subtitle:[row[COL.firm],row[COL.city],row[COL.state]].filter(Boolean).join(" · ")});
+      if(people.size===8)break;
+    }
+  }
+  return [...people.values()].slice(0,8);
 }
 
 ContactActivityView.setDefaults({
@@ -3927,7 +4055,9 @@ async function search(term){
   const firmHits = local.filter(firmOnly).length;
 
   await loadNameIndex();
-  const key = shardFor(terms[0]);
+  let directoryFailed=false;
+  const extra=directorySearch(q).catch(()=>{directoryFailed=true;return [];});
+  const key = shardFor(terms[0]) || terms.map(shardFor).find(Boolean);
   let national = [];
   let note = "";
   if (!key && NAMES.split.has(terms[0].slice(0, 2)) && terms[0].length < 3) {
@@ -3963,7 +4093,42 @@ async function search(term){
     return row;
   });
 
-  const hits = local.concat(padded);
+  const directory=await extra;
+  if (seq!==searchSeq) return;
+  const byId=new Map(directory.map(r=>[String(r[COL.crd]),r]));
+  const known=new Set([...localIds,...padded.map(r=>String(r[COL.crd]))]);
+  for(const r of padded) r[COL.firm]=byId.get(String(r[COL.crd]))?.[COL.firm]||"";
+  const additional=directory.filter(r=>!known.has(r[COL.crd]));
+  // A CRD, filed name or nickname may not match the smaller Field name index.
+  // Resolve those specific hits by their displayed name before showing a directory-only row.
+  if(additional.length && additional.length<=8){
+    await Promise.all(additional.map(async (r,i)=>{
+      const full=rowByCrd(r[COL.crd]) || await contactTileFor(r[COL.crd],r[COL.name]).catch(()=>null);
+      if(full) additional[i]=full;
+    }));
+    if (seq!==searchSeq) return;
+  }
+  const hits = local.concat(padded,additional);
+  const needsRanks=additional.filter(r=>r.directoryOnly);
+  if (needsRanks.length){
+    const ranks=directoryRanks(needsRanks);
+    if (CHIPS.ranked) await ranks.catch(()=>{note+=" · Rankings unavailable";});
+    else ranks.then(()=>{
+      if (seq===searchSeq && ROWS===hits) {
+        if (CHIPS.ranked) render(hits);
+        else {
+          const list=$("list");
+          for(const [i,row] of (list._shown || []).entries()){
+            if(!row.directoryOnly || !isRanked(row)) continue;
+            const badges=list.children[i]?.querySelector(".contact-badges");
+            if(badges) badges.innerHTML=advisorBadges(row);
+          }
+        }
+      }
+    }).catch(()=>{});
+    if (seq!==searchSeq) return;
+  }
+  if (directoryFailed) note+=" · Full directory unavailable. Showing available contacts.";
   if (!hits.length) setDeskLink(term);
 
   // Without a location there are no tiles, so firm matching has nothing to look
@@ -3975,13 +4140,13 @@ async function search(term){
   render(hits, `<b>${hits.length.toLocaleString()}</b> matching “${esc(term.trim())}”`
     // "nearby" would be a lie on a national miss -- with no local and no index
     // hit, nothing was scoped to a location in the first place.
-    + (local.length && padded.length
-        ? ` &middot; ${local.length.toLocaleString()} in loaded areas, ${padded.length.toLocaleString()} more nationwide`
-        : padded.length ? " nationally" : "")
+    + (local.length && hits.length>local.length
+        ? ` &middot; ${local.length.toLocaleString()} in loaded areas, ${(hits.length-local.length).toLocaleString()} more nationwide`
+        : hits.length>local.length ? " nationally" : "")
     + (firmHits ? ` &middot; ${firmHits.toLocaleString()} by firm` : "")
     + (noArea ? " &middot; searching names only — firm search needs your area"
               : "")
-    + (hits.length ? "" : " &middot; no contact detail on file. Open <b>Map</b> to broaden your search.")
+    + (hits.length || directoryFailed || note ? "" : " &middot; No matching advisors.")
     + note);
 }
 

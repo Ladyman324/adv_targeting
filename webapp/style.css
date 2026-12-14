@@ -884,7 +884,7 @@ body.scope-pending #map{cursor:progress}
 .email-mates .email-fine{margin:0; padding:0 10px 8px; font-size:10.5px}
 /* Why an address is on the envelope. */
 .env-note{color:var(--muted);font-size:11px}
-.dial-mail{margin:2px 0 0;font-size:11px;color:var(--muted)}
+.dial-mail{margin:2px 0 10px;font-size:12px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
 /* Said only while contacts.json is still in flight. Muted and italic so it
    reads as a state, not as a finding about this person. */
 .contact-pending{margin:7px 0 0;font-size:11px;color:var(--muted);font-style:italic}
@@ -2628,3 +2628,16 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .outreach-controls .activity-rule{grid-column:1/-1;display:grid;grid-template-columns:1fr .92fr 1.12fr;align-items:center;gap:5px;color:var(--muted);font-size:12px}
 .outreach-controls .activity-rule select{min-width:0;width:100%}
 .outreach-controls .activity-rule select:disabled{opacity:.55}
+
+/* Align the activity labels, ownership controls and time windows. */
+#geoControls{gap:5px}
+#geoControls .filter-row{grid-column:1/-1}
+#filterPane .sales-activity .filter-row{display:grid;grid-template-columns:minmax(0,1fr) 76px minmax(0,1.34fr);gap:6px;min-height:36px;padding:0}
+#filterPane .sales-activity .filter-row>.filter-select{width:100%;font:500 12px system-ui;height:31px;box-sizing:border-box;background:var(--panel-2);padding:4px 5px}
+#filterPane .sales-activity .label{white-space:nowrap}
+#filterPane .sales-activity .scope-seg{width:100%;box-sizing:border-box}
+#filterPane .sales-activity .scope-seg button{padding:4px 3px;font-size:11px}
+#filterPane .sales-activity .scope-seg button:disabled{cursor:default}
+#filterPane .sales-activity .scope-seg button[aria-pressed=true]:disabled{opacity:1}
+#filterPane .sales-activity .outreach-controls [role=status]:empty{display:none}
+#filterPane .sales-activity>div.filter-row{margin-top:5px}

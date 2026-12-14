@@ -97,9 +97,19 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
             // The most common pin is far away. Two advisors still share an exact office.
             const pin=(id,lat)=>[-84,lat,0,0,0,"30309",id,"Fixture"];
             return json({cities:["Atlanta"],addrs:["100 Peachtree Street"],firms:[["Firm"]],
-              pins:[pin(advisor[0],33.8),pin(prospect[0],33.8),pin("11",34),pin("12",34),pin("13",34)]});
+              pins:[pin(advisor[0],33.8),pin(prospect[0],33.8),pin("11",34),pin("12",34),pin("13",34),pin("7770001",34)]});
           }
           case "/data/tile_index.json": return json({ columns, cells: ["seattle", "denver"] });
+          case "/data/advisor_search.json": return json({prefix:2,crdPrefix:3,split:["qu"],shards:["qui","fa"],
+            crdShards:["777"],firms:["National Firm"],cities:["Atlanta"]});
+          case "/data/field_directory.json":return json({"7770002":{tier:"confirmed",source:"CRM",phone:"+14045550123",email:"test@example.com"}});
+          case "/data/search/qui.json":
+          case "/data/search/crd/777.json":
+            return json({rows:[["7770002","Lee Quill",0,"GA",0,"GA","Lee Quill",""],["7770001","Robin Quill",0,"GA",0,"GA","Robin Quill","rob"]]});
+          case "/data/search/fa.json":
+            return json({rows:[[remote[0],remote[1],0,"WA",0,"WA","",""]]});
+          case "/data/forbes.json":return json({advisors:{"7770001":[]},latestYear:{"7770001":2026}});
+          case "/data/barrons.json":return json({advisors:{}});
           case "/data/name_index.json": return json({
             columns: ["name", "crd", "cell", "city", "state", "alt"], shards: ["fa","al"], split: [],
           });
@@ -678,9 +688,26 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
 
       const search = page.locator("#q");
       await page.evaluate(crd => Dial.state.dnc.set(crd, { by: "fixture" }), blocked[0]);
+      await search.fill("lee quill");
+      const unplaced=page.locator("#list > li").filter({hasText:"Lee Quill"});
+      await unplaced.locator("[data-call]").waitFor();
+      await unplaced.locator("[data-mail]").waitFor();
+      await search.fill("rob quill");
+      const extra=page.locator("#list > li").filter({hasText:"Robin Quill"});
+      await extra.getByText("National Firm").waitFor();
+      await extra.locator(".badge.rank").waitFor();
+      assert.equal(await extra.locator(".acts:visible").count(),0);
+      await extra.locator(".who").tap();
+      await extra.getByText(/No phone or email available/).waitFor();
+      await extra.getByRole("link",{name:/Directions to 100 Peachtree Street/i}).waitFor();
+      assert(await page.evaluate(async()=>{
+        const row=await resolveFieldRow({crd:"7770001",name:"Robin Quill"});
+        return row?.directoryOnly && !snapshotOf(row).emailConfirmed && !snapshotOf(row).phone;
+      }));
       await search.fill("faraway");
       const remoteRow = page.locator("#list > li").filter({ hasText: remote[1] });
       await remoteRow.getByRole("link", { name: "Call " + remote[1] }).waitFor();
+      assert.equal(await remoteRow.count(),1,"a directory hit and Field tile share one advisor");
       await remoteRow.getByRole("link", { name: "Email " + remote[1] }).waitFor();
       const blockedRow = page.locator("#list > li").filter({ hasText: blocked[1] });
       await blockedRow.locator(".blocked").waitFor();

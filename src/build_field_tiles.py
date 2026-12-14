@@ -220,6 +220,18 @@ def canonical_asset_amounts(payload):
         result[str(crd)] = sum(own_totals.get(str(i), totals[i]) for i in set(indices))
     return result
 
+def directory_contacts(advisors, indexed, placed):
+    """Return only the Field contact columns for indexed people without a tile."""
+    columns = dict(title="ti", phone="w", phone_pretty="wd", phone_kind="wk",
+                   mobile="c", email="e", source="src", tier="t", owner="o",
+                   team="tn", team_key="pk", sal="sal", linkedin="li")
+    return {
+        crd: {field: c[key] for field, key in columns.items() if c.get(key)}
+        for crd, c in advisors.items()
+        if crd in indexed and crd not in placed and c.get("t") in {"confirmed", "high"}
+    }
+
+
 def main() -> None:
     contacts = json.loads((WEB / "contacts.json").read_text(encoding="utf-8"))
     advisors = contacts["advisors"]
@@ -330,6 +342,9 @@ def main() -> None:
                         encoding="utf-8")
         sizes.append((len(rows), path.stat().st_size))
 
+    write_json_gz(WEB / "field_directory.json",
+                  directory_contacts(advisors, index_names, set(pos["advisor_crd"])),
+                  separators=(",", ":"))
     counts = sorted(n for n, _ in sizes)
     total = sum(b for _, b in sizes)
     n = len(counts)

@@ -111,10 +111,14 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.locator("#geoKind").selectOption("all");
  await waitFor(()=>page.evaluate(()=>document.querySelector("#advancedCount").textContent===""));
  assert.equal(await page.locator("#selectsOnly").isChecked(),true);
- const interaction=(key,index=0)=>page.locator('#geoControls [data-interaction="'+key+'"] select').nth(index);
- await interaction("meeting").selectOption("none");
- await interaction("meeting",1).selectOption("365");
- await interaction("reply").selectOption("within");
+ const interaction=key=>page.locator('#geoControls [data-interaction="'+key+'"] select');
+ assert(await page.evaluate(()=>{
+   const boxes=["geo-meeting","geo-reply","lastEmailed","lastCalled"].map(id=>document.getElementById(id).getBoundingClientRect());
+   return boxes.every(b=>b.width>0 && b.left===boxes[0].left && b.width===boxes[0].width);
+ }));
+ assert.doesNotMatch(await page.innerText("#geoControls"),/Meetings and replies are yours/);
+ await interaction("meeting").selectOption("none-365");
+ await interaction("reply").selectOption("within-90");
  await waitFor(()=>page.evaluate(()=>mapOutreach?.checks?.length===2));
  assert(await page.evaluate(async()=>{
    const definition=captureAudienceDefinition();
@@ -357,6 +361,14 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  console.log("NY team, building, preview, deduplicated directory totals, Back and filtered list scope verified");
  }
  assert.deepEqual(errors,[]);
+ assert(await page.evaluate(()=>{
+   const fixture=document.createElement("div");
+   fixture.style.width="316px";
+   fixture.innerHTML='<p class="dial-mail"><a class="contact-mailto">long.email.address.for.testing@example.test</a></p><p class="dial-hist"></p><div class="dial-acts"><button>Call</button></div>';
+   document.body.append(fixture);
+   const gap=fixture.querySelector("button").getBoundingClientRect().top-fixture.querySelector("a").getBoundingClientRect().bottom;
+   fixture.remove();return gap>=8;
+ }));
  console.log("Desktop summary, color modes, lists, timeline and call form verified");
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

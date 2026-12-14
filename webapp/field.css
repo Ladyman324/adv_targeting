@@ -1459,3 +1459,5 @@ body:not([data-field-section="advisors"]):is([data-field-section="lists"],[data-
 .field-activity-rules select:disabled{opacity:.55}
 .field-activity-rules small{display:block;margin:4px 0;line-height:1.4}
 .field-office + .field-inline-building{min-height:44px}
+
+.advisor-rows .acts[hidden]{display:none}
