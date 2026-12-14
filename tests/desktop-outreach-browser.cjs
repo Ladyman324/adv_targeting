@@ -22,6 +22,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
    {id:"rep@eicatlanta.com",name:"Example Rep"},{id:"owner@eicatlanta.com",name:"External Rep"},
    {id:"desk@eicatlanta.com",name:"Sales Desk",aliases:["Desk User"]}]}:
  u.searchParams.has("delegated")?{owners:[{id:"owner-id",email:"owner@eicatlanta.com"}]}:
+ u.searchParams.has("field_history")?{events:[
+   {kind:"call",name:"Test advisor",at:now,label:"Connected",note:"Call note"},
+   {kind:"meeting",name:"Test advisor",at:now,note:"Meeting note"},
+   {kind:"email",name:"Test batch",at:now,batchId:"sample",status:"paused",sent:3,recipients:10}
+ ]}:
  u.searchParams.has("relationships")?{connected:[[key,now]],meetings:[]}:
  u.searchParams.has("timeline")?{rows:[{kind:"call",at:now,id:"abc",label:"Call · Voicemail",by:"Matt Keeter",source:"Map",note:"Example message"}],last:now}:
  {entries:[[key,now]],replyEntries:[],events:[],items:[],settings:{},lists:[],audiences:[]};
@@ -33,12 +38,55 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.goto("https://fixture.test/",{waitUntil:'domcontentloaded'});
  await page.waitForSelector("#geoKind",{state:"attached"});
  await page.waitForTimeout(1300);
+ assert.equal(await page.locator("#selectsOnly").isChecked(),true);
+ assert.equal(await page.locator("#advancedCount").textContent(),"");
+ assert.equal(await page.locator('[data-clear-filter="selects"]').count(),1);
  await page.evaluate(async()=>{
    document.querySelector("#filterPane").open=true;
    document.querySelector("#geoControls").closest("details").open=true;
    await switchScope("GA");
  });
  await page.waitForTimeout(1100);
+ if(await page.locator('[data-training-video="dismiss"]').isVisible())await page.locator('[data-training-video="dismiss"]').click();
+ assert.equal(await page.isVisible("#resetAll"),false);
+ for(const width of [1366,1024,1440]){
+   await page.setViewportSize({width,height:900});
+   const layout=await page.evaluate(()=>{
+     const bounds=s=>document.querySelector(s).getBoundingClientRect();
+     const map=bounds("#map"),stats=bounds("#statsBar");
+     return [map.top,stats.left>=map.left,stats.right<bounds(".nav-end").left,Math.abs(map.left+map.right-stats.left-stats.right)];
+   });
+   assert.deepEqual(layout.slice(0,3),[58,true,true]);
+   if(width>1200)assert(layout[3]<2);
+ }
+ await page.click("#activityHistory");
+ await page.click('#activityDrawer [data-kind="email"]');
+ assert.match(await page.innerText(".activity-stream"),/Partially sent.*Paused/);
+ assert.equal(await page.locator(".activity-stream details").count(),0);
+ await page.click('#activityDrawer [data-kind="meeting"]');
+ assert.match(await page.innerText(".activity-stream"),/Meeting note/);
+ await page.keyboard.press("Escape");
+ await page.click("#filterPane > summary");
+ await page.click('#quickFilters [data-quick="crm"]');
+ assert(await page.evaluate(()=>quickAct && ALL.every(f=>!passesFilters(f.properties)||linkedToAct(f.properties.id))));
+ await page.click('#quickFilters [data-quick="crm"]');
+ await page.click('#quickFilters [data-quick="direct"]');
+ assert(await page.evaluate(()=>quickDirect && dynamicAudienceIssue().includes("static")));
+ await page.click('#quickFilters [data-quick="direct"]');
+ await page.click("#firms .frow");
+ await page.click("#filterPane > summary");
+ await page.click('[data-filter-count="firm"] >> ..');
+ assert.equal(await page.locator("#firmChoices input:checked").count(),1);
+ await page.click("#firmMode button:last-child");
+ assert(await page.evaluate(()=>!selectedFirms.length && excludedFirms.size===1));
+ await page.click("#resetFirms");
+ await page.click('[data-filter-count="firm"] >> ..');
+ console.log("Header, combined history, quick filters and firm selection verified");
+ await page.locator("#geoKind").selectOption("both");
+ await waitFor(()=>page.evaluate(()=>document.querySelector("#advancedCount").textContent===" (1)"));
+ await page.locator("#geoKind").selectOption("all");
+ await waitFor(()=>page.evaluate(()=>document.querySelector("#advancedCount").textContent===""));
+ assert.equal(await page.locator("#selectsOnly").isChecked(),true);
  await page.locator("#geoDays").selectOption("365");
  await page.locator("#geoKind").selectOption("both");
  await waitFor(()=>page.evaluate(()=>mapOutreach?.kind==="both"));
@@ -169,6 +217,20 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  console.log("Advisor details, copy, queue, flags and activity selection verified");
  await page.locator("[data-open-team]").first().click();
  assert.equal(await page.locator(".rrow").count(),12);
+ const checkProfileAction=async()=>{
+   const button=page.locator(".desk-preview .roster-open");
+   assert.equal(await button.innerText(),"Open advisor ›");
+   assert.ok(await button.evaluate(btn=>{
+     const head=btn.parentElement, marks=head.querySelector(".roster-marks");
+     const action=btn.getBoundingClientRect(), area=head.getBoundingClientRect();
+     return Math.abs(area.right-action.right)<1 && Math.abs(area.top-action.top)<1 &&
+       marks.getBoundingClientRect().right<=action.left && marks.scrollWidth<=marks.clientWidth+1;
+   }));
+ };
+ const teamRow=page.locator(".roster-name").filter({hasText:"Tolman"}).first();
+ await teamRow.click();
+ await checkProfileAction();
+ await teamRow.click();
  await page.evaluate(()=>{
    const s=Dial.state;
    s.lists=[{id:"queue",name:"Existing queue",count:6},{id:"target",name:"Office prospects",count:0}];
@@ -215,6 +277,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.locator("[data-roster-search]").fill("Tolman");
  assert.equal(await page.locator(".rrow").count(),1);
  await page.locator(".roster-name").first().click();
+ await checkProfileAction();
  await page.locator("[data-open-profile]").click();
  await page.evaluate(()=>goBackDetails());
  assert.equal(await page.locator("[data-roster-search]").inputValue(),"Tolman");

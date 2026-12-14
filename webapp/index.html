@@ -30,9 +30,9 @@
   <link rel="stylesheet" href="vendor/leaflet.css">
   <link rel="stylesheet" href="vendor/MarkerCluster.css">
   <link rel="stylesheet" href="vendor/MarkerCluster.Default.css">
-  <link rel="stylesheet" href="style.css?v=f6fbdfc201">
-  <link rel="stylesheet" href="contact-activity.css?v=f6fbdfc201">
-  <link rel="stylesheet" href="email.css?v=f6fbdfc201">
+  <link rel="stylesheet" href="style.css?v=4d5da559d8">
+  <link rel="stylesheet" href="contact-activity.css?v=4d5da559d8">
+  <link rel="stylesheet" href="email.css?v=4d5da559d8">
 </head>
 <body>
   <svg class="action-icon-library" width="0" height="0" aria-hidden="true" focusable="false">
@@ -55,33 +55,20 @@
     </symbol>
   </svg>
   <div id="app">
+    <div id="desktopNav">
+      <div class="nav-start">
+        <h1>Advisor Map</h1>
+        <button id="listsBtn" type="button" aria-controls="listsWorkspacePanel" aria-expanded="false" title="Lists"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h1m-1 7h1m-1 7h1M9 5h12M9 12h12M9 19h12"/></svg><span>Lists</span></button>
+        <button id="activityHistory" type="button" title="History" aria-label="History"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2"/></svg><span>History</span></button>
+        <button id="workQueueBtn" type="button" title="Notifications" aria-label="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3ZM10 21q2 2 4 0"/></svg></button>
+      </div>
+      <div class="nav-end">
+        <a id="fieldLink" href="field.html" title="Field view" aria-label="Field view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M11 18h2"/></svg><span>Field view</span></a>
+        <button id="settingsBtn" type="button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1zM15.5 12a3.5 3.5 0 1 0-7 0 3.5 3.5 0 0 0 7 0"/></svg></button>
+      </div>
+    </div>
     <aside id="panel">
       <header>
-        <div class="title-row">
-          <h1>Advisor Map</h1>
-          <!-- Phone widths only. Someone with a bookmark to this page lands on
-               the wrong tool for the device, and today that fails silently --
-               the map technically works, it is just the slowest way to answer
-               "who is near me". CSS hides it above the breakpoint. -->
-          <a id="fieldLink" href="field.html"
-             title="Switch to the field view — built for a phone">&#9788; Field view</a>
-          <span id="scopeNote" class="info-wrap">
-            <button type="button" class="info-button" aria-label="About the national view">i</button>
-            <span class="info-popover" role="tooltip">National view counts advisor placements per building; one advisor filed at several offices is counted at each. Pick a state or territory for distinct-advisor detail.</span>
-          </span>
-          <!-- Beside Settings rather than inside a panel: this is what a rep
-               should look at first thing, and a queue nobody can find is a
-               queue nobody works. -->
-          <button id="workQueueBtn" type="button" class="settings-btn"
-                  title="Needs attention — follow-ups and email issues"
-                  aria-label="Needs attention">&#9873;</button>
-          <button id="listsBtn" type="button" class="settings-btn lists-header-btn"
-                  aria-controls="listsWorkspacePanel" aria-expanded="false">Lists</button>
-          <button type="button" class="settings-btn lists-header-btn" data-email="history"
-                  title="Email history" aria-label="Email history">Email history</button>
-          <button id="settingsBtn" type="button" class="settings-btn"
-                  title="Settings" aria-label="Settings">&#9881;</button>
-        </div>
         <div class="loc global-search-wrap">
           <input id="globalSearch" type="search" placeholder="Advisor, firm, CRD, city, ZIP, or state…" autocomplete="off" aria-label="Search advisors, ACT! contacts, firms, and locations">
           <div id="globalResults" class="global-results" hidden>
@@ -90,9 +77,13 @@
             <div id="actSearchResults" class="result-section act-search-results" hidden></div>
           </div>
         </div>
-        <select id="scope" aria-label="Area">
+        <div class="area-choice"><select id="scope" aria-label="Area">
           <option value="US">United States</option>
         </select>
+          <span id="scopeNote" class="info-wrap">
+            <button type="button" class="info-button" aria-label="About the national view">i</button>
+            <span class="info-popover" role="tooltip">National view counts advisor placements per building; one advisor filed at several offices is counted at each. Pick a state or territory for distinct-advisor detail.</span>
+          </span></div>
         <div class="scope-filters">
         <label class="switch scope-filter">
           <input type="checkbox" id="continentalOnly" checked>
@@ -107,10 +98,16 @@
         </div>
         <div id="filterState" class="filter-state">
           <div class="filter-head">
-            <span class="label">Active filters</span>
+            <span class="label">Filters</span>
             <span class="filter-head-actions">
-              <button id="resetAll" class="mini" hidden>Clear all</button>
+              <button id="resetAll" class="mini" hidden>Clear</button>
             </span>
+          </div>
+          <div id="quickFilters" class="seg" role="group" aria-label="Quick advisor filters">
+            <button data-quick="crm" title="Linked ACT! contacts">In ACT!</button>
+            <button data-quick="direct" title="Direct lines or extensions">Direct</button>
+            <button data-quick="book">EIC Assets</button>
+            <button data-quick="rank">Ranked</button>
           </div>
           <div id="activeFilters" class="active-filters"><span class="hint">None</span></div>
         </div>
@@ -121,7 +118,7 @@
       </header>
 
       <details class="advanced-panel" id="filterPane">
-        <summary>Advanced filters<span id="advancedCount"></span></summary>
+        <summary>All filters<span id="advancedCount"></span></summary>
         <div class="filter-row">
           <span class="label">Firm AUM</span>
           <button id="clearTargeting" class="mini" hidden>clear</button>
@@ -264,10 +261,11 @@
         <div class="block-head">
           <span class="label">Firms in view</span>
           <div class="firm-head-actions">
-            <div id="firmSort" class="seg mini-seg">
+            <div id="firmSort" hidden>
               <button data-sort="advisors" aria-pressed="true">Advisors</button>
               <button data-sort="relevant" aria-pressed="false" title="Equities plus Funds/ETFs">Relevant AUM</button>
             </div>
+            <select id="firmOrder" aria-label="Sort firms"><option value="advisors">Advisors</option><option value="relevant">Relevant AUM</option><option value="assets">EIC assets</option><option value="name">Name</option></select>
             <button id="clearFirms" class="mini" hidden>clear</button>
             <button id="toggleFirms" class="mini" aria-expanded="true">hide</button>
           </div>
@@ -313,13 +311,13 @@
           </div>
           <div class="stats-strategies" role="group" aria-label="EIC strategy assets">
             <div class="stat stat-eic info-wrap" tabindex="0">
-              <span class="stat-label">All-Cap<em id="eicScope" class="stat-scope" title="United States" hidden></em></span>
+              <span class="stat-label" title="All-Cap Value">ACV<em id="eicScope" class="stat-scope" title="United States" hidden></em></span>
               <strong id="eicAcv">&mdash;</strong>
               <span id="eicAssetsHelp" class="info-popover" role="tooltip"></span>
             </div>
-            <div class="stat stat-eic"><span class="stat-label">Large-Cap</span><strong id="eicLcv">&mdash;</strong></div>
+            <div class="stat stat-eic"><span class="stat-label" title="Large-Cap Value">LCV</span><strong id="eicLcv">&mdash;</strong></div>
             <div class="stat stat-eic"><span class="stat-label">EICIX</span><strong id="eicMf">&mdash;</strong></div>
-            <div class="stat stat-eic"><span class="stat-label">Mid-Cap</span><strong id="eicMidcap">&mdash;</strong></div>
+            <div class="stat stat-eic"><span class="stat-label" title="Mid-Cap / unallocated">MCV</span><strong id="eicMidcap">&mdash;</strong></div>
           </div>
         </div>
       </div>
@@ -361,14 +359,14 @@
   <script src="vendor/leaflet-heat.js"></script>
   <!-- Shared with the field view: one definition of what a call outcome is,
        one queue, one do-not-call list. Loaded before app.js, which uses it. -->
-  <script src="dial.js?v=f6fbdfc201"></script>
-  <script src="training.js?v=f6fbdfc201"></script>
-  <script src="list_import.js?v=f6fbdfc201"></script>
-  <script src="asset-product-filters.js?v=f6fbdfc201"></script>
-  <script src="office-index.js?v=f6fbdfc201"></script>
-<script src="contact-activity.js?v=f6fbdfc201"></script>
-  <script src="act-addresses.js?v=f6fbdfc201"></script>
-  <script src="app.js?v=f6fbdfc201"></script>
-  <script src="email.js?v=f6fbdfc201"></script>
+  <script src="dial.js?v=4d5da559d8"></script>
+  <script src="training.js?v=4d5da559d8"></script>
+  <script src="list_import.js?v=4d5da559d8"></script>
+  <script src="asset-product-filters.js?v=4d5da559d8"></script>
+  <script src="office-index.js?v=4d5da559d8"></script>
+<script src="contact-activity.js?v=4d5da559d8"></script>
+  <script src="act-addresses.js?v=4d5da559d8"></script>
+  <script src="app.js?v=4d5da559d8"></script>
+  <script src="email.js?v=4d5da559d8"></script>
 </body>
 </html>

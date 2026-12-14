@@ -2149,6 +2149,11 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .firm-overview .roster-row-actions{grid-template-columns:28px 28px;gap:5px}
 .firm-overview .roster-name{white-space:normal;overflow-wrap:anywhere}
 .firm-overview .roster-marks{flex-wrap:wrap;gap:6px}
+.firm-overview .roster-preview-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:6px}
+.firm-overview .roster-preview-head .roster-marks{flex:1;min-width:0;min-height:30px;align-content:center}
+.firm-overview .roster-open{flex:none;margin-left:auto;min-height:30px;padding:0 2px;border:0;background:transparent;color:var(--accent);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
+.firm-overview .roster-open:hover{text-decoration:underline}
+.firm-overview .roster-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 [data-pager]:not([hidden]){display:flex;justify-content:space-between;align-items:center;padding:10px 0;color:var(--muted);font-size:12px}
 [data-pager] button:disabled{opacity:.5;cursor:default}
 .member-filters summary{color:var(--muted);cursor:pointer;font-size:12px;padding:4px 0}
@@ -2385,3 +2390,129 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .map-settings [data-delegates] .set-actions{flex-wrap:wrap;margin-top:10px;gap:8px}
 .map-settings [data-delegates] button:disabled{opacity:.55;cursor:default}
 .managing-lists{display:block;margin:5px 0;color:var(--accent);font:12px system-ui;overflow-wrap:anywhere}
+
+/* Desktop navigation and map summary share a fixed-height row. */
+:root{--desk-bar:58px;--panel-w:364px}
+#app{box-sizing:border-box;padding-top:var(--desk-bar)}
+#desktopNav{position:absolute;inset:0 0 auto;height:var(--desk-bar);display:flex;align-items:center;justify-content:space-between;background:var(--panel);border-bottom:1px solid var(--hair);z-index:1249}
+#desktopNav>div{display:flex;align-items:center;height:100%;gap:2px}
+#desktopNav .nav-start{box-sizing:border-box;width:var(--panel-w);padding:0 14px;border-right:1px solid var(--hair)}
+#desktopNav h1{font-size:16px;margin:0 auto 0 0;white-space:nowrap}
+#desktopNav .nav-end{padding:0 12px}
+#desktopNav :is(button,#fieldLink){display:inline-flex;align-items:center;gap:6px;padding:0 8px;min-width:32px;height:36px;border:none;border-radius:7px;color:var(--ink);font:inherit;font-size:13px;font-weight:500;text-decoration:none;background:none;cursor:pointer}
+#desktopNav :is(button,#fieldLink):is(:hover,:focus-visible,[aria-expanded=true]){background:var(--panel-2);color:var(--accent)}
+#desktopNav svg,#activityDrawer svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+@media(min-width:761px){
+  #map,#panel{height:calc(100dvh - var(--desk-bar))}
+  #app #statsBar{top:0;left:var(--panel-w);right:0;max-width:none;height:var(--desk-bar);align-items:center;display:flex;gap:0;box-shadow:none;border:0;border-radius:0;background:transparent;padding:0;backdrop-filter:none}
+  #statsBar .stats-toolbar{display:flex;align-items:center;gap:18px}
+  #statsBar .stat{flex-direction:column;align-items:center;gap:4px}
+  #statsBar .stat-actions button{height:34px;padding-inline:10px}
+  #statsBar .stats-assets,#statsBar .stats-strategies{gap:16px;flex-wrap:nowrap}
+  #statsBar .stats-assets{padding-left:18px;border-left:1px solid var(--hair)}
+  #statsBar .stats-status:not([hidden]){position:absolute;top:100%;left:0;right:0;padding:6px 12px;border-radius:6px;background:var(--panel)}
+  #statsBar .stat-eic .stat-label{color:var(--accent)}
+  #statsBar .info-popover{top:calc(100% + 8px);bottom:auto}
+  #app .scope-loading{top:calc(var(--desk-bar) + 10px)}
+}
+@media(max-width:1330px){#fieldLink span{display:none}}
+@media(min-width:761px) and (max-width:1210px){
+  #statsBar .stats-toolbar,#statsBar .stats-assets,#statsBar .stats-primary,#statsBar .stats-strategies{gap:9px}
+  #statsBar .stats-assets,#statsBar .stats-strategies{padding-left:10px}
+  #statsBar .stat-actions button{padding-inline:6px}
+  #desktopNav .nav-end{padding:0 5px}
+  #app #statsBar{right:clamp(0px,1100px - 100vw,96px)}
+}
+@media(min-width:761px) and (max-width:1010px){
+  :root{--desk-bar:92px}
+  #desktopNav>div{height:43px;align-self:flex-start}
+  #app #statsBar{height:48px;top:43px;inset-inline:0}
+}
+@media(max-width:760px){
+  :root{--desk-bar:48px}
+  #desktopNav .nav-start{width:auto;flex:1;padding:0 5px}
+  #desktopNav .nav-end{padding:0 3px}
+  #desktopNav button span{display:none}
+  #desktopNav :is(button,#fieldLink){padding:0 5px}
+  #desktopNav h1{font-size:14px}
+}
+.area-choice{display:flex;align-items:center;gap:6px}
+.area-choice #scope{min-width:0;flex:1}
+#panel header{padding:14px 16px 10px}
+#panel .block{padding:12px 16px;gap:10px}
+#panel .block.grow{min-height:268px}
+#panel .label{letter-spacing:0;text-transform:none;font-size:13px;color:var(--ink)}
+#panel .scope-filters{flex-wrap:wrap}
+#quickFilters{display:flex;margin-top:7px;width:100%}
+#quickFilters button{flex:1;font-size:12px;padding:8px 0;white-space:nowrap}
+#quickFilters button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--panel));box-shadow:inset 0 -2px var(--accent)}
+#quickFilters[hidden],#activeFilters[hidden],#activeFilters button[hidden],#firmSort[hidden]{display:none}
+#activeFilters:not([hidden]){margin-top:7px}
+#filterPane{padding:10px 16px}
+#filterPane>summary{font-size:13px}
+#filterPane>summary:after{content:"›";font-size:16px}
+#filterPane[open]>summary:after{content:"⌄"}
+#filterPane .filter-group>summary{padding:10px 0;font-size:13px}
+#filterPane .filter-row{flex-wrap:wrap;gap:6px}
+#filterPane .filter-group[open]{padding-bottom:12px}
+#filterPane .filter-select,#filterPane .seg{max-width:100%;min-width:0}
+#filterPane .product-seg button{padding-inline:4px}
+#firmMode{display:flex;margin-bottom:8px}
+#firmMode button{flex:1}
+#firmChoices{max-height:180px;overflow:auto;font-size:12px;margin:6px 0}
+#firmChoices label{display:flex;gap:6px;align-items:center;padding:5px 0;cursor:pointer;overflow-wrap:anywhere}
+#firmChoices input{accent-color:var(--accent)}
+#savedRules{display:grid;justify-items:start;gap:8px;font-size:12px;margin-bottom:10px}
+#firmLookup,#firmOrder,#activityDrawer :is(select,input[type=search]){font:inherit;font-size:13px;background:var(--panel-2);color:var(--ink);border:1px solid var(--hair);border-radius:8px;padding:8px}
+#firmLookup,#activityDrawer input[type=search]{width:100%;box-sizing:border-box}
+#firmOrder{padding:4px;font-size:12px;max-width:116px}
+#firmPanel .firm-head-actions{gap:6px}
+#firmPanel .block-head{flex-wrap:wrap}
+#firms .firm-line{display:flex;align-items:center;border-bottom:1px solid var(--hair);gap:5px}
+#firms .firm-line:has(details[open]){flex-wrap:wrap}
+#firms .firm-line .frow{flex:1;min-width:0;grid-template-columns:minmax(0,1fr) auto;padding:10px 6px;gap:4px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
+#firms .frow:not(.active):not(:hover){background:none}
+#firms .fn,#firms .fn+ b+small{text-align:left}
+#firms small{font-size:12px;color:var(--muted)}
+#firms summary{cursor:pointer;list-style:none;padding:8px;color:var(--muted)}
+#firms details[open]{display:flex}
+#firms details button{background:var(--panel-2);border:0;color:var(--accent);padding:6px;font-size:12px;cursor:pointer}
+
+#activityDrawer{box-sizing:border-box;position:fixed;inset:calc(var(--desk-bar) + 8px) 12px auto auto;margin:0;width:min(450px,95vw);max-height:calc(100dvh - var(--desk-bar) - 20px);border:1px solid var(--hair);border-radius:12px;background:var(--panel);color:var(--ink);padding:16px;box-shadow:var(--shadow);font:inherit}
+#activityDrawer[open]{display:flex;flex-direction:column;gap:10px}
+#activityDrawer::backdrop{background:#08111733}
+#activityDrawer :is(.history-heading,.history-range,.seg){display:flex;align-items:center;justify-content:space-between;gap:6px}
+#activityDrawer .seg{gap:0;flex:none}
+#activityDrawer .seg button{flex:1;padding:9px 0}
+#activityDrawer h2{margin:0 auto 0 0;font-size:18px}
+#activityDrawer .history-range,#activityDrawer [role=status]{color:var(--muted);font-size:12px}
+#activityDrawer [role=status]:empty{display:none}
+.activity-stream{overflow:auto;min-height:0}
+.activity-stream h3{font-size:11px;letter-spacing:.07em;color:var(--muted);text-transform:uppercase;margin:15px 0 0}
+.activity-stream :is(button,summary){box-sizing:border-box;width:100%;display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:start;background:none;color:inherit;text-align:left;font:inherit;font-size:13px;cursor:pointer;border:0;border-bottom:1px solid var(--hair);padding:13px 0}
+.activity-stream :is(button,summary):hover{background:var(--panel-2)}
+.activity-stream small,.activity-stream time{font-size:12px;color:var(--muted)}
+.activity-stream small{display:block;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.activity-stream details[open] small{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.activity-stream em{display:inline-block;font-style:normal;font-size:11px;padding:3px 6px;background:var(--panel-2);margin-top:6px;border-radius:6px}
+.activity-stream em,.activity-stream svg{color:var(--accent)}
+
+#resetAll[hidden],#firmPanel:not(.omit-mode) #endExclude,#filterPane .advisor-filter-head:has(#advisorFilterNote[hidden]){display:none}
+#filterPane .filter-group{margin:0;padding:0}
+#filterPane .filter-group>summary{display:flex;align-items:center;gap:6px;list-style:none;padding:13px 0}
+#filterPane .filter-group>summary::-webkit-details-marker{display:none}
+#filterPane .filter-group>summary:after{content:"›";margin-left:auto;color:var(--muted);font-size:16px}
+#filterPane .filter-group[open]>summary:after{transform:rotate(90deg);color:var(--accent)}
+#filterPane .filter-group[open]{padding-bottom:12px}
+#filterPane .filter-group>summary:hover{color:var(--accent)}
+#filterPane[open]>summary{padding-bottom:8px}
+#panel:has(#filterPane[open]) header{position:relative}
+#panel:has(#filterPane[open]) #firmPanel{display:none}
+#filterPane[open]{flex:1 0 auto}
+#panel:has(#filterPane[open]) #filterPane>summary{position:sticky;top:0;background:var(--panel);z-index:2;padding-block:10px}
+#firms .firm-line .frow{background:none}
+#firms .firm-line .frow.active{background:color-mix(in srgb,var(--accent) 12%,var(--panel));outline-color:var(--accent)}
+#firms .firm-line:hover{background:var(--panel-2)}
+#firms .firm-line details[open]{display:block}
+#firms .firm-line:has(details[open]) details{width:100%;display:flex;align-items:center}
+#activityDrawer em.attention{color:var(--m-fund,#f7ba69)}

@@ -183,10 +183,11 @@ const SELECTS_DEFAULT = true;
 let selectsOnly = SELECTS_DEFAULT;  // persists across scope changes
 let aumSel = new Set();              // empty = Any; otherwise union of AUM bands
 let firmSort = "advisors";
-try { if(localStorage.getItem("map.firmOrder")==="relevant")firmSort="relevant"; }catch{}          // firm-list order: advisors | relevant AUM
+try { const sort=localStorage.getItem("map.firmOrder"); if(["relevant","name","assets"].includes(sort))firmSort=sort; }catch{}          // firm-list order: advisors | relevant AUM
 let ownerOnly = false;              // Advanced: only firm owners and officers
 let rankedOnly = false;             // Advanced: only advisors on a published ranking
 let roleSel = new Set();            // Key Person / Research / Scheduler; union when multiple
+let quickAct=false, quickDirect=false;
 let contactableOnly = false;        // only advisors with an email or a phone on file
 let assetsOnly = false;             // only advisors in the canonical ACT account book
 const assetProducts = new Set();    // empty + assetsOnly = Any EIC; specific products match with OR
@@ -283,7 +284,7 @@ function listActContactPassesFilters(contact){
   const states = scope.startsWith("T:") ? TERRITORIES[scope.slice(2)] : [scope];
   const state = contact.primary?.state;
   const firm = NAT_FIRM_BY_CRD.get(contact.firmCrd);
-  return states?.includes(state)
+  return (!quickDirect || hasDirect(contact.contactKey)) && states?.includes(state)
     && (!selectedFirms.length || selectedFirms.includes(contact.firmCrd))
     && !excludedFirms.has(contact.firmCrd)
     && (!contactableOnly || contact.contactable || contact.phone || contact.emailApproved)
@@ -2858,6 +2859,7 @@ function captureAudienceDefinition(){
   }};
 }
 function dynamicAudienceIssue(){
+  if (quickAct || quickDirect) return "In ACT! and Direct require a static list. Clear them to save a dynamic list.";
   if (mapOutreach) return "Save these results as a static list, or clear the outreach window before saving a dynamic list.";
   if (scope === "US") return "Choose a state or sales territory to create a dynamic list.";
   if (lassoPolygon || mapListFilter) return "Clear the lasso or list filter to save these rules as a dynamic list.";
@@ -2901,6 +2903,7 @@ async function applyAudienceDefinition(audience){
   ownerOnly = !!f.ownerOnly; rankedOnly = !!f.rankedOnly;
   excludedFirms = new Set((f.excluded || []).map(String));
   setContinentalOnly(f.continentalOnly !== false, false);
+  quickAct=quickDirect=false;
   contactableOnly = !!f.contactableOnly; assetsOnly = needsAssets;
   refill(assetProducts, products);
   focusedAdvisorId = null; focusedAdvisorLabel = ""; clearLasso(false);
@@ -7340,6 +7343,7 @@ function applyScopeUI(){
     el.querySelectorAll("input,button,select").forEach(c => { c.disabled = national; });
   });
   if (national) {
+    quickAct=quickDirect=false;
     colorMode="standard";
     document.getElementById("mapColor").value=colorMode;
     paintColorLegend();
@@ -8092,7 +8096,12 @@ function passesTargeting(p){
   if (selectsOnly && p.sg !== 1) return false;   // 5.G(7): hires outside managers
   return passesRaum(p);                           // unknown RAUM drops out when bounded
 }
+function linkedToAct(id){
+  return !!(contactFor(id)?.aid || ActAddresses.isContactKey(id) || ActAddresses.current(id));
+}
+function hasDirect(id){return REACHES_PERSON_KINDS.has(contactFor(id)?.wk);}
 function passesBase(p, skipActivity=null){
+  if ((quickAct && !linkedToAct(p.id)) || (quickDirect && !hasDirect(p.id))) return false;
   if (mapOutreach && !matchesOutreach(mapOutreach,p.id)) return false;
   if (mapListFilter && !mapListFilter.ids.has(String(p.id))) return false;
   // Exclusion belongs HERE, not in passesFilters: the firm list, the KPI counts
@@ -8642,7 +8651,7 @@ function installMapControls(){
   function group(label,key,rows) {
     const box=document.createElement("details");
     box.className="filter-group";
-    box.open=key!=="sales";
+    box.open=key==="sales";
     box.innerHTML=`<summary>${label}<span data-filter-count="${key}"></span></summary>`;
     rows[0].before(box);
     box.append(...rows);
@@ -8650,7 +8659,8 @@ function installMapControls(){
   }
   const get=id=>document.getElementById(id);
   const row=id=>get(id).closest(".filter-row");
-  group("Firm size","firm",[row("clearTargeting"),get("aumBands")]);
+  const firmsGroup=group("Firms","firm",[row("clearTargeting"),get("aumBands")]);
+  setupDesktopFilters(firmsGroup);
   group("Advisors and rankings","people",[get("rankedOnly").closest(".filter-switch-grid"),row("regToggle"),row("joinedFirm")]);
   group("EIC relationships","relationship",[row("roleToggle"),row("assetProductToggle"),get("assetFilterStatus")]);
   const sales=group("Sales activity","sales",[row("lastEmailed"),row("lastCalled")]);
@@ -9108,6 +9118,7 @@ function refreshPanel(){
     firm: a.firm, crd: a.crd, advisors: a.ids.size, dual: a.dualIds.size,
     offices: a.offices.size, score: a.score,
     fit: a.fit, size: a.size, raum: a.raum,
+    book:firmSort==="assets" && ACT_ASSETS ? teamBook([...a.ids])?.total||0 : null,
     relevantAum: relevantAumForFirm(a.crd, a.ids.size),
   })));
   renderFirms(document.getElementById("search").value.toLowerCase());
@@ -9203,6 +9214,11 @@ function refreshPanelNational(){
 }
 
 function sortFirms(arr){
+  const order=document.getElementById("firmOrder");
+  order.querySelector('[value="assets"]').disabled=scope==="US"||!ACT_ASSETS;
+  order.value=firmSort==="assets" && (scope==="US"||!ACT_ASSETS)?"advisors":firmSort;
+  if (order.value==="name") return arr.sort((a,b)=>firmLabel(a.firm).localeCompare(firmLabel(b.firm)));
+  if (order.value==="assets") return arr.sort((a,b)=>b.book-a.book||b.advisors-a.advisors);
   if (firmSort === "relevant")
     return arr.sort((a, b) => (b.relevantAum ?? -1) - (a.relevantAum ?? -1)
                               || b.advisors - a.advisors || a.firm.localeCompare(b.firm));
@@ -9214,13 +9230,14 @@ function sortFirms(arr){
 let FIRMS = [];
 function renderFirms(q){
   const box = document.getElementById("firms");
-  const list = q ? FIRMS.filter(f => f.firm.toLowerCase().includes(q) || String(f.crd).includes(q)) : FIRMS;
-  const max = FIRMS.reduce((m, f) => Math.max(m, f.advisors), 1);
+  const list = q ? FIRMS.filter(f => firmLabel(f.firm).toLowerCase().includes(q) || f.firm.toLowerCase().includes(q) || String(f.crd).includes(q)) : FIRMS;
+  document.getElementById("firmPanel").querySelector(".block-head .label").textContent="Firms in view · "+list.length.toLocaleString();
   const limit = 250;
   const meta = document.getElementById("firmListMeta");
   meta.textContent = list.length > limit
     ? `Showing first ${limit.toLocaleString()} of ${list.length.toLocaleString()} matching firms`
     : `Showing all ${list.length.toLocaleString()} matching firm${list.length === 1 ? "" : "s"}`;
+  meta.hidden=list.length<=limit;
   box.innerHTML = "";
   if (!list.length){
     box.innerHTML = q ? '<p class="hint">No firms match this search. <button class="mini" type="button">Clear search</button></p>' :
@@ -9242,32 +9259,30 @@ function renderFirms(q){
     row.setAttribute("aria-pressed", String(on));
     const col = on ? firmColor[f.crd] : cssVar("--accent");
     if (on) row.style.setProperty("--firm-col", col);
-    const barTitle = `${f.advisors.toLocaleString()} ${scope === "US" ? "advisor placements" : "advisors"} in view. Largest firm in view has ${max.toLocaleString()}.`;
-    row.innerHTML = `
-      <span class="fn" title="${esc(f.firm)} · CRD ${esc(f.crd)} · ${scope === "US" ? `in ${f.reachStates} state${f.reachStates > 1 ? "s" : ""}` : `${f.offices} office${f.offices === 1 ? "" : "s"} in the current view`}">${on ? `<span class="swatch" style="background:${col}"></span>` : ""}${esc(f.firm)}</span>
-      <span class="fdetails" role="button" tabindex="0" data-firm-profile="${esc(f.crd)}">Details</span>
-      <span class="fmetrics"><span title="${barTitle}"><b class="mono">${f.advisors.toLocaleString()}</b> advisor${f.advisors === 1 ? "" : "s"}</span><span><b class="mono">${f.offices.toLocaleString()}</b> office${f.offices === 1 ? "" : "s"}</span><span title="Equities plus Funds/ETFs"><b>${f.relevantAum == null ? "—" : fmtMoney(f.relevantAum)}</b> relevant AUM</span><span class="fexclude" role="button" tabindex="0" data-exclude-firm="${esc(f.crd)}" title="Remove ${esc(f.firm)} from the map">Exclude</span></span>
-      <span class="fb" aria-hidden="true" title="${barTitle}">
-        <i style="width:${f.advisors / max * 100}%;background:${col}"></i></span>`;
-    row.addEventListener("click", e => {
-      if (e.target.closest("[data-firm-profile]")) return;
-      if (e.target.closest("[data-exclude-firm]")) return;   // exclude is not a selection
-      pickFirm(f.crd, e);
-    });
-    // the nested Details control cannot be a <button> inside a <button>, so it
-    // carries its own keyboard handling
-    row.querySelector(".fdetails").addEventListener("keydown", e => {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      e.preventDefault(); e.stopPropagation();
-      openFirmOverview(f.crd);
-    });
-    // same reason as Details: it cannot be a <button> inside a <button>
-    row.querySelector(".fexclude").addEventListener("keydown", e => {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      e.preventDefault(); e.stopPropagation();
-      excludeFirm(f.crd, f.firm);
-    });
-    box.appendChild(row);
+    const group=document.createElement("div");
+    group.className="firm-line";
+    const byAssets=document.getElementById("firmOrder").value==="assets";
+    const metric=byAssets?(money(f.book)||"—"):f.relevantAum==null?"—":fmtMoney(f.relevantAum);
+    row.title=f.firm+" · CRD "+f.crd;
+    row.innerHTML=`<span class="fn">${on?"✓ ":""}${esc(firmLabel(f.firm))}</span>
+      <b title="${scope==="US"?"Advisor placements":"Advisors"}">${f.advisors.toLocaleString()}</b>
+      <small>${f.offices.toLocaleString()} office${f.offices===1?"":"s"}</small>
+      <small title="${byAssets?"EIC assets":"Relevant AUM"}">${esc(metric)}${byAssets?" EIC":""}</small>`;
+    row.onclick=()=>{
+      if(document.getElementById("firmMode").dataset.omit==="true" && !selectedFirms.length)excludeFirm(f.crd,f.firm);
+      else pickFirm(f.crd,{ctrlKey:true});
+    };
+    group.append(row);
+    const more=document.createElement("details");
+    more.innerHTML=`<summary aria-label="Options for ${esc(f.firm)}">···</summary>
+      <div><button type="button" data-firm-profile="${esc(f.crd)}">Details</button>
+      <button type="button" data-exclude-firm="${esc(f.crd)}">Exclude</button></div>`;
+    more.ontoggle=()=>{if(more.open){
+      box.querySelectorAll("details[open]").forEach(d=>{if(d!==more)d.open=false;});
+      group.scrollIntoView({block:"nearest"});
+    }};
+    group.append(more);
+    box.append(group);
   });
 }
 
@@ -9351,7 +9366,7 @@ function activityFilterSignature(kind){
     kind === 'email' ? lastCalled : lastEmailed, emailScope, callScope,
     selectedFirms, selectsOnly, [...aumSel].sort(), [...roleSel].sort(), reg, joinedFirm,
     ownerOnly, rankedOnly, [...excludedFirms].sort(), continentalOnly,
-    contactableOnly, assetsOnly, [...assetProducts].sort(), SUPPORT.act, lassoPolygon,
+    contactableOnly, quickAct, quickDirect, assetsOnly, [...assetProducts].sort(), SUPPORT.act, lassoPolygon,
     CONTACTS_READY, SUPPORT.owner, SUPPORT.barrons, SUPPORT.forbes,
   ]);
 }
@@ -9666,6 +9681,11 @@ selectsBox.closest(".switch").classList.toggle("on", selectsOnly);
 syncTargetingUI();
 
 // ---- firm-list sort (advisors / relevant AUM) ----
+document.getElementById("firmOrder").onchange=e=>{
+  firmSort=e.target.value;
+  try{localStorage.setItem("map.firmOrder",firmSort);}catch{}
+  refreshPanel();
+};
 for(const b of document.querySelectorAll("#firmSort [data-sort]"))b.setAttribute("aria-pressed",String(b.dataset.sort===firmSort));
 document.getElementById("firmSort").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
@@ -9828,8 +9848,10 @@ function refreshActiveFilters(){
   syncActivityFilterUI();
   const items = [];
   const add = (label, key) => items.push({ label, key });
-  if (selectedFirms.length)
-    add(`${selectedFirms.length} selected firm${selectedFirms.length === 1 ? "" : "s"}`, "firms");
+  if (selectedFirms.length){
+    const id=selectedFirms[0],name=NAT_FIRM_BY_CRD.get(id)?.[0]||FIRMS.find(f=>f.crd===id)?.firm;
+    add(selectedFirms.length===1&&name ? firmLabel(name) : `${selectedFirms.length} selected firms`,"firms");
+  }
   if (focusedAdvisorId) add(`Focused on ${focusedAdvisorLabel}`, "advisor");
   if (lassoPolygon) add("Map lasso", "lasso");
   if (mapListFilter) add(scope === "US" ? `Map list: ${mapListFilter.name} (choose an area)`
@@ -9839,7 +9861,7 @@ function refreshActiveFilters(){
   if (mapSelectedIds.size) add(`${mapSelectedIds.size} selected for a list`, "list-selected");
   document.getElementById("clearMapList").hidden = !mapListFilter;
   const listsButton = document.getElementById("listsBtn");
-  listsButton.textContent = "Lists";
+  syncQuickFilters();
   listsButton.setAttribute("aria-label", listWorkspace ? `Lists for ${listWorkspace.owner.email}` : "Lists and saved audiences");
   if (raumActive())
     add(`Firm AUM ${[...aumSel].map(key => AUM_BANDS[key].label).join(", ")}`, "raum");
@@ -9861,6 +9883,8 @@ function refreshActiveFilters(){
       for (const f of ALL) if (passesFilters(f.properties)) ids.add(f.properties.id);
       return distinctCount=ids.size.toLocaleString();
     };
+    if (quickAct) add("In ACT!","crm");
+    if (quickDirect) add("Direct","direct");
     if (contactableOnly) add(`Email/phone · ${distinct()}`, "contactable");
     if (assetsOnly) add(`EIC assets: ${AssetProductFilters.label([...assetProducts])} (${distinct()})`, "assets");
     if (rankedOnly){
@@ -9872,19 +9896,22 @@ function refreshActiveFilters(){
   }
   if (excludedFirms.size)
     add(`${excludedFirms.size} firm${excludedFirms.size === 1 ? "" : "s"} excluded`, "excluded");
-  const tally={firm:aumSel.size,people:[rankedOnly,ownerOnly,contactableOnly,reg!=="all",joinedFirm].filter(Boolean).length,
+  const tally={firm:aumSel.size+selectedFirms.length+excludedFirms.size,people:[rankedOnly,ownerOnly,contactableOnly,reg!=="all",joinedFirm].filter(Boolean).length,
     relationship:roleSel.size+Number(assetsOnly),sales:[mapOutreach,lastCalled,lastEmailed].filter(Boolean).length};
   for (const node of document.querySelectorAll("[data-filter-count]")){
     const n=tally[node.dataset.filterCount]; node.textContent=n?" ("+n+")":"";
   }
-  const advanced=items.filter(i=>!["firms","advisor","lasso","list","list-selected","excluded"].includes(i.key)).length;
+  const visible=items.filter(i=>!["selects","crm","direct","ranked"].includes(i.key) && (i.key!=="assets"||assetProducts.size));
+  const advanced=visible.filter(i=>!["advisor","lasso","list","list-selected"].includes(i.key)).length;
   document.getElementById("advancedCount").textContent=advanced?" ("+advanced+")":"";
   const wrap = document.getElementById("activeFilters");
+  wrap.hidden=!visible.length;
   wrap.innerHTML = items.length
-    ? items.map(item => `<button class="filter-chip" data-clear-filter="${item.key}">${esc(item.label)}</button>`).join("")
+    ? items.map(item => `<button ${visible.includes(item)?"":"hidden"} class="filter-chip" data-clear-filter="${item.key}">${esc(item.label)}</button>`).join("")
     : `<span class="hint">None</span>`;
   document.getElementById("filterState").hidden = false;
-  document.getElementById("resetAll").hidden = !items.length;
+  document.getElementById("resetAll").hidden = !items.some(i=>i.key!=="selects");
+  updateFirmPicker();
 }
 
 function syncFilterButtons(){
@@ -9906,11 +9933,12 @@ function resetAllFilters(){
   emailScope = "me"; callScope = "me"; activityOptionCache.clear();
   ownerOnly = false;
   rankedOnly = false;
+  document.getElementById("firmMode").dataset.omit="false";
+  quickAct=quickDirect=false;
   contactableOnly = false; assetsOnly = false;
   assetProducts.clear();
   excludedFirms.clear();
-  resetTargeting(SELECTS_DEFAULT);
-  setContinentalOnly(OUTSIDE_CONTINENTAL.has(scope) ? false : true, false);
+  resetTargeting(selectsOnly);
   selectedFirms = []; firmColor = {}; document.getElementById("clearFirms").hidden = true;
   focusedAdvisorId = null; focusedAdvisorLabel = "";
   clearSearch();
@@ -9942,6 +9970,8 @@ document.getElementById("activeFilters").addEventListener("click", e => {
   if (key === "joinedFirm") joinedFirm = "";
   if (key === "owner") ownerOnly = false;
   if (key === "ranked") rankedOnly = false;
+  if (key === "crm") quickAct=false;
+  if (key === "direct") quickDirect=false;
   if (key === "contactable") contactableOnly = false;
   if (key === "assets"){ assetsOnly = false; assetProducts.clear(); }
   if (key === "excluded") excludedFirms.clear();
@@ -9960,7 +9990,7 @@ function joinLabels(labels){
 
 function captureAdvisorFilters(){
   return {
-    selectedFirms:[...selectedFirms], selectsOnly, mapOutreach,
+    selectedFirms:[...selectedFirms], selectsOnly, mapOutreach, quickAct, quickDirect,
     aum:[...aumSel], roles:[...roleSel], reg, lastEmailed, lastCalled, joinedFirm,
     emailScope, callScope, ownerOnly, rankedOnly, excluded:[...excludedFirms],
     contactableOnly, assetsOnly, assetProducts:[...assetProducts],
@@ -9988,6 +10018,7 @@ function restoreAdvisorFilters(saved){
   joinedFirm = saved.joinedFirm || "";
   ownerOnly = !!saved.ownerOnly;
   rankedOnly = !!saved.rankedOnly;
+  quickAct=!!saved.quickAct; quickDirect=!!saved.quickDirect;
   contactableOnly = !!saved.contactableOnly;
   refill(assetProducts, AssetProductFilters.normalize(saved.assetProducts));
   assetsOnly = !!saved.assetsOnly || assetProducts.size > 0;
@@ -10030,6 +10061,8 @@ function relaxFiltersForAdvisor(features, advisorName, announce=true){
   if (joinedFirm && !props.some(passesJoinedFirm)){ joinedFirm = ""; add("the joined-firm filter"); }
   if (ownerOnly && !props.some(passesOwner)){ ownerOnly = false; add("the owners-and-officers filter"); }
   if (rankedOnly && !props.some(passesRanked)){ rankedOnly = false; add("the ranked-advisor filter"); }
+  if (quickAct && !props.some(p=>linkedToAct(p.id))){quickAct=false;add("In ACT!");}
+  if (quickDirect && !props.some(p=>hasDirect(p.id))){quickDirect=false;add("Direct");}
   if (contactableOnly && !props.some(passesContactable)){ contactableOnly = false; add("the contact-data filter"); }
   if (assetsOnly && !props.some(passesHasAssets)){
     assetsOnly = false; assetProducts.clear(); add("the EIC-product filter");
@@ -10780,7 +10813,7 @@ function locationRosterSections(rows, sort, prioritize){
 function hasLocationFilters(location){
   return !!(selectedFirms.length || excludedFirms.size || lassoPolygon || mapListFilter
     || AUM_BOUNDS.length || selectsOnly || roleSel.size || reg !== "all" || ownerOnly
-    || mapOutreach || lastEmailed || lastCalled || joinedFirm || contactableOnly || assetsOnly || rankedOnly
+    || mapOutreach || lastEmailed || lastCalled || joinedFirm || contactableOnly || quickDirect || quickAct || assetsOnly || rankedOnly
     || (continentalOnly && location.feats.some(f => !passesContinental(f.properties))));
 }
 
@@ -11512,8 +11545,8 @@ function expandRosterRow(row,feature){
   row.after(preview);
   row.querySelector(".roster-name").setAttribute("aria-expanded","true");
   const action=feature.external ? `data-teammate="${esc(id)}" data-teammate-state="${esc(p._state)}"` : "data-open-profile";
-  mountMemberPreview(preview,id,p.n,`<button type="button" class="ask-btn" ${action}>Open advisor ›</button>`);
-  preview.prepend(row.querySelector(".roster-extra").content.cloneNode(true));
+  mountMemberPreview(preview,id,p.n,`<div class="roster-preview-head"><button type="button" class="roster-open" ${action}>Open advisor ›</button></div>`);
+  preview.querySelector(".roster-preview-head").prepend(row.querySelector(".roster-extra").content.cloneNode(true));
   const open=preview.querySelector("[data-open-profile]");
   if (open) open.onclick=()=>feature.actContact ? ActAddresses.contactDetails(feature.actContact) : openAdvisorPopup(feature,row);
 }
@@ -11768,6 +11801,11 @@ const EXCLUDED_NAMES = new Map();          // crd -> name, for the pill labels
 
 function excludeFirm(crd, name){
   crd = String(crd);
+  if(selectedFirms.includes(crd)){
+    selectedFirms=selectedFirms.filter(x=>x!==crd);
+    syncFirmColors();
+    document.getElementById("clearFirms").hidden=!selectedFirms.length;
+  }
   if (name) EXCLUDED_NAMES.set(crd, name);
   excludedFirms.add(crd);
   syncFilterButtons();
@@ -11800,7 +11838,7 @@ document.addEventListener("click", e => {
   const off = e.target.closest("[data-exclude-firm]");
   if (off){
     e.preventDefault(); e.stopPropagation();
-    const row = off.closest(".frow");
+    const row = off.closest(".firm-line")?.querySelector(".frow");
     excludeFirm(off.dataset.excludeFirm, row?.querySelector(".fn")?.textContent.trim());
     return;
   }
@@ -11810,3 +11848,176 @@ document.addEventListener("click", e => {
     excludedFirms.clear(); syncFilterButtons(); redraw();
   }
 });
+
+function firmLabel(name){
+  const clean=String(name||"").replace(/,?\s+(?:llc|incorporated|inc|corp|corporation|l\.l\.c)\.?$/i,"");
+  const brand={"morgan stanley smith barney":"Morgan Stanley","morgan stanley wealth management":"Morgan Stanley",
+    "merrill lynch, pierce, fenner & smith":"Merrill Lynch","ubs financial services":"UBS",
+    "raymond james & associates":"Raymond James","j.p. morgan securities":"J.P. Morgan",
+    "edward d. jones & co., l.p.":"Edward Jones","ameriprise financial services":"Ameriprise"};
+  return Object.hasOwn(brand,clean.toLowerCase())?brand[clean.toLowerCase()]:clean;
+}
+function setupDesktopFilters(group){
+  const get=id=>document.getElementById(id);
+  get("quickFilters").onclick=e=>{
+    const key=e.target.dataset.quick;
+    if(!key || scope==="US")return;
+    if(key==="rank")return get("rankedOnly").click();
+    if(key==="book"){
+      if(!assetsOnly)return get("assetProductToggle").querySelector('[data-product="any"]').click();
+      assetsOnly=false;assetProducts.clear();syncAssetsUI();
+    }
+    if(key==="direct")quickDirect=!quickDirect;
+    if(key==="crm")quickAct=!quickAct;
+    redraw();
+  };
+  const saved=document.createElement("details");
+  saved.className="filter-group";
+  saved.innerHTML='<summary>Saved filters</summary><div id="savedRules"></div><button class="mini" id="saveRules">Save current filters…</button>';
+  group.before(saved);
+  saved.ontoggle=async()=>{
+    if(!saved.open)return;
+    const slot=get("savedRules");
+    slot.textContent="Loading…";
+    try{
+      const rules=await loadDynamicAudiences();
+      slot.textContent=rules.length?"":"No saved filters yet.";
+      for(const rule of rules){
+        const b=document.createElement("button"); b.className="mini"; b.textContent=rule.name;
+        b.onclick=()=>openAudienceFromLink(rule.id);
+        slot.append(b);
+      }
+    }catch{slot.textContent="Saved filters unavailable. Reopen to retry.";}
+  };
+  get("saveRules").onclick=async()=>{
+    const reason=dynamicAudienceIssue();
+    if(reason || listWorkspace){showNotice(reason||"Switch to your own lists to save filters.");return;}
+    await openMapListAction();
+    const mode=get("mapListMode");
+    if(mode){mode.value="dynamic";mode.dispatchEvent(new Event("change",{bubbles:true}));saved.open=false;}
+  };
+  group.querySelector("summary").insertAdjacentHTML("afterend",`<div class="seg" id="firmMode"><button aria-pressed="true">Include selected</button><button aria-pressed="false">Exclude selected</button></div>
+    <input type="search" id="firmLookup" aria-label="Search firms" placeholder="Search firms or CRD">
+    <div id="firmChoices"></div><button class="mini" id="resetFirms">Clear firms</button>`);
+  group.ontoggle=updateFirmPicker;
+  get("firmPanel").querySelector(".block-head").insertAdjacentHTML("afterend",'<button class="mini" id="endExclude">Excluding firms · Return to include</button>');
+  get("endExclude").onclick=()=>{get("firmMode").dataset.omit="false";updateFirmPicker()};
+  get("firmLookup").oninput=updateFirmPicker;
+  get("firmMode").onclick=e=>{
+    if(!e.target.matches("button"))return;
+    const omit=e.target===get("firmMode").lastElementChild;
+    if(e.target.getAttribute("aria-pressed")==="true")return;
+    const ids=[...new Set([...selectedFirms,...excludedFirms])];
+    selectedFirms=omit?[]:ids; excludedFirms=new Set(omit?ids:[]);
+    get("firmMode").dataset.omit=String(omit);
+    syncFirmColors();get("clearFirms").hidden=!selectedFirms.length;syncFilterButtons();redraw();updateFirmPicker();
+  };
+  get("resetFirms").onclick=()=>{
+    get("firmMode").dataset.omit="false";
+    get("firmLookup").value="";selectedFirms=[];excludedFirms.clear();syncFirmColors();
+    get("clearFirms").hidden=true;syncFilterButtons();redraw();updateFirmPicker();
+  };
+}
+function updateFirmPicker(){
+  const mode=document.getElementById("firmMode");
+  if(!mode)return;
+  const omit=!selectedFirms.length && mode.dataset.omit==="true";
+  document.getElementById("firmPanel").classList.toggle("omit-mode",omit);
+  if(!mode.closest("details").open)return;
+  mode.dataset.omit=String(omit);
+  [...mode.children].forEach((b,i)=>b.setAttribute("aria-pressed",String(!!i===omit)));
+  const q=document.getElementById("firmLookup").value.trim().toLowerCase();
+  const host=document.getElementById("firmChoices");
+  const old=host.scrollTop;
+  const candidates=new Map([...selectedFirms,...excludedFirms].map(id=>[id,NAT_FIRM_BY_CRD.get(id)?.[0]||EXCLUDED_NAMES.get(id)||id]));
+  for(const f of FIRMS)candidates.set(f.crd,f.firm);
+  if(q)for(const [id,f] of NAT_FIRM_BY_CRD)if(id.includes(q)||f[0].toLowerCase().includes(q))candidates.set(id,f[0]);
+  const rows=[];
+  for(const [id,name] of candidates){
+    if(q && ![id,name,firmLabel(name)].join(" ").toLowerCase().includes(q))continue;
+    const checked=selectedFirms.includes(id)||excludedFirms.has(id);
+    rows.push(`<label title="${esc(name)} · CRD ${esc(id)}"><input type="checkbox" value="${esc(id)}" ${checked?"checked":""}>${esc(firmLabel(name))}${excludedFirms.has(id)?" (excluded)":""}</label>`);
+    if(rows.length===80)break;
+  }
+  host.innerHTML=rows.join("")||"No matching firms";host.scrollTop=old;
+  host.onchange=e=>{
+    const id=e.target.value;
+    if(excludedFirms.has(id))includeFirm(id);
+    else if(omit)excludeFirm(id,candidates.get(id));
+    else pickFirm(id,{ctrlKey:true});
+  };
+}
+function syncQuickFilters(){
+  const bar=document.getElementById("quickFilters");
+  bar.hidden=scope==="US";
+  const states={crm:quickAct,direct:quickDirect,rank:rankedOnly,book:assetsOnly};
+  for(const b of bar.children){
+    const k=b.dataset.quick;
+    b.disabled=scope==="US"||(k==="book"?SUPPORT.act!=="ready":k==="rank"?document.getElementById("rankedOnly").disabled:!CONTACTS_READY);
+    b.setAttribute("aria-pressed",String(states[k]));
+  }
+}
+
+/* Use the same personal activity feed as Field. Batch actions stay in EmailComposer. */
+document.getElementById("activityHistory").onclick=async event=>{
+  const opener=event.currentTarget, dialog=document.createElement("dialog");
+  dialog.id="activityDrawer";dialog.setAttribute("aria-labelledby","activityTitle");
+  dialog.innerHTML=`<div class="history-heading"><h2 id="activityTitle">History</h2>
+    <button class="mini" data-email="history">Manage email batches ›</button>
+    <button class="settings-btn" aria-label="Close history">×</button></div>
+    <input type="search" placeholder="Search history" aria-label="Search history">
+    <div class="seg" role="group" aria-label="Activity type"></div>
+    <div class="history-range"><select aria-label="Date range">${[7,30,60,90,180,365].map(n=>`<option value="${n}" ${n===30?"selected":""}>Last ${n} days</option>`).join("")}</select>
+    <label><input type="checkbox"> Show discarded</label></div>
+    <div role="status">Loading history…</div><div class="activity-stream"></div>`;
+  document.body.append(dialog);
+  const find=q=>dialog.querySelector(q), stream=find(".activity-stream"), status=find('[role="status"]');
+  dialog.onclose=()=>{dialog.remove();if(!document.querySelector("dialog[open],#emailBack:not([hidden])"))opener.focus()};
+  find(".settings-btn").onclick=()=>dialog.close();
+  dialog.onclick=e=>{if(e.target.closest("[data-email]"))dialog.close()};
+  dialog.showModal();
+  let data,kind="all";
+  try{
+    const r=await fetch("/api/log?field_history=1&batch_emails=1",{cache:"no-store"});
+    if(!r.ok)throw Error();
+    data=await r.json();
+    if(!Array.isArray(data.events))throw Error();
+  }catch{status.textContent="History unavailable. Close and reopen to retry.";return}
+  if(!dialog.open)return;
+  const entries=data.events.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+  const types={all:"All",call:"Calls",meeting:"Meetings",email:"Emails"};
+  function paint(){
+    const today=new Date();today.setHours(0,0,0,0);
+    const since=new Date(today),yesterday=new Date(today);
+    since.setDate(today.getDate()-Number(find("select").value)+1);
+    yesterday.setDate(today.getDate()-1);
+    const q=find('[type="search"]').value.trim().toLowerCase();
+    const rows=entries.filter(r=>new Date(r.at)>=since && types[r.kind] &&
+      (!r.discarded||Number(r.sent)||find('[type="checkbox"]').checked) &&
+      [r.name,r.note,r.label,r.status,r.sourceListName,types[r.kind]].join(" ").toLowerCase().includes(q));
+    find(".seg").innerHTML=Object.entries(types).map(([k,label])=>
+      `<button data-kind="${k}" aria-pressed="${k===kind}">${label} ${k==="all"?rows.length:rows.filter(r=>r.kind===k).length}</button>`).join("");
+    let last="";
+    stream.innerHTML=rows.filter(r=>kind==="all"||r.kind===kind).map(r=>{
+      const d=new Date(r.at),day=d>=today?"Today":d>=yesterday?"Yesterday":d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:d.getFullYear()!==today.getFullYear()?"numeric":undefined});
+      const heading=last===day?"":`<h3>${esc(day)}</h3>`;last=day;
+      const email=r.kind==="email",sent=Number(r.sent)||0,total=Number(r.recipients)||0;
+      const state=({editing:"In review",invalid:"Needs review",review:"In review",paused:"Paused",canceled:"Canceled",scheduled:"Scheduled",schedule_held:"On hold",completed:"Completed"})[r.status]||String(r.status||"").replace(/_/g," ");
+      const delivery=sent>0&&sent<total?"Partially sent":total>0&&sent>=total?"Fully sent":"";
+      const follow=r.followUp?.status;
+      const tag=email?[delivery,delivery&&r.status==="completed"?"":state,follow?("Follow-up "+follow.replace(/_/g," ")):""].filter(Boolean).join(" · "):
+        r.status==="needs-review"?"Needs attention":r.status==="pending"?"ACT! sync pending":"";
+      const type=email?"Email batch":r.kind==="meeting"?"Meeting":"Call";
+      const info=email?[r.sourceListName!==r.name?r.sourceListName:"",sent+"/"+total+" sent"].filter(Boolean).join(" · "):[r.label,r.note].filter(Boolean).join(" · ");
+      const icon=r.kind==="meeting"?'<path d="M3 5h18v16H3zM7 3v4M17 3v4M3 10h18"/>':`<use href="#icon-action-${email?"email":"call"}"/>`;
+      const line=`<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span><b>${esc(r.name||type)}</b>${r.name?" · "+type:""}<small>${esc(info)}</small>${tag?`<em class="${["paused","needs-review","schedule_held","partial_failure"].includes(r.status)?"attention":""}">${esc(tag)}</em>`:""}</span><time>${esc(d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}))}</time>`;
+      return heading+(r.batchId?`<button data-email="open-batch" data-id="${esc(r.batchId)}">${line}</button>`:`<details><summary>${line}</summary></details>`);
+    }).join("");
+    stream.scrollTop=0;
+    status.textContent=[data.emailUnavailable?"Email history unavailable.":"",data.activityUnavailable?"Call and meeting history unavailable.":"",stream.childElementCount?"":"No matching activity in this period."].filter(Boolean).join(" ");
+  }
+  find(".seg").onclick=e=>{if(e.target.dataset.kind){kind=e.target.dataset.kind;paint();find('[data-kind="'+kind+'"]').focus()}};
+  find('[type="search"]').oninput=paint;
+  find("select").onchange=find('[type="checkbox"]').onchange=paint;
+  paint();
+};
