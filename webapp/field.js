@@ -695,8 +695,17 @@ function mountInlineAdvisor(detail, row) {
   if(row.directoryOnly && !row.officeChecked){
     detail.innerHTML='<p class="field-detail-status" role="status">Loading office…</p>';
     const placeholder=detail.firstChild;
-    directoryOffice(row).catch(()=>{}).then(()=>{
+    const pendingContact=legacyDirectory && !row.contactChecked;
+    Promise.allSettled([directoryOffice(row),loadLegacyContact(row)]).then(()=>{
       if (!placeholder.isConnected) return;
+      if(pendingContact && row.contactChecked && detail.previousElementSibling?.matches(".field-advisor-summary")){
+        const template=document.createElement("template");
+        template.innerHTML=contactRowHtml(row,Number(detail.dataset.slot));
+        const summary=template.content.querySelector(".field-advisor-summary");
+        for(const button of summary.querySelectorAll("[aria-expanded]")) button.setAttribute("aria-expanded","true");
+        summary.querySelector(".field-row-chevron").setAttribute("aria-label","Collapse "+row[COL.name]);
+        detail.previousElementSibling.replaceWith(summary);
+      }
       row.officeChecked=true;
       mountInlineAdvisor(detail,row);
       if (!row[COL.office]) delete row.officeChecked;
@@ -2474,7 +2483,7 @@ async function locateFlagged(crd,name){
   const contact=await contactTileFor(crd,name);
   if(contact) return contact;
   const row=(await directorySearch(String(crd))).find(r=>r[COL.crd]===String(crd));
-  if(row) await directoryRanks([row]).catch(()=>{});
+  if(row) await Promise.allSettled([directoryRanks([row]),loadLegacyContact(row)]);
   return row||null;
 }
 
@@ -3662,6 +3671,27 @@ async function directoryFile(path){
   if (!response.ok) throw Error("Directory unavailable");
   return response.json();
 }
+// The Dec 10 release predates field_directory.json. Its immutable desktop
+// files are sorted by string CRD. Never use these boundaries on a later build.
+const legacyDirectory = DATA_VERSION === "20261210T233800Z-cb3a68a8a2fcf753";
+const legacyParts=new Map();
+async function loadLegacyContact(row){
+  if(!legacyDirectory || !row.directoryOnly || row.contactChecked) return;
+  const id=row[COL.crd];
+  const part=["2497322","4397103","5635860","6776878","875726"].findIndex(end=>id<=end);
+  if(part<0) return;
+  if(!legacyParts.has(part)){
+    if(legacyParts.size>=2) legacyParts.delete(legacyParts.keys().next().value);
+    legacyParts.set(part,directoryFile("contacts_"+part+".json").then(data=>data.advisors||{})
+      .catch(err=>{legacyParts.delete(part);throw err;}));
+  }
+  const c=(await legacyParts.get(part))[id];
+  row.contactChecked=true;
+  if(!["confirmed","high"].includes(c?.t)) return;
+  const fields={title:"ti",phone:"w",phone_pretty:"wd",phone_kind:"wk",mobile:"c",email:"e",
+    source:"src",tier:"t",owner:"o",team:"tn",team_key:"pk",sal:"sal",linkedin:"li"};
+  for(const [field,key] of Object.entries(fields)) if(COL[field]!=null && c[key]) row[COL[field]]=c[key];
+}
 async function directorySearch(query){
   const numeric=/^\d+$/.test(query);
   const words=query.toLowerCase().split(/[^a-z]+/).filter(Boolean);
@@ -3692,7 +3722,7 @@ async function directorySearch(query){
   const {rows}=await directoryShards.get(key);
   // Only a small subset of desktop contacts lack a usable Field location.
   // Keep these out of the tile cache so Near Me never estimates a distance.
-  directoryContacts ??= directoryFile("field_directory.json").catch(()=>{
+  directoryContacts ??= legacyDirectory ? {} : directoryFile("field_directory.json").catch(()=>{
     directoryContacts=null;
     return {};
   });
@@ -4105,6 +4135,7 @@ async function search(term){
     await Promise.all(additional.map(async (r,i)=>{
       const full=rowByCrd(r[COL.crd]) || await contactTileFor(r[COL.crd],r[COL.name]).catch(()=>null);
       if(full) additional[i]=full;
+      else if(additional.length<=4) await loadLegacyContact(r).catch(()=>{});
     }));
     if (seq!==searchSeq) return;
   }

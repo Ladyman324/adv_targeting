@@ -102,6 +102,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
           case "/data/tile_index.json": return json({ columns, cells: ["seattle", "denver"] });
           case "/data/advisor_search.json": return json({prefix:2,crdPrefix:3,split:["qu"],shards:["qui","fa"],
             crdShards:["777"],firms:["National Firm"],cities:["Atlanta"]});
+          case "/data/contacts_4.json":return json({advisors:{"7770002":{t:"confirmed",src:"CRM",w:"+14045550123",e:"test@example.com"}}});
           case "/data/field_directory.json":return json({"7770002":{tier:"confirmed",source:"CRM",phone:"+14045550123",email:"test@example.com"}});
           case "/data/search/qui.json":
           case "/data/search/crd/777.json":
