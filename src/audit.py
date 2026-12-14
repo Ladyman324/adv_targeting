@@ -3732,8 +3732,14 @@ def _unconfirmed_actions():
         "if (!recipients.length)" in email)
     raw_mailto_exists = "mailto:" in app and "mailto:" in field
     no_phone = 'const href = unconfirmed ? "" : Dial.telHref' in app
-    no_queue = ("confirm who this is before adding them to a call list"
-                in app.lower())
+    # Check the menu gate and the shared insertion guard, independent of
+    # the wording of the disabled action on the advisor card.
+    queue_body = dial.split("async function addMany(", 1)[-1].split("fresh.push(it)", 1)
+    no_queue = (
+        'const queue=trigger.closest(".contact-list-actions") && c.t!=="review" && !Dial.isDnc(crd)' in app
+        and 'async function addMany(' in dial and len(queue_body) == 2
+        and 'if (it.unconfirmed) { unconfirmed++; continue; }' in queue_body[0]
+        and 'return addMany([item]);' in dial)
     # The irreversible one is refused outright, in the shared vocabulary so both
     # shells inherit it.
     dnc_blocked = "item.unconfirmed" in dial and "cannot be added" in dial
