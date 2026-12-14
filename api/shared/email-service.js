@@ -1087,7 +1087,27 @@ async function previewMaterials(who, input, deps = {}) {
     unavailableCount: rows.filter((row) => row.unavailable.length).length };
 }
 
-async function createBatch(who, input, continuation) {
+// The ordinary create_batch endpoint cannot opt into an unpublished test.
+// Build a fresh input so the browser cannot supply copies, lists or follow-ups.
+const ADMIN_TEST = Symbol("template test");
+function canTestTemplate(who) {
+  return (who.roles || []).some(role => /^(emailadministrator|administrator)$/i.test(role));
+}
+async function createTemplateTest(who, input) {
+  if (!canTestTemplate(who)) throw httpError(403, "EmailAdministrator role is required.");
+  const connection = await auth.status(who.id);
+  if (!connection.connected || !connection.mailbox)
+    throw httpError(409, "Connect your own Microsoft 365 mailbox first.");
+  if (String(input.mailbox || "").toLowerCase() !== connection.mailbox.toLowerCase())
+    throw httpError(409, "Your mailbox changed. Reopen the template before testing.");
+  return createBatch(who, {
+    templateId: input.templateId, version: input.version, fieldValues: input.fieldValues,
+    recipients: [{ email: connection.mailbox }], attachmentIds: [],
+  }, null, ADMIN_TEST);
+}
+
+async function createBatch(who, input, continuation, intent) {
+  const selfTest = intent === ADMIN_TEST;
   const requestedRecipients = (Array.isArray(input.recipients) ? input.recipients : []).map(recipientSnapshot);
   if (!requestedRecipients.length) throw httpError(400, "Select at least one recipient.");
   if (requestedRecipients.length >= core.ABSOLUTE_BATCH_STOP) throw httpError(400, "15,000 recipients is a campaign-sized use case and is blocked.");
@@ -1101,7 +1121,14 @@ async function createBatch(who, input, continuation) {
   // Hiding it from the picker is presentation; this is the rule. A stale
   // catalog in an open tab, or a request built by hand, must not be able to
   // send wording nobody has cleared.
-  if (template.published === false)
+  if (selfTest) {
+    if (recipients.length !== 1 || recipients[0].recipientKind !== "self_test")
+      throw httpError(403, "A template test can only go to your connected mailbox.");
+    if (Number(input.version) !== Number(template.version || 1))
+      throw httpError(409, "The saved template changed. Reopen it before testing.");
+    input.name = "Test — " + template.name;
+  }
+  if (template.published === false && !selfTest)
     throw httpError(403, `"${template.name}" is not yet approved for sending. `
       + "An email administrator has to publish it first.", "template_not_published");
   if (continuation && template.version !== continuation.parent.templateVersion)
@@ -1249,9 +1276,10 @@ async function createBatch(who, input, continuation) {
     ccColleague: cfg.internalRecipients.some((r) => r.address ===
         String(input.ccColleague || "").trim().toLowerCase())
       ? String(input.ccColleague).trim().toLowerCase() : "",
-    copySelf: String(prefs.copySelf || ""),
-    copyInternal: String(prefs.copyInternal || ""),
-    copyInternalTo: String(prefs.copyInternalTo || ""),
+    templateTest: selfTest,
+    copySelf: selfTest ? "" : String(prefs.copySelf || ""),
+    copyInternal: selfTest ? "" : String(prefs.copyInternal || ""),
+    copyInternalTo: selfTest ? "" : String(prefs.copyInternalTo || ""),
     senderMail: String(profile.mail || profile.userPrincipalName || ""),
     followUpDays: Number.isInteger(Number(input.followUpDays)) && Number(input.followUpDays)>=0 && Number(input.followUpDays)<=365
       ? Number(input.followUpDays) : 0,
@@ -1582,6 +1610,16 @@ async function approve(who, input) {
   const validation = await validateBatch(who, input.batchId,
     { reviewed: input.reviewed === true, identityForce: true });
   const batch = validation.batch;
+  if (batch.templateTest) {
+    const message = validation.messages[0];
+    const connection = await auth.status(who.id);
+    if (!canTestTemplate(who) || message?.cc?.length || message?.bcc?.length
+        || !connection.connected || !connection.mailbox || input.scheduledForUtc
+        || validation.messages.length !== 1 || message.contactId || message.teammateCc?.length
+        || batch.copySelf || batch.copyInternal || batch.ccColleague
+        || connection.mailbox.toLowerCase() !== message.recipientEmail.toLowerCase())
+      throw httpError(403, "An administrator can only test immediately to their own connected mailbox.");
+  }
   const cfg = core.config(), approvalNow = Date.now();
   cfg.dailyExternalLimit = await dailyLimitFor(who.id, cfg, store);
   cfg.mailboxIntervalSeconds = await mailboxIntervalFor(who.id, cfg, store);
@@ -2113,7 +2151,7 @@ const attachmentLimit = () => core.config().maxAttachmentBytes;
 module.exports = {
   checkRecipients, previewMaterials,
   listBatchSummaries,
-  senderHealth, catalog, capacityPlan, createBatch, updateCommon, updateMessage, updateMessageCc,
+  senderHealth, catalog, capacityPlan, createTemplateTest, createBatch, updateCommon, updateMessage, updateMessageCc,
   validateBatch, removeRecipient,
   approve, preflightScheduled, getBatchDetail, control, enqueue, httpError, attachmentLimit,
   followUpCandidates, createFollowUp, identityPresentationRefresh };

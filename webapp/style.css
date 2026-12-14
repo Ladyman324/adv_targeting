@@ -2641,3 +2641,12 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 #filterPane .sales-activity .scope-seg button[aria-pressed=true]:disabled{opacity:1}
 #filterPane .sales-activity .outreach-controls [role=status]:empty{display:none}
 #filterPane .sales-activity>div.filter-row{margin-top:5px}
+
+#settingsAdmin .settings-tool:focus-visible,.freshness-view summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#settingsAdmin .settings-tool + .settings-tool{border-top:1px solid var(--hair)}
+.freshness-view .admin-release{margin:12px 0;border-block:1px solid var(--hair);padding:10px 0}
+.admin-release summary{color:var(--accent);font-weight:600;cursor:pointer}
+.freshness-view .freshness-table-wrap{max-height:55vh;overflow:auto;scrollbar-gutter:stable}
+.freshness-view .freshness-table th{position:sticky;top:0;background:var(--panel-2);z-index:1}
+.freshness-view .freshness-table td{font-variant-numeric:tabular-nums}
+.freshness-view .freshness-status[data-state=current]{color:var(--accent)}

@@ -1633,3 +1633,62 @@
 .mail-next .paper-counts{flex-wrap:wrap}
 
 .email-footer-status .batch-paused{display:block;color:var(--warn,#ffc674);font-weight:600;margin-bottom:4px}
+
+/* Settings > Admin. Keep these tools separate from the salesperson's composer. */
+.email-body > :is(.email-health,.email-docs-admin) {
+  width:100%;max-width:1020px;box-sizing:border-box;margin:0 auto;
+  font:400 13px/1.45 system-ui,sans-serif;overflow-wrap:anywhere
+}
+.email-body :is(.email-health,.template-library,.email-materials,.chart-form) :is(input:not([type=checkbox]):not([type=file]),select,textarea){
+  background:var(--panel-2);color:var(--ink);border:1px solid var(--hair);
+  border-radius:8px;padding:8px 10px;font:inherit;min-width:0;box-sizing:border-box;max-width:100%
+}
+.email-body :is(.email-health,.email-docs-admin) .email-next{font-size:13px;color:var(--muted);line-height:1.5;margin:6px 0 16px}
+.admin-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.admin-tools input{flex:1 1 230px}
+.email-body .admin-tools .ask-btn,.email-body .admin-limit .ask-btn{flex:none;width:auto;padding:8px 14px;font:600 13px system-ui}
+.template-library .email-doclist li{gap:12px;padding:14px 4px;flex-wrap:wrap}
+.template-library li[hidden]{display:none}
+.template-library .email-doc-main{flex:1 1 240px}
+.template-library .email-doc-main b,.email-health-rep h3{font:600 14px/1.4 system-ui;color:var(--ink);margin:0}
+.template-library .email-doc-main small{margin-top:4px;font-size:12px}
+.template-library .email-held{display:inline-block;margin-left:8px;color:var(--muted);font-size:11px}
+.template-library .email-small,.email-health-range .email-small{min-height:32px;padding:6px 10px;border-radius:8px;font:500 12px system-ui}
+.template-library .email-done-actions,.email-materials>.email-done-actions,.email-health>.email-done-actions{justify-content:space-between;align-items:center}
+.chart-workspace .email-done-actions{flex-wrap:wrap;gap:8px}
+#tplStatus{margin-right:auto;font-size:12px;color:var(--accent);overflow-wrap:anywhere;max-width:55%}
+#tplStatus.bad{color:var(--warn,#df9c53)}
+.chart-form .email-label,.chart-form legend{font:600 12px/1.5 system-ui}
+.chart-form .email-label :is(input,textarea){font:400 13px/1.4 system-ui!important}
+.chart-form :is(.email-fine,.email-lint p){font-size:12px;line-height:1.45}
+.email-materials .email-material-tools{align-items:center;flex-wrap:wrap;gap:10px}
+.email-materials .email-material-intro h2{font-size:16px;font-weight:600}
+.email-health-rep{margin:0 0 14px;padding:16px}
+.email-health .email-jump{overflow-x:auto}
+.email-health-table td:not(:first-child),.email-health-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.admin-limits .email-health-rep{display:grid;grid-template-columns:1fr 1fr;gap:10px 20px}
+.admin-limits h3{grid-column:1/-1}
+.admin-limit{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;align-items:end}
+.admin-limit label{grid-area:1/1;font-size:12px}
+.admin-limit input{display:block;width:100%;margin-top:5px}
+.admin-limit button{grid-area:1/2}
+.admin-limit p{grid-column:1/-1;margin:0;font-size:12px}
+.admin-limit .email-limit-save-status:empty{display:none}
+@media(max-width:760px){
+  .admin-limits .email-health-rep{grid-template-columns:1fr}
+  .template-library .email-doc-main,.admin-tools input,#tplStatus{flex-basis:100%;max-width:100%}
+  .template-library .email-doclist li{gap:8px}
+  .email-body > :is(.email-health,.email-docs-admin){padding:14px}
+  .admin-limit .ask-btn{min-height:36px}
+}
+
+.email-body :is(.email-docs-admin,.email-health)>.email-done-actions>.ask-btn{flex:none;width:auto;min-width:84px}
+.email-body .admin-limits>.email-fine{margin-bottom:16px}
+.email-body .admin-limit label{line-height:1.5}
+.email-body .admin-limit input,.email-body .admin-limit button{height:36px}
+.email-body .email-health .email-health-range{gap:8px}
+.email-health .email-health-rep .hz-row{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:660px){
+  .email-health .email-health-rep .hz-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .template-library .email-small,.admin-tools select{min-height:40px}
+}

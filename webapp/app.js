@@ -5703,7 +5703,7 @@ function paintSettings(){
       <section id="settingsAdmin" class="settings-page" aria-label="Administration" hidden>`
     + `<div class="set-row set-block" id="setAdmin"${ADMIN ? "" : " hidden"}>`
     + `<h4>Email content</h4>`
-    + settingsTool("templates","Manage templates","Edit shared messages, required fields and inline images.")
+    + settingsTool("templates","Manage templates","Write, test and publish shared messages.")
     + settingsTool("docs","Manage approved documents","Review materials, versions and platform approvals.")
     + `</div>`
     + (ADMIN ? `<div class="set-row set-block"><h4>Email delivery</h4>`
@@ -5754,7 +5754,7 @@ async function openDataFreshness(){
   const onKey = (event) => {
     if (event.key === "Escape") { event.preventDefault(); close(); }
     if (event.key === "Tab") {
-      const buttons = [...dialog.querySelectorAll("button")];
+      const buttons = [...dialog.querySelectorAll("summary,button:not(:disabled)")];
       const first = buttons[0], last = buttons[buttons.length - 1];
       if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -5780,10 +5780,11 @@ async function openDataFreshness(){
       const c = data.candidate, p = data.publication;
       const names = { current: "Within refresh target", old: "Update due", failed: "Latest refresh failed",
         never_loaded: "Never loaded", unknown: "Freshness unknown" };
-      host.innerHTML = `<p class="set-sub">Sources have independent dates. Downloading, rebuilding, and publishing are separate events. This view is read-only.</p>
+      host.innerHTML = `<p class="set-sub">${data.sources.length} sources · ${data.sources.filter(row=>row.freshness==="current").length} within target · Published ${p ? timestamp(p.publishedUtc) : "date unverified"}</p>
+        <details class="admin-release"><summary>Release details</summary>
         <dl class="freshness-release"><dt>Candidate</dt><dd>${esc(c.id)}</dd><dt>Run started</dt><dd>${timestamp(c.createdUtc)}</dd>
         <dt>Code</dt><dd>${esc(c.codeCommit || "Unknown")}</dd><dt>Static data</dt><dd>${esc(c.staticDataFingerprint || "Unknown")}</dd>
-        <dt>Publication</dt><dd>${p ? timestamp(p.publishedUtc) : "Not verified for this candidate"}</dd></dl>
+        <dt>Publication</dt><dd>${p ? timestamp(p.publishedUtc) : "Not verified for this candidate"}</dd></dl></details>
         <div class="freshness-table-wrap"><table class="freshness-table"><thead><tr><th>Source / edition</th><th>Source date</th>
         <th>Retrieval</th><th>Coverage</th><th>Freshness / latest attempt</th><th>Release inclusion</th></tr></thead><tbody>
         ${data.sources.map(row => `<tr><td><strong>${esc(row.label)}</strong>${row.edition ? `<br>${esc(row.edition)}` : ""}</td>

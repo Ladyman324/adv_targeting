@@ -164,7 +164,8 @@ test("desktop freshness view escapes metadata and provides no refresh mutation",
   const file = path.join(__dirname, "../../webapp/app.js");
   const source = fs.readFileSync(file, "utf8");
   const view = source.slice(source.indexOf("async function openDataFreshness"), source.indexOf("async function saveSetting"));
-  assert.match(source, /ADMIN \?[^;]*data-set="freshness"/);
+  assert.match(source, /ADMIN \?[^;]*settingsTool\("freshness","Data freshness"/);
+  assert.match(source, /data-set="\$\{action\}"/);
   assert.match(view, /fetch\("\/api\/data-freshness", \{ credentials: "same-origin", cache: "no-store" \}\)/);
   assert.match(view, /esc\(row.label\)/);
   assert.match(view, /esc\(row.errorCode\)/);

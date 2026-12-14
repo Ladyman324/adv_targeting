@@ -152,6 +152,7 @@ function batchFromEntity(e) {
     signatureHtml: e.signatureHtml || "", graphMailboxId: e.graphMailboxId || "",
     graphMailbox: e.graphMailbox || "", reviewedUtc: e.reviewedUtc || "",
     copySelf: e.copySelf || "", copyInternal: e.copyInternal || "",
+    templateTest: e.templateTest === true,
     ccTeammates: e.ccTeammates === "1", ccColleague: e.ccColleague || "",
     copiedInsteadNote: e.copiedInsteadNote || "",
     /* THE FOLLOW-UP CHAIN.
@@ -227,6 +228,7 @@ async function createBatch(who, batch) {
      * time -- it is policy, not preference.
      */
     copySelf: clean(batch.copySelf, 8), copyInternal: clean(batch.copyInternal, 8),
+    templateTest: batch.templateTest === true,
     ccTeammates: clean(batch.ccTeammates, 2), ccColleague: clean(batch.ccColleague, 254),
     copiedInsteadNote: clean(batch.copiedInsteadNote, 500),
     // Follow-up fields must be present on CREATE as well as PATCH.  The UI has
@@ -543,6 +545,8 @@ async function putTemplate(who, input) {
   const lint = core.lintTemplate({ subject, bodyText, maxBodyChars: core.config().maxBodyChars });
   const existing = await getOptional("templates", "approved", id);
   // existing is null for a template being created, which is the normal case here.
+  if (existing && !input.id)
+    throw Object.assign(new Error("A template with this title already exists. Choose a different title or edit the existing template."), {statusCode:409});
   if (existing && input.version && Number(input.version)!==Number(existing.version || 1))
     throw Object.assign(new Error("Another administrator saved changes. Reopen the template before saving."),{statusCode:409});
   const images = parse(existing ? existing.imagesJson : "", []);

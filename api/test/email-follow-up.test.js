@@ -476,8 +476,9 @@ test("Step 3 presents one continuous reply with an Outlook-style quoted original
 
 test("desktop keeps Lists and email history beside Settings in the header", () => {
   const desktop = fs.readFileSync(path.resolve(__dirname, "../../webapp/index.html"), "utf8");
-  assert.match(desktop, /data-email="history"[\s\S]*?id="settingsBtn"/);
-  assert.match(desktop, /<header>[\s\S]*?id="listsBtn"[\s\S]*?data-email="history"[\s\S]*?id="settingsBtn"[\s\S]*?<\/header>/);
+  const map = fs.readFileSync(path.resolve(__dirname, "../../webapp/app.js"), "utf8");
+  assert.match(desktop, /id="desktopNav"[\s\S]*?id="listsBtn"[\s\S]*?id="activityHistory"[\s\S]*?id="settingsBtn"/);
+  assert.match(map, /getElementById\("activityHistory"\).onclick[\s\S]*?data-email="history"/);
   assert.equal((desktop.match(/id="settingsBtn"/g) || []).length, 1);
   const field = fs.readFileSync(path.resolve(__dirname, "../../webapp/field.html"), "utf8");
   assert.match(field, /<header[^>]*>[\s\S]*?id="settingsBtn"[\s\S]*?<\/header>/);

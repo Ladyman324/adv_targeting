@@ -38,6 +38,7 @@ async function saveIndividual(page) {
       const context = await browser.newContext({ viewport });
       const page = await context.newPage(), errors = [], requests = [];
       page.on("pageerror", e => errors.push(e.message));
+      let rejectDraft=false;
       let template = { id: "formatting", name: "Formatting", subject: "Example", bodyText: "Hi {{first_name}},\n\nThe common phrase stays here.",
         bodyRichHtml: core.normalizeRichBody('<p>Hi {{first_name}},</p><p>The <span style="color:#006699">common phrase</span> stays here.</p>').bodyRichHtml,
         documentNumber: "", author: "", approvalDate: "", repNotes: "", images: [], requiredDocumentIds: [], requiredMaterialFamilyIds: [], published: true, version: 1 };
@@ -56,10 +57,16 @@ async function saveIndividual(page) {
         requests.push({ op, body });
         if(op==="template_image") return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="900" height="450"><rect width="900" height="450" fill="#147c78"/></svg>'});
         if (op === "catalog") return route.fulfill({ json: { templates: [template], documents: [], isAdmin: true, config: {}, limits: {}, internalRecipients: [],
-          policy: { directSendAvailable: false }, connection: { connected: true, profile: { displayName: "Example Sender", jobTitle: "Director" } } } });
+          policy: { directSendAvailable: false }, connection: { connected: true, mailbox:"admin@example.test", profile: { displayName: "Example Sender", jobTitle: "Director" } } } });
         if (op === "lint_template") return route.fulfill({ json: { ok: true, errors: [], warnings: [] } });
         if (op === "capacity_plan") return route.fulfill({ json: { deliveryPlan: { fit: true, hash: "mock", days: [], externalUnits: 1 } } });
+        if (op === "sender_health") return route.fulfill({json:{totals:{sends:12,events:1},reps:[{userName:"Example",sent:12,domains:[],levels:{},rates:{hard:0,soft:0,policy:0,unsubscribe:0}}]}});
+        if (op === "daily_caps") return route.fulfill({json:{defaultLimit:50,maxLimit:500,defaultIntervalSeconds:3,maxIntervalSeconds:60,reps:[{userId:"example",mailbox:"admin@example.test",limit:100,intervalSeconds:5}]}});
         if (op === "put_template") {
+          if(rejectDraft) {
+            await new Promise(r=>setTimeout(r,300));
+            return route.fulfill({status:409,json:{error:"Version conflict"}});
+          }
           template = { ...template, ...body, ...core.normalizeRichBody(body.bodyRichHtml), version: 2 };
           for(const i of template.images||[]){ const edit=body.imageEdits.find(x=>x.id===i.id); if(edit)Object.assign(i,{displayWidth:edit.width,alignment:edit.alignment}); }
           return route.fulfill({ json: {saved:{id:template.id,version:2},templates:[template]} });
@@ -205,6 +212,42 @@ async function saveIndividual(page) {
         assert.equal(await page.locator(".recipient-group li").count(),165);
         await page.locator(".recipient-group button").click();
         console.log("PASS 165 recipients with inline charts and delayed read acknowledgements");
+      }
+      // A failed write must leave the actual form and the draft intact.
+      template.published=false;
+      await page.evaluate(()=>window.EmailComposer.openAdmin("templates"));
+      await page.locator("#templateVisibility").selectOption("held");
+      await page.locator('[data-email="tpl-edit"]').first().click();
+      await page.locator("#tplSubject").fill("Unsaved draft");
+      const original=await page.locator("#tplSubject").elementHandle();
+      rejectDraft=true;
+      await page.locator("#tplSave").click();
+      await page.locator(".chart-workspace[inert]").waitFor({state:"attached"});
+      await page.locator("#tplStatus").filter({hasText:"Version conflict"}).waitFor();
+      assert(await original.evaluate(el=>el.isConnected && el.value==="Unsaved draft"));
+      page.once("dialog",d=>d.dismiss());
+      await page.locator('[data-email="tpl-back"]').click();
+      assert(await page.locator("#tplSubject").isVisible());
+      page.once("dialog",d=>d.accept());
+      await page.locator('[data-email="tpl-back"]').click();
+      await page.reload();
+      await page.evaluate(()=>window.EmailComposer.openAdmin("templates"));
+      page.once("dialog",d=>d.accept());
+      await page.locator('[data-email="tpl-edit"]').first().click();
+      assert.equal(await page.locator("#tplSubject").inputValue(),"Unsaved draft");
+      rejectDraft=false;
+      await page.locator("#tplSave").click();
+      await page.waitForFunction(()=>document.querySelector("#tplSave")?.textContent==="Saved");
+      page.once("dialog",d=>d.accept());
+      await page.locator('[data-email="tpl-test"]').click();
+      await page.waitForRequest(r=>r.url().includes("op=test_template"),{timeout:1500}).catch(()=>{});
+      const test=requests.find(r=>r.op==="test_template");
+      assert(test && test.body.mailbox==="admin@example.test" && !test.body.recipients);
+      assert.equal(requests.some(r=>r.op==="publish_template"),false);
+      for(const [tool,selector] of [["health",".email-health-rep"],["caps","[data-cap-user]"],["docs",".email-materials"],["templates",".template-library"]]){
+        await page.evaluate(t=>window.EmailComposer.openAdmin(t),tool);
+        await page.locator(selector).first().waitFor();
+        assert(await page.locator("#emailBody").evaluate(n=>n.scrollWidth<=n.clientWidth+1),tool+" overflows");
       }
       assert.equal(requests.filter(r => ["approve", "send", "direct_send"].includes(r.op)).length, 0);
       assert.deepEqual(errors, []);

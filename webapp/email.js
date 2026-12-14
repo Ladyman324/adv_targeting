@@ -699,7 +699,7 @@
   let emailOpener=null, returnToHistory=null, returnToLists=null;
   function hasUnfinishedEdits(){
     const back=document.getElementById("emailComposerBack");
-    return !!back && !back.hidden && (saving || preparationWriting || commonDirty() ||
+    return !!back && !back.hidden && (templateBusy || (editing && back.querySelector("#tplSave") && templateFingerprint(collectTemplate()) !== templateBaseline) || saving || preparationWriting || commonDirty() ||
       (dirty && !!back.querySelector("#emailOneBody")) || !!back.querySelector(".mail-compose[data-edited]"));
   }
 
@@ -1946,9 +1946,7 @@
         <small>${count} of ${total}</small></div>`;
 
     document.getElementById("emailBody").innerHTML = `<div class="email-health">
-      <p class="email-next">What corporate mail gateways tell us about how our sending is
-        landing. There is no spam-complaint figure here because the firms we email do not
-        report one &mdash; these four signals are what they do send back.</p>
+      <p class="email-next">Delivery reports show bounces, deferrals, policy refusals and unsubscribes. Recipient firms do not report spam complaints here.</p>
       ${message ? `<p class="${bad ? "email-error" : "email-ok"}">${esc(message)}</p>` : ""}
       <div class="email-health-range" role="group" aria-label="Group sender health">
         <span class="email-fine">View</span>
@@ -2013,22 +2011,19 @@
     document.getElementById("emailBody").innerHTML = `<p class="email-next">Loading...</p>`;
     try {
       const data = await api("daily_caps", null, "GET");
-      document.getElementById("emailBody").innerHTML = `<div class="email-health">
-        <p class="email-next">The normal limit is ${data.defaultLimit} external recipients per
-          salesperson per Eastern calendar day. Set a higher limit for a connected mailbox.
-          This does not bypass review, passcodes, suppressions, or the seven-day delivery window.</p>
-        <p class="email-fine">The minimum gap between sends is ${data.defaultIntervalSeconds}
-          seconds unless you set a slower pace below. This applies across that salesperson's
-          batches and one-off sends; actual delivery may be later.</p>
+      document.getElementById("emailBody").innerHTML = `<div class="email-health admin-limits">
+        <p class="email-next">Default limits · ${data.defaultLimit} external recipients per day · ${data.defaultIntervalSeconds} seconds between sends</p>
+        <p class="email-fine">Limits reset at midnight Eastern. Pacing applies across batches and individual sends. Review and suppression rules still apply.</p>
         ${data.reps.length ? data.reps.map((rep) => `<section class="email-health-rep" data-cap-user="${esc(rep.userId)}">
           <h3>${esc(rep.mailbox || rep.userId)}</h3>
-          <p class="email-fine" data-cap-summary>${rep.override ? `Custom limit set ${esc(String(rep.override.updatedUtc || "").slice(0, 10))}
+          <div class="admin-limit"><p class="email-fine" data-cap-summary>${rep.override ? `Custom limit set ${esc(String(rep.override.updatedUtc || "").slice(0, 10))}
             by ${esc(rep.override.by || "administrator")}` : "Using the normal limit"}</p>
           <label>Recipients per day
             <input class="email-cap-input" type="number" min="${data.defaultLimit}" max="${data.maxLimit}"
               step="1" value="${rep.limit}" required></label>
           <button type="button" class="ask-btn" data-email="cap-save">Save limit</button>
-          <p class="email-limit-save-status" data-cap-status role="status"></p>
+          <p class="email-limit-save-status" data-cap-status role="status"></p></div>
+          <div class="admin-limit">
           <label>Minimum seconds between sends
             <input class="email-interval-input" type="number"
               min="${data.defaultIntervalSeconds}" max="${data.maxIntervalSeconds}"
@@ -2038,7 +2033,7 @@
           <p class="email-fine" data-interval-summary>${rep.intervalOverride
             ? `Custom pacing set ${esc(String(rep.intervalOverride.updatedUtc || "").slice(0, 10))}
               by ${esc(rep.intervalOverride.by || "administrator")}`
-            : "Using the normal pacing"}</p>
+            : "Using the normal pacing"}</p></div>
         </section>`).join("") : `<p class="email-doc-none">No salespeople have connected Microsoft 365 yet.</p>`}
         <div class="email-done-actions"><button type="button" class="ask-btn"
           data-email="docs-back">Back</button></div></div>`;
@@ -2429,6 +2424,78 @@ function routesHtml() {
   // response is indistinguishable from a broken button -- which is exactly how
   // this one read while it was silently failing on the IMAGE_TOKEN bug.
   let savedSnapshot = null;
+  let templateBusy = false, templateBaseline = "";
+  function draftKey(t) {
+    const owner = catalog?.adminDraftOwner || catalog?.connection?.mailbox;
+    return owner && catalog?.isAdmin ? "map.template." + owner + "." + (t.id || "new") : "";
+  }
+  function forgetDraft(t) {
+    try { if (draftKey(t)) sessionStorage.removeItem(draftKey(t)); } catch {}
+  }
+  function keepDraft(t) {
+    try {
+      const key = draftKey(t);
+      if (!key) return false;
+      // A tab-local recovery copy is never published. No blob bytes or file paths.
+      const {images, imageEdits, ...draft} = t;
+      const sizes = (images || []).map(({id,sha256,displayWidth,alignment}) =>
+        ({id,sha256,displayWidth,alignment}));
+      sessionStorage.setItem(key, JSON.stringify({draft,sizes,replace:images?.some(i=>i.replacement)}));
+      return true;
+    } catch { return false; }
+  }
+  function startTemplate(t) {
+    editing = structuredClone(t);
+    let copy;
+    try { if (draftKey(t)) copy = JSON.parse(sessionStorage.getItem(draftKey(t))); } catch {}
+    templateEditView();
+    if (!copy?.draft) return;
+    const stale = Number(copy.draft.version || 0) !== Number(t.version || 0);
+    const message = stale ? "A newer version exists. Recover your edits as a new, unpublished copy? Choose Cancel to keep the current version." :
+      "Restore unsaved edits from this tab? Choose Cancel to open the saved version.";
+    if (!confirm(message)) {
+      if (confirm("Discard the recovery copy?")) forgetDraft(t);
+      return;
+    }
+    const restored = copy.draft;
+    if (stale) {
+      editing = {...restored, id:"",version:undefined, published:false, images:[],name:restored.name+" (copy)"};
+      templateBaseline = "";
+      savedSnapshot = null;
+    } else {
+      editing = {...editing, ...restored, images:(editing.images||[]).map(image=>{
+        const size=copy.sizes?.find(i=>i.id===image.id && i.sha256===image.sha256);
+        return size ? {...image,...size} : image;
+      })};
+    }
+    templateEditView(stale ? "Recovered as a new copy. Check the text and reattach any charts." :
+      "Recovered unsaved edits." + (copy.replace ? " Reselect the replacement image." : ""),false,true);
+  }
+  function reportTemplate(message, bad=false) {
+    const el=document.getElementById("tplStatus");
+    if (el) { el.textContent=message; el.classList.toggle("bad",bad); }
+  }
+  function busyTemplate(on) {
+    templateBusy=on;
+    const workspace=document.querySelector(".chart-workspace");
+    if (workspace || document.querySelector(".template-library")) {
+      const panel=workspace || document.querySelector(".template-library");
+      panel.inert=on;
+      panel.setAttribute("aria-busy", String(on));
+    }
+  }
+  function leaveTemplate() {
+    if (templateBusy) return false;
+    if (!editing || !document.getElementById("tplSave")) return true;
+    if (templateFingerprint(collectTemplate()) !== templateBaseline) {
+      const retained=keepDraft(collectTemplate());
+      if (!confirm(retained ? "Leave without saving? You can restore your edits in this tab. Unsaved image files must be reselected." :
+          "Leave and discard your unsaved template edits?")) return false;
+    }
+    clearTimeout(lintTimer);
+    editing=null;
+    return true;
+  }
   function templateRequirements(template, docs) {
     const t = template || {}, byId = new Map((docs || []).map((d) => [String(d.id), d]));
     const familyIds = [...(t.requiredMaterialFamilyIds || [])], documentIds = [], missingDocumentIds = [];
@@ -2454,7 +2521,15 @@ function routesHtml() {
   function paintSaveState() {
     const btn = document.getElementById("tplSave");
     if (!btn) return;
-    const dirtyNow = templateDirty();
+    const draft = collectTemplate();
+    const changed = templateFingerprint(draft) !== templateBaseline;
+    const dirtyNow = !savedSnapshot || changed;
+    if (changed) reportTemplate(keepDraft(draft) ? "Unsaved · Recovery copy in this tab" : "Unsaved · Save before leaving",true);
+    else if (btn.dataset.changed === "true") {
+      forgetDraft(draft);
+      reportTemplate(savedSnapshot ? "No unsaved changes" : "");
+    }
+    btn.dataset.changed=String(changed);
     btn.textContent = dirtyNow ? "Save template" : "Saved";
     btn.disabled = !dirtyNow;
     btn.className = `ask-btn ${dirtyNow ? "primary" : "email-saved-btn"}`;
@@ -2821,6 +2896,7 @@ function routesHtml() {
       const file=e.target.files[0],image=current;
       if(!file)return;
       e.target.value="";
+      busyTemplate(true);
       try{
         const data=await readAsBase64(file);
         const check=new Image();
@@ -2831,6 +2907,7 @@ function routesHtml() {
         image.displayWidth ||= Math.min(600,check.naturalWidth);
         previewTemplate(collectTemplate());select(image.id);paintSaveState();
       }catch{info.textContent="Choose a valid PNG, JPEG or GIF.";}
+      finally { busyTemplate(false); }
     };
     document.querySelectorAll("[data-format-chart]").forEach(btn=>btn.onclick=()=>{
       select(btn.dataset.formatChart);
@@ -2860,15 +2937,19 @@ function routesHtml() {
   function templatesView(message = "", bad = false) {
     const list = (catalog && catalog.templates) || [];
     document.getElementById("emailTitle").textContent = "Email templates";
-    document.getElementById("emailBody").innerHTML = `<div class="email-docs-admin">
-      <p class="email-next">Reps choose from these and cannot write their own. Recommended
-        materials start selected but can be removed before generation. Selected series route
-        to the right firm version automatically.</p>
+    document.getElementById("emailBody").innerHTML = `<div class="email-docs-admin template-library">
+      <div class="admin-tools">
+        <input id="templateSearch" type="search" aria-label="Search templates" placeholder="Search templates">
+        <select id="templateVisibility" aria-label="Template visibility"><option value="">All templates</option>
+          <option value="live">Live</option><option value="held">Unpublished</option></select>
+        <button type="button" class="ask-btn primary" data-email="tpl-new">New template</button>
+      </div>
+      <p class="email-next">Only live templates appear for salespeople. You can test a saved draft in your own mailbox before publishing.</p>
       ${message ? `<p class="${bad ? "email-error" : "email-ok"}">${esc(message)}</p>` : ""}
-      <ul class="email-doclist">${list.length ? list.map((t) => `<li>
+      <ul class="email-doclist">${list.length ? list.map((t) => `<li data-visibility="${t.published===false?"held":"live"}">
         <span class="email-doc-main"><b>${esc(t.name)}</b>${
           // The state a rep would see, said plainly on the admin's own row.
-          t.published === false ? `<span class="email-held">Held &mdash; not visible to the team</span>` : ""}
+          t.published === false ? `<span class="email-held">Unpublished</span>` : ""}
           <small>${esc(t.documentNumber || "no document #")}
             ${t.approvalDate ? `&middot; approved ${esc(t.approvalDate)}` : ""}
             &middot; v${t.version}${(t.images || []).length ? ` &middot; ${t.images.length} chart(s)` : ""}</small></span>
@@ -2885,11 +2966,25 @@ function routesHtml() {
           data-id="${esc(t.id)}" data-name="${esc(t.name)}">Remove</button></li>`).join("")
         : `<li class="email-doc-none">No templates yet.</li>`}</ul>
       <div class="email-done-actions">
-        <button type="button" class="ask-btn primary" data-email="tpl-new">New template</button>
+        <span class="email-fine" role="status" id="tplCount"></span>
         <button type="button" class="ask-btn" data-email="docs-back">Back</button></div></div>`;
+    const query=document.getElementById("templateSearch"), filter=document.getElementById("templateVisibility");
+    const update=()=>{
+      let count=0;
+      for (const row of document.querySelectorAll(".template-library li[data-visibility]")){
+        row.hidden=(filter.value && row.dataset.visibility!==filter.value) ||
+          !row.querySelector(".email-doc-main").textContent.toLowerCase().includes(query.value.trim().toLowerCase());
+        if(!row.hidden) count++;
+      }
+      document.getElementById("tplCount").textContent=count ? count+" of "+list.length+(list.length===1?" template":" templates") : "No matching templates";
+    };
+    query.oninput=filter.onchange=update;
+    update();
   }
 
-  function templateEditView(message = "", bad = false) {
+  function templateEditView(message = "", bad = false, recovering = false) {
+    clearTimeout(lintTimer);
+    const scroll = document.querySelector(".chart-form")?.scrollTop || 0;
     const t = editing = structuredClone(editing), docs = (catalog && catalog.documents) || [];
     const requirements = templateRequirements(t, docs);
     const req = new Set(requirements.documentIds);
@@ -2930,7 +3025,6 @@ function routesHtml() {
       : '';
     document.getElementById("emailTitle").textContent = t.id ? `Edit: ${t.name}` : "New template";
     document.getElementById("emailBody").innerHTML = `<div class="email-tpl chart-workspace"><div class="chart-form">
-      ${message ? `<p class="${bad ? "email-error" : "email-ok"}">${esc(message)}</p>` : ""}
       <div class="email-tpl-meta">
         <label class="email-label">Title<input id="tplName" maxlength="120" value="${esc(t.name || "")}"></label>
         <label class="email-label">Document #<input id="tplDoc" maxlength="60" value="${esc(t.documentNumber || "")}"></label>
@@ -2977,6 +3071,7 @@ function routesHtml() {
         <small>Select an image to resize or align it. Desktop fits 600 px, mobile fits 375 px. Use Test to me to check Outlook.</small>
       </section>
       <div class="email-done-actions">
+        <span id="tplStatus" role="status"></span>
         <button type="button" id="tplSave" class="ask-btn primary" data-email="tpl-save">Save template</button>
         ${t.id ? `<button type="button" class="ask-btn" data-email="tpl-test"
           data-id="${esc(t.id)}" data-name="${esc(t.name)}">Test to me</button>` : ""}
@@ -2997,8 +3092,14 @@ function routesHtml() {
     }
     for (const box of document.querySelectorAll(".tpl-req, .tpl-family-req"))
       box.addEventListener("change", paintSaveState);
+    if(!recovering) {
+      templateBaseline = templateFingerprint(collectTemplate());
+      savedSnapshot = t.id ? templateBaseline : null;
+    }
     runLint();
     paintSaveState();
+    if (message) reportTemplate(message,bad);
+    document.querySelector(".chart-form").scrollTop=scroll;
   }
 
   function collectTemplate() {
@@ -3014,6 +3115,7 @@ function routesHtml() {
   }
 
   async function runLint() {
+    if (!editing || !document.getElementById("tplSave")) return;
     const t = collectTemplate();
     previewTemplate(t);
     document.querySelector(".chart-studio")?.syncSelection();
@@ -4043,6 +4145,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     }
     cursor = Math.max(0, Math.min(cursor, detail.messages.length - 1));
     const b = detail.batch, m = detail.messages[cursor], locked = !["editing", "invalid"].includes(b.status);
+    if (b.templateTest) sendTiming="now";
     const persistedPlan = storedCapacityPlan(b);
     if (locked && persistedPlan) deliveryPlan = persistedPlan;
     const errors = m.validation && m.validation.errors || [], warnings = m.validation && m.validation.warnings || [];
@@ -4059,7 +4162,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     const timingStatus = timingProblem || (sendTiming === "later"
       ? scheduleDisplayText(schedule, true)
       : `Starts as soon as approved. Any later delivery days begin at ${continuationTime} Eastern.`);
-    const scheduleHtml = locked ? "" : `<fieldset class="email-schedule"><legend>Delivery timing</legend>
+    const scheduleHtml = locked ? "" : b.templateTest ? `<p class="email-next">Test to ${esc(b.graphMailbox)} only · No copies or follow-up</p>` : `<fieldset class="email-schedule"><legend>Delivery timing</legend>
       <div class="email-timing-options">
         <label class="${sendTiming === "now" ? "selected" : ""}"><input type="radio" name="emailTiming" value="now"
           ${sendTiming === "now" ? "checked" : ""}><span><b>Start as soon as approved</b>
@@ -4548,7 +4651,10 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
 
   function cleanEmailUrl() { history.replaceState(null, "", emailUrl("", false)); }
 
+  let viewRequest=0;
   async function openBatchById(id, pushUrl) {
+    if(!leaveTemplate()) return;
+    const request=++viewRequest;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(id || ""))) {
       const back = shell(); back.hidden = false;
       document.getElementById("emailTitle").textContent = "Email batch unavailable";
@@ -4559,15 +4665,21 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     document.getElementById("emailTitle").textContent = "Loading email batch…";
     document.getElementById("emailBody").innerHTML = "";
     try {
-      await loadCatalog(); detail = await api(`batch&id=${encodeURIComponent(id)}`, null, "GET");
+      await loadCatalog();
+      if(request!==viewRequest)return;
+      const opened=await api(`batch&id=${encodeURIComponent(id)}`, null, "GET");
+      if(request!==viewRequest)return;
+      detail=opened;
       deliveryPlan = storedCapacityPlan(detail.batch);
       deliveryPlanKey = ""; deliveryPlanError = "";
       if (["editing", "invalid"].includes(detail.batch.status)) await requestCapacityPlan();
+      if(request!==viewRequest)return;
       cursor = 0; forceDetail = false;
       if (pushUrl && new URL(location.href).searchParams.get("emailBatch") !== id)
         history.pushState({ emailBatch: id }, "", emailUrl(id, false));
       composerView();
     } catch (_) {
+      if(request!==viewRequest)return;
       document.getElementById("emailTitle").textContent = "Email batch unavailable";
       document.getElementById("emailBody").innerHTML = `<div class="email-history-error"><p>This email batch is unavailable.</p><button type="button" class="ask-btn primary" data-email="history">Open email activity</button></div>`;
     }
@@ -5045,7 +5157,8 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     }
     if (action === "approval-confirm") return submitApproval(button);
     if (action === "close") {
-      if (reviewBusy) return;
+      if (reviewBusy || !leaveTemplate()) return;
+      viewRequest++;
       if (approvalPending || approvalPreparing || approvalSubmitting)
         return notice("Please wait for the approval check to finish.", true);
       if(saving)return notice("Saving your edits. Close once Saved appears.");
@@ -5195,15 +5308,12 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     }
     if (action === "templates") { clearTimeout(pollTimer); return templatesView(); }
     if (action === "tpl-new") {
-      editing = { id: "", name: "", subject: "", bodyText: "",
-        requiredMaterialFamilyIds: [], requiredDocumentIds: [], images: [] };
-      savedSnapshot = null;          // a new template is unsaved by definition
-      return templateEditView();
+      return startTemplate({id:"",name:"",subject:"",bodyText:"", images:[],
+        requiredMaterialFamilyIds:[],requiredDocumentIds:[]});
     }
     if (action === "tpl-edit") {
-      editing = (catalog.templates || []).find((x) => x.id === button.dataset.id);
-      savedSnapshot = editing ? templateFingerprint(editing) : null;
-      return editing ? templateEditView() : templatesView("That template could not be loaded.", true);
+      const selected=(catalog.templates||[]).find(t=>t.id===button.dataset.id);
+      return selected ? startTemplate(selected) : templatesView("That template could not be loaded.",true);
     }
     /* Send this template to yourself.
      *
@@ -5219,17 +5329,18 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
      * signature, same guardrails.
      */
     if (action === "tpl-test") {
-      if(document.getElementById("tplSave") && templateDirty())return alert("Save the template before testing it.");
+      if(templateBusy)return;
+      if(document.getElementById("tplSave") && templateDirty())return alert("Save the template before testing it. It can stay unpublished.");
       const mailbox = catalog.connection && catalog.connection.mailbox;
-      if (!mailbox) return notice("Connect your Microsoft 365 mailbox first.", true);
+      if (!mailbox) return alert("Connect your Microsoft 365 mailbox before testing a template.");
       const name = button.dataset.name || "this template";
       if (!confirm(`Prepare a test of "${name}" for ${mailbox}?
 
 `
-        + `This opens a one-person preview with inline charts. Review it before sending.`)) return;
+        + `Only you can receive this test. Review the saved message and inline charts before sending. No PDFs or copies are included.`)) return;
       button.disabled = true;
       try {
-        const me = (catalog.connection.profile || {});
+        busyTemplate(true);
         const testTemplate=catalog.templates.find(t=>t.id===button.dataset.id);
         const fieldValues={};
         for(const f of messageFields(testTemplate)){
@@ -5237,26 +5348,18 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
           if(value===null){button.disabled=false;return;}
           fieldValues[f.key]=value;
         }
-        detail = await api("create_batch", {fieldValues,
-          name: `Test — ${name}`,
-          templateId: button.dataset.id,
-          attachmentIds: [],
-          recipients: [{
-            contactId: "",
-            email: mailbox,
-            name: me.displayName || mailbox,
-            firstName: (me.givenName || String(me.displayName || "").split(" ")[0] || "there"),
-            lastName: me.surname || "",
-            companyName: "Equity Investment Corporation",
-          }],
-        });
+        detail = await api("test_template", {fieldValues, mailbox, templateId:testTemplate.id,version:testTemplate.version || 1});
+        sendTiming="now"; scheduleDate=""; continuationTime="07:30";
+        deliveryPlan=null; deliveryPlanKey=""; deliveryPlanError=""; forceDetail=false;
+        clearTimeout(lintTimer);
         editing = null;
         cursor = 0;
         composerView();
       } catch (e) { button.disabled = false; alert(e.message); }
+      finally { busyTemplate(false); }
       return;
     }
-    if (action === "tpl-back") { editing = null; return templatesView(); }
+    if (action === "tpl-back") { if (leaveTemplate()) templatesView(); return; }
     if (action === "tpl-publish") {
       // The checkbox has already flipped by the time a click reaches here, so
       // .checked is the state being asked for, not the one being left.
@@ -5285,24 +5388,23 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       return;
     }
     if (action === "tpl-save") {
-      button.disabled = true;
-      const draft = collectTemplate();
+      if (templateBusy) return;
+      const draft=collectTemplate();
+      keepDraft(draft);
+      busyTemplate(true);
+      reportTemplate("Saving…");
       try {
-        const r = await api("put_template", {...draft,images:undefined});
-        catalog.templates = r.templates || catalog.templates || [];
-        editing = (r.templates || []).find((x) => x.id === (r.saved || {}).id) || draft;
-        savedSnapshot = templateFingerprint(editing);
-        templateEditView(`Saved as version ${r.saved.version}.`);
-      } catch (e) {
-        button.disabled = false;
-        // Redraw from the DRAFT, not from `editing`. templateEditView renders
-        // whatever `editing` holds, and for a template being created that is an
-        // empty object -- so any rejection, a lint error included, silently threw
-        // away everything the administrator had typed. Their work survives the
-        // error now, and the message tells them what to change.
-        editing = draft;
-        templateEditView(e.message, true);
-      }
+        const r=await api("put_template",{...draft,images:undefined});
+        const saved=r.templates?.find(t=>t.id===r.saved?.id);
+        if (!saved) throw new Error("Save could not be verified. Check your templates before retrying.");
+        if (!button.isConnected) return;
+        catalog.templates=r.templates;
+        editing=saved;
+        forgetDraft(draft);
+        templateEditView("Saved · Version "+r.saved.version+(saved.published===false?" · Unpublished":" · Live"));
+      } catch(e) {
+        if(button.isConnected) reportTemplate(e.message+" Your edits are still here.",true);
+      } finally { busyTemplate(false); }
       return;
     }
     if (action === "tpl-img-insert") {
@@ -5322,12 +5424,14 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       if(templateDirty())return alert("Save your template edits before removing a chart from the library.");
       if(!confirm("Remove this chart from the template library?"))return;
       try {
+        busyTemplate(true);
         const r = await api("delete_template_image", { templateId: editing.id, imageId: button.dataset.id });
         catalog.templates = r.templates;
         editing = r.templates.find((x) => x.id === editing.id) || editing;
         savedSnapshot=templateFingerprint(editing);
         templateEditView("Chart removed.");
-      } catch (e) { templateEditView(e.message, true); }
+      } catch (e) { reportTemplate(e.message, true); }
+      finally { busyTemplate(false); }
       return;
     }
     if (action === "tpl-img-upload") {
@@ -5335,8 +5439,9 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       const input = document.getElementById("tplImgFile");
       const file = input && input.files && input.files[0];
       const name = (document.getElementById("tplImgName").value || "").trim();
-      if (!file) return templateEditView("Choose an image file.", true);
-      if (!name) return templateEditView("Give the chart a name — it becomes its placeholder id.", true);
+      if (!file) return reportTemplate("Choose an image file.", true);
+      if (!name) return reportTemplate("Give the chart a name first.", true);
+      busyTemplate(true);
       button.disabled = true;
       try {
         const dataBase64 = await readAsBase64(file);
@@ -5348,7 +5453,8 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         editing = r.templates.find((x) => x.id === editing.id) || editing;
         savedSnapshot=templateFingerprint(editing);
         templateEditView(`Added ${name}. Click Insert, then select the image in the preview to size it.`);
-      } catch (e) { button.disabled = false; templateEditView(e.message, true); }
+      } catch (e) { button.disabled = false; reportTemplate(e.message, true); }
+      finally { busyTemplate(false); }
       return;
     }
     // Both admin list views use docs-back. Opened from Settings there is no
@@ -6045,6 +6151,7 @@ They stay on your call list and keep their history — this only takes them out 
   const params = new URLSearchParams(location.search);
   const linkedBatch = params.get("emailBatch") || "";
   if (linkedBatch) setTimeout(() => {
+    if(viewRequest)return;
     history.replaceState({ emailBatch: linkedBatch }, "", emailUrl(linkedBatch, false));
     openBatchById(linkedBatch, false);
   }, 0);
@@ -6086,12 +6193,17 @@ They stay on your call list and keep their history — this only takes them out 
   let adminReturn = null;
 
   async function openAdmin(which, onBack) {
+    if(!leaveTemplate()) return;
+    const request=++viewRequest;
+    cleanEmailUrl();
+    clearTimeout(pollTimer); clearInterval(tickTimer); clearTimeout(deliveryPlanTimer);
     adminReturn = typeof onBack === "function" ? onBack : null;
     shell().hidden = false;
     document.getElementById("emailTitle").textContent = "Loading…";
     document.getElementById("emailBody").innerHTML = "";
     try {
       await loadCatalog();
+      if(request!==viewRequest)return;
       if (!catalog.isAdmin) {
         document.getElementById("emailTitle").textContent = "Not available";
         document.getElementById("emailBody").innerHTML =

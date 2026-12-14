@@ -28,7 +28,7 @@ const TEMPLATES = [
     version: 9, requiredDocumentIds: [] },
 ];
 
-function load() {
+function load(capture) {
   const servicePath = require.resolve("../shared/email-service.js");
   const storeStub = {
     listTemplates: async () => TEMPLATES.map((t) => ({ ...t })),
@@ -37,12 +37,26 @@ function load() {
     policy: async () => ({ killed: false }),
     rollingExternalCount: async () => 0,
   };
-  const authStub = { status: async () => ({ connected: true, mail: "rep@eicatlanta.com" }) };
+  const profile = { id:"user",displayName:"Test Admin",mail:"rep@eicatlanta.com" };
+  const authStub = { status: async () => ({ connected:true, mailbox:profile.mail, profile:capture ? profile : null }),
+    refreshProfile:async()=>profile };
+  if(capture)Object.assign(storeStub,{
+    id:()=>"test", createBatch:async(who,batch)=>(capture.batch=batch),
+    createMessage:async(user,id,message)=>{capture.message=message;},
+    audit:async()=>{}, getBatch:async()=>{throw new Error("reached validation");}
+  });
   delete require.cache[servicePath];
   const realLoad = Module._load;
   Module._load = function (request, parent, isMain) {
     if (parent && parent.filename === servicePath) {
       if (request === "./email-store") return storeStub;
+      if(capture){
+        if(request==="./recipient-registry")return {load:async()=>{},policy:()=>({version:"1"})};
+        if(request==="./email-suppress")return {blockedAmong:async()=>new Map(),manageUrl:()=>""};
+        if(request==="./store")return {getSettings:async()=>({copyInternal:"cc",copyInternalTo:"other@eicatlanta.com",copySelf:"bcc"})};
+        if(request==="./email-signature")return {bundle:async()=>({signatureHtml:"",images:[]})};
+        if(request==="./email-campaign")return {hold:async()=>{}};
+      }
       if (request === "./email-auth") return authStub;
     }
     return realLoad.call(this, request, parent, isMain);
@@ -76,4 +90,23 @@ test("catalog with no options is treated as a rep, not an admin", async () => {
   const service = load();
   const anon = await service.catalog({ id: "u1", name: "Rep" });
   assert.equal(anon.templates.some((t) => t.id === "held"), false);
+});
+
+test("template tests use the admin mailbox only and cannot allow unpublished normal batches",async()=>{
+  const capture={}, svc=load(capture),who={id:"u2",roles:["EmailAdministrator"]};
+  const input={templateId:"held",version:1,mailbox:"rep@eicatlanta.com",
+    recipients:[{email:"other@eicatlanta.com"}],ccColleague:"other@eicatlanta.com",followUpDays:12};
+  await assert.rejects(svc.createTemplateTest({id:"u2",roles:["authenticated"]},input),e=>e.statusCode===403);
+  await assert.rejects(svc.createBatch(who,{...input,recipients:[{email:input.mailbox}],templateTest:true}),
+    e=>e.code==="template_not_published");
+  await assert.rejects(svc.createTemplateTest(who,{...input,version:2}),/changed/);
+  await assert.rejects(svc.createTemplateTest(who,{...input,mailbox:"other@eicatlanta.com"}),/mailbox changed/);
+  assert.equal(capture.batch,undefined);
+  await assert.rejects(svc.createTemplateTest(who,input),/reached validation/);
+  assert.equal(capture.batch.templateTest,true);
+  assert.equal(capture.batch.recipientCount,1);
+  assert.equal(capture.batch.followUpDays,0);
+  for(const key of ["copySelf","copyInternal","copyInternalTo","ccColleague"])assert.equal(capture.batch[key],"");
+  assert.equal(capture.message.recipientEmail,input.mailbox);
+  assert.equal(capture.message.teammateCcJson,"[]");
 });

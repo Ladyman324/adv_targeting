@@ -33,7 +33,8 @@ module.exports = async function (context, req) {
       // document management at all. The server still checks it on every write --
       // this only decides what is drawn.
       if (op === "catalog") return ok(context,
-        { ...await service.catalog(who, { isAdmin: isAdmin(who) }), isAdmin: isAdmin(who) });
+        { ...await service.catalog(who, { isAdmin: isAdmin(who) }), isAdmin: isAdmin(who),
+          ...(isAdmin(who) ? { adminDraftOwner: who.id } : {}) });
       if (op === "settings") return ok(context, {
         isAdmin: isAdmin(who),
         internalRecipients: emailCore.config().internalRecipients,
@@ -377,6 +378,10 @@ module.exports = async function (context, req) {
     if (op === "preview_materials") return ok(context, await service.previewMaterials(who, body));
     if (op === "notification_preference") return ok(context,await require("../shared/email-campaign").preference(who.id,body));
     if (op === "prepare_remaining") return ok(context,await require("../shared/email-campaign").resume(who,body));
+    if (op === "test_template") {
+      if (!isAdmin(who)) throw service.httpError(403, "EmailAdministrator role is required.");
+      return ok(context, await service.createTemplateTest(who, body), 201);
+    }
     if (op === "create_batch") return ok(context, await service.createBatch(who, body), 201);
     /* The bulk follow-up: a new batch derived from a campaign, holding only the
      * people who never answered it. 201 like any other batch creation, because
