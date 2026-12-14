@@ -12,7 +12,7 @@ function harness(extra = {}) {
     document: { querySelectorAll: () => [], body: { appendChild() {} }, addEventListener: (...x) => listeners.push(x),
       createElement: () => ({ click() { downloads.push(this.download); }, remove() {} }) },
     URL: { createObjectURL: blob => { downloads.push(blob); return "blob:test"; }, revokeObjectURL() {} },
-    setTimeout: fn => fn(), showNotice: text => notices.push(text), ALL: [],
+    setTimeout: fn => fn(), showNotice: text => notices.push(text), ALL: [], matchingActContacts: () => [],
     contactFor: () => null, advisorDisplayName: (_id, fallback) => fallback,
     ActAddresses: { current: () => null, isContactKey: () => false },
     ...extra,
@@ -52,6 +52,11 @@ test("list export retains all members, including contacts with no email, phone o
 test("map export uses filters and viewport, deduplicates relationships and includes current contacts", async () => {
   const pin = (id, fc, lon, show) => ({ properties: { id, fc, n: `Advisor ${id}`, f: "Firm", _state: "GA", show }, geometry: { coordinates: [lon, 33] } });
   const { env, downloads } = harness({
+    matchingActContacts: () => [{contactKey:"act:1",coordinates:[33,-84]}, {contactKey:"act:2",coordinates:[33,-90]}],
+    ActAddresses: { current:()=>null, loadListContacts:async items=>{
+      assert.deepEqual(Array.from(items,x=>x.crd),["act:1"]);
+      return [{contactKey:"act:1",name:"Local Advisor",firm:"Firm",email:"local@example.com"}];
+    }},
     ALL: [pin("1", "10", -84, true), pin("1", "10", -84, true), pin("2", "10", -84, false), pin("3", "10", -90, true)],
     map: { getBounds: () => ({ contains: ([lat, lon]) => lon === -84 && lat === 33 }) },
     loadContacts: async () => ({}), passesFilters: p => p.show, advisorRow: () => null,
@@ -60,7 +65,8 @@ test("map export uses filters and viewport, deduplicates relationships and inclu
   });
   await env.exportAdvisors();
   const csv = await downloads[0].text();
-  assert.equal(csv.trim().split("\r\n").length, 2);
+  assert.equal(csv.trim().split("\r\n").length, 3);
+  assert.match(csv,/Local Advisor.*local@example.com.*ACT! only/);
   assert.match(csv, /Advisor 1/); assert.doesNotMatch(csv, /Advisor 2|Advisor 3/);
   assert.match(csv, /a@example.com/);
 });

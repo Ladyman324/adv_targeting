@@ -62,6 +62,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.click("#activityHistory");
  await page.click('#activityDrawer [data-kind="email"]');
  assert.match(await page.innerText(".activity-stream"),/Partially sent.*Paused/);
+ await page.fill('#activityDrawer input[type="search"]','Partially sent');
+ assert.equal(await page.locator(".activity-stream button").count(),1);
+ await page.fill('#activityDrawer input[type="search"]','');
  assert.equal(await page.locator(".activity-stream details").count(),0);
  await page.click('#activityDrawer [data-kind="meeting"]');
  assert.match(await page.innerText(".activity-stream"),/Meeting note/);
@@ -71,15 +74,30 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  assert(await page.evaluate(()=>quickAct && ALL.every(f=>!passesFilters(f.properties)||linkedToAct(f.properties.id))));
  await page.click('#quickFilters [data-quick="crm"]');
  await page.click('#quickFilters [data-quick="direct"]');
- assert(await page.evaluate(()=>quickDirect && dynamicAudienceIssue().includes("static")));
+ assert(await page.evaluate(()=>quickDirect && !dynamicAudienceIssue() && captureAudienceDefinition().filters.quickDirect));
+ const quickPosition=await page.locator('[data-quick="direct"]').boundingBox();
  await page.click('#quickFilters [data-quick="direct"]');
+ assert.deepEqual(await page.locator('[data-quick="direct"]').boundingBox(),quickPosition);
  await page.click("#firms .frow");
  await page.click("#filterPane > summary");
  await page.click('[data-filter-count="firm"] >> ..');
+ await page.waitForSelector("#firmChoices input:checked");
  assert.equal(await page.locator("#firmChoices input:checked").count(),1);
+ const firstFirm=page.locator("#firmChoices input").first();
+ const pos=await firstFirm.boundingBox();
+ await firstFirm.click();
+ assert.deepEqual(await firstFirm.boundingBox(),pos);
+ await firstFirm.click();
+ assert.deepEqual(await firstFirm.boundingBox(),pos);
  await page.click("#firmMode button:last-child");
  assert(await page.evaluate(()=>!selectedFirms.length && excludedFirms.size===1));
+ await page.click('[data-clear-filter="excluded"]');
+ assert.equal(await page.locator("#firmMode button:first-child").getAttribute("aria-pressed"),"true");
  await page.click("#resetFirms");
+ assert(await page.evaluate(()=>{
+   mapSelectedIds.add("1234567");resetAllFilters();
+   return mapSelectedIds.size===0 && !excludedFirms.size;
+ }));
  await page.click('[data-filter-count="firm"] >> ..');
  console.log("Header, combined history, quick filters and firm selection verified");
  await page.locator("#geoKind").selectOption("both");
@@ -90,6 +108,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.locator("#geoDays").selectOption("365");
  await page.locator("#geoKind").selectOption("both");
  await waitFor(()=>page.evaluate(()=>mapOutreach?.kind==="both"));
+ const restored=await page.evaluate(async()=>{
+   quickAct=true;
+   const definition=captureAudienceDefinition();
+   resetAllFilters();
+   await applyAudienceDefinition({definition});
+   return [definition.version,quickAct,mapOutreach.kind,mapOutreach.days,Object.keys(definition.filters.outreach).sort()];
+ });
+ assert.deepEqual(restored,[3,true,"both",365,["days","kind","scope"]]);
+ await page.evaluate(()=>{quickAct=false;redraw()});
  for(const v of ["assets","opportunity","touch","standard"]){
    await page.locator("#mapColor").selectOption(v);
    await waitFor(()=>page.evaluate(v=>colorMode===v,v));
@@ -124,7 +151,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.locator(".managing-lists").waitFor({state:"detached"});
  await page.evaluate(()=>closeListManager());
  console.log("Delegate search, grants, removal, owner labels and workspace switching verified");
- await page.locator(".stat-advisors").click();
+ assert(await page.evaluate(()=>document.querySelector("#showAdvisors").onclick===document.querySelector(".stat-advisors").onclick));
+ await page.locator("#showAdvisors").click();
  await page.locator("[data-freeze]").click();
  assert.equal(await page.evaluate(()=>detailsCurrent.roster.frozen),true);
  assert.equal(await page.evaluate(()=>detailsCurrent.roster.shown.length===mapListScopes().inView.length),true);

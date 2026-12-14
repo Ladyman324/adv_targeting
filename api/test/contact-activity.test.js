@@ -359,3 +359,17 @@ test("queue products are validated and stored separately from the note, with one
   assert.equal(await post(undefined,"22345678-1234-4234-9234-123456789abc"),200);
   assert.equal(events[1].note,"Call notes");
 });
+
+test("a requested history range includes older calls beyond the Field default cap",async()=>{
+  const since=new Date(Date.now()-365*86400000);
+  const rows=await recentFieldActivity(user,{
+    contactActivityTable:async()=>({async *listEntities(){}}),
+    recentForUser:async(actor,limit,cutoff)=>{
+      assert.equal(cutoff,since.toISOString());
+      return Array.from({length:130},(_,i)=>({kind:"outcome",disposition:"connected",advisorName:"Test",
+        atUtc:new Date(+since+(i-1)*86400000).toISOString()})).slice(0,limit);
+    }
+  },since);
+  assert.equal(rows.length,129);
+  assert.equal(Date.parse(rows.at(-1).at),+since);
+});

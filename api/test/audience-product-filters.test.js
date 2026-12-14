@@ -54,7 +54,7 @@ test("version 2 protects product rules from legacy clients and empty rules remai
 });
 
 test("unknown audience definition versions are refused", () => {
-  for (const version of [undefined, null, 0, 3, -1, "future", 1.5]) {
+  for (const version of [undefined, null, 0, 4, -1, "future", 1.5]) {
     assert.throws(() => normalizeDefinition({ ...raw(), version }),
       (error) => error.statusCode === 400 && /definition\.version/.test(error.message));
   }
@@ -118,4 +118,17 @@ test("audience PUT preserves product rules and rejects invalid products before s
     definition: raw({ assetProducts: ["unknown"] }) } });
   assert.equal(invalid.res.status, 400);
   assert.equal(calls.length, 1, "invalid products must never reach storage");
+});
+
+test("version 3 keeps quick and relative activity rules and rejects incomplete definitions",()=>{
+  const filters={quickAct:true,quickDirect:true,outreach:{kind:"both",scope:"team",days:365}};
+  const save=f=>normalizeDefinition({...raw(f),version:3}).definition;
+  assert.equal(save(filters).version,3);
+  assert.deepEqual(save(filters).filters.outreach,filters.outreach);
+  assert.equal(save(filters).filters.quickAct,true);
+  assert.equal(save(filters).filters.quickDirect,true);
+  assert.throws(()=>normalize(filters));
+  for(const invalid of [{},{quickAct:"yes"},{outreach:{kind:"both",scope:"team",days:2}},
+    {outreach:{kind:"touch",scope:"team",days:60}},{outreach:{...filters.outreach,dates:[]}}])
+    assert.throws(()=>save(invalid));
 });

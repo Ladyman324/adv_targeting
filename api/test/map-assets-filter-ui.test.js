@@ -92,8 +92,8 @@ test('asset filter readiness is visible and saved audiences cannot broaden', () 
   assert.match(loader, /if \(assetsOnly\)[\s\S]*assetsOnly = false[\s\S]*showNotice/);
   assert.match(apply, /const needsAssets = !!f\.assetsOnly \|\| products\.length > 0/);
   assert.match(apply, /needsAssets && SUPPORT\.act !== "ready"[\s\S]*throw new Error/);
-  assert.match(prepare, /f\.ownerOnly \|\| f\.rankedOnly \|\| needsAssets/);
-  assert.match(prepare, /needsAssets && SUPPORT\.act !== "ready"/);
+  assert.match(prepare, /await Promise\.all\(\[loadContacts\(\), ensureAudienceIdentity\(\), loadRegionalSupport\(\)/);
+  assert.match(prepare, /SUPPORT\.act !== "ready"[\s\S]*throw new Error/);
   assert.match(fieldLoader, /BOOK_STATE === "failed" && CHIPS\.assets[\s\S]*CHIPS\.assets = false/);
   assert.match(fieldLoader, /EIC Assets filter was turned off/);
   assert.match(fieldWiring, /if \(chip\.disabled\) return/);

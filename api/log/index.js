@@ -85,12 +85,16 @@ module.exports = async function (context, req) {
         return store.ok(context, await require("../shared/list-outreach").forUser(who));
       }
       if (req.query?.field_history === "1") {
+        // Desktop supplies local midnight in UTC. Keep the original bounded Field response.
+        const since = req.query.since ? new Date(req.query.since) : null;
+        if (since && (!Number.isFinite(+since) || +since < Date.now()-366*86400000 || +since>Date.now()+60000))
+          throw Object.assign(new Error("Invalid history period."),{statusCode:400});
         const [activity, email] = await Promise.allSettled([
-          activities.recentFieldActivity(who),
+          activities.recentFieldActivity(who, undefined, since),
           req.query.batch_emails === "1"
-            ? require("../shared/email-store").listBatches(who.id, 100, true).then(batches => {
+            ? require("../shared/email-store").listBatches(who.id, since ? Infinity : 100, true).then(batches => {
               const byId = new Map(batches.map(batch => [batch.id, batch]));
-              return batches.map(batch => ({
+              return batches.filter(b => !since || Date.parse(b.listLastSentUtc || b.createdUtc) >= +since).map(batch => ({
               kind:"email", batchId:batch.id, name:batch.name || batch.sourceListName || "Email batch",
               at:batch.listLastSentUtc || batch.createdUtc, status:batch.status,
               discarded:!!batch.discardedUtc || (batch.status==="canceled" && !batch.mode && !batch.approvedUtc && !batch.sentCount),

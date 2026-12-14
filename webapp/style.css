@@ -2516,3 +2516,69 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 #firms .firm-line details[open]{display:block}
 #firms .firm-line:has(details[open]) details{width:100%;display:flex;align-items:center}
 #activityDrawer em.attention{color:var(--m-fund,#f7ba69)}
+
+/* Keep filter targets stationary while counts and active criteria change. */
+#activityDrawer .history-range[hidden]{display:none}
+#activityDrawer .history-range button:disabled{opacity:.45;cursor:default}
+#panel,#panel header,#firms,#firmChoices{scrollbar-gutter:stable}
+#panel header{overflow-x:hidden}
+#panel .filter-head{height:34px;gap:6px}
+#panel .filter-head-actions{flex:0 0 36px;justify-content:end}
+#panel #activeFilters{flex:1;min-width:0;margin:0;flex-wrap:nowrap;overflow-x:auto;align-items:center;scrollbar-width:thin}
+#panel #activeFilters .filter-chip{white-space:nowrap;flex:none}
+#panel #activeFilters::-webkit-scrollbar{height:5px}
+#filterPane .filter-group>summary{padding:10px 0;gap:10px}
+#filterPane .filter-group>summary div{min-width:0;flex:1}
+#filterPane .filter-group>summary small{display:block;color:var(--muted);font-size:11px;font-weight:400;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#filterPane summary svg{width:17px;height:17px;fill:none;stroke:var(--muted);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#filterPane details[open] summary svg{stroke:var(--accent)}
+#filterPane .filter-group>summary:after{flex:none}
+#filterPane .filter-row{min-height:38px}
+#filterPane .filter-row>.label{font-size:12px}
+#firmChoices{height:192px}
+#firmChoices label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:28px;box-sizing:border-box}
+#firmChoices input{flex:none}
+#panel .firm-head-actions{gap:4px}
+#firmPanel .block-head{height:30px;flex-wrap:nowrap}
+#firmPanel .block-head .label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#firmPanel .firm-head-actions{flex:none}
+#firmPanel #firmOrder{width:106px}
+#panel #quickFilters button{min-width:0;font-size:11.5px}
+@media(min-width:761px){
+  #panel #notice{position:fixed;z-index:1510;bottom:16px;left:calc(var(--panel-w) + 12px);max-width:min(420px,calc(100vw - var(--panel-w) - 36px));box-shadow:var(--shadow);background:var(--panel)}
+  #panel header{max-height:min(62vh,520px)}
+  #panel .scope-filters{gap:6px}
+  #panel .scope-filter .switch-lbl{font-size:11px}
+  #panel .filter-switch-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(min-width:975px) and (max-width:1010px){
+  :root{--desk-bar:58px}
+  #desktopNav>div{height:100%}
+  #app #statsBar{height:58px;top:0;left:var(--panel-w);right:84px}
+  #statsBar .stats-toolbar,#statsBar .stats-assets,#statsBar .stats-strategies{gap:6px}
+}
+
+@media(min-width:761px){
+  #panel header{scrollbar-gutter:auto;max-height:none;overflow:visible}
+  #panel .scope-filter{flex:0 0 auto;gap:6px}
+  #panel .scope-filters{justify-content:space-between}
+  #panel .scope-filter .switch-ui{width:30px;height:17px}
+  #panel .scope-filter .switch-ui::after{width:11px;height:11px}
+  #panel .scope-filter input:checked+.switch-ui::after{transform:translateX(13px)}
+  #panel .filter-switch-cell .switch.compact{min-height:36px}
+  #panel .filter-switch-cell .switch.compact.on .switch-lbl:before{content:none}
+  #panel .filter-switch-cell .switch.compact.on{box-shadow:inset 0 -2px var(--accent)}
+  #filterPane .filter-group .outreach-controls [role=status]{min-height:14px}
+}
+@media(min-width:761px) and (max-height:550px){
+  #panel header{position:relative}
+}
+
+.advisor-directory-foot{display:none}
+@media(min-width:761px){
+  #panel .advisor-directory-foot{display:block;position:sticky;bottom:0;flex:none;margin-top:auto;z-index:4;background:var(--panel);padding:10px 16px;border-top:1px solid var(--hair)}
+  #showAdvisors{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;padding:9px;border:1px solid #39756e;border-radius:8px;color:var(--accent);background:#193032;font:inherit;font-weight:600;font-size:13px;cursor:pointer}
+  #showAdvisors:hover{background:#214241}
+  #showAdvisors svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round}
+  #panel{scroll-padding-bottom:62px}
+}

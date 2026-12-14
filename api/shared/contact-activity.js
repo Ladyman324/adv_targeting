@@ -271,9 +271,10 @@ async function recentCalls(who, team, deps = store) {
   return Array.from(best, ([id, [at, by]]) => team ? [id, at, by] : [id, at]);
 }
 
-async function recentFieldActivity(who, st = store) {
+async function recentFieldActivity(who, st = store, since = null) {
   const client = await st.contactActivityTable();
-  const cutoff = new Date(Date.now() - 90 * 86400000);
+  const cutoff = since || new Date(Date.now() - 90 * 86400000);
+  const limit = since ? Infinity : 100;
   const filter = odata`PartitionKey eq ${who.id} and RowKey ge ${"activity-"} and RowKey lt ${"activity."} and Timestamp ge ${cutoff}`;
   const records = [];
   for await (const row of client.listEntities({ queryOptions: { filter, select: ["data", "by", "syncStatus", "syncReason"] } })) {
@@ -282,11 +283,12 @@ async function recentFieldActivity(who, st = store) {
     records.push({ ...cardRow({ ...activity, by:row.by, syncStatus:row.syncStatus, syncReason:row.syncReason }, activity.key),
       name:primary?.name || activity.key });
   }
-  const legacy = (await st.recentForUser(who,100,cutoff.toISOString())).map(row => {
+  const legacy = (await st.recentForUser(who,limit,cutoff.toISOString())).map(row => {
     const result = legacyRow(row);
     return result && { ...result, name:row.advisorName || row.crd };
   }).filter(Boolean);
-  return records.concat(legacy).sort((a,b) => timestamp(b.at) - timestamp(a.at)).slice(0,100)
+  return records.concat(legacy).filter(r => !since || timestamp(r.at) >= cutoff.getTime())
+    .sort((a,b) => timestamp(b.at) - timestamp(a.at)).slice(0,limit)
     .map(({ id, kind, at, label, note, name, status, syncReason }) => ({ id, kind, at, label, note, name, status, syncReason }));
 }
 

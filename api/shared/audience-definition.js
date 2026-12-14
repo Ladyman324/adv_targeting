@@ -27,7 +27,7 @@ const STRING_FILTERS = new Set(["reg", "lastEmailed", "lastCalled", "joinedFirm"
 // every audience saved before the team view existed was built on.
 const STRING_DEFAULTS = { reg: "all", emailScope: "me", callScope: "me" };
 const FILTER_KEYS = new Set([...ARRAY_FILTERS, ...BOOLEAN_FILTERS, ...STRING_FILTERS,
-  "assetProducts"]);
+  "assetProducts", "quickAct", "quickDirect", "outreach"]);
 const ENUMS = {
   aum: new Set(["lt100m", "100m1b", "1b10b", "10b100b", "gt100b"]),
   roles: new Set(["key", "dd", "scheduler"]),
@@ -113,6 +113,19 @@ function normalizeFilters(value) {
     filters[key] = ENUMS[key] ? enumArray(input[key], key)
       : array(input[key], `filters.${key}`);
   for (const key of BOOLEAN_FILTERS) filters[key] = input[key] === true;
+  for (const key of ["quickAct","quickDirect"]) {
+    if (key in input && typeof input[key] !== "boolean") throw bad("Invalid quick filter.");
+    if (input[key]) filters[key] = true;
+  }
+  if ("outreach" in input) {
+    const rule = object(input.outreach, "outreach");
+    const {kind, scope, days} = rule;
+    if (Object.keys(rule).length !== 3 || !["call","email","both","touch","meeting","reply"].includes(kind)
+        || !["me","team"].includes(scope) || ![30,60,90,180,365].includes(days)
+        || (scope === "team" && ["touch","meeting","reply"].includes(kind)))
+      throw bad("Invalid outreach filter.");
+    filters.outreach = {kind, scope, days};
+  }
   filters.assetProducts = assetProducts(input.assetProducts);
   // An empty product selection retains legacy assetsOnly semantics (Any EIC).
   // Specific products imply an asset restriction; clients match them with OR.
@@ -129,13 +142,15 @@ function normalizeDefinition(value) {
   for (const key of Object.keys(input))
     if (!["version", "scope", "filters"].includes(key))
       throw bad(`definition.${key} is not supported.`);
-  if (![1, 2].includes(Number(input.version)))
-    throw bad("definition.version must be 1 or 2.");
+  if (![1, 2, 3].includes(Number(input.version)))
+    throw bad("definition.version must be 1, 2 or 3.");
   const filters = normalizeFilters(input.filters);
+  const extended = !!(filters.quickAct || filters.quickDirect || filters.outreach);
+  if (extended !== (Number(input.version) === 3)) throw bad("Extended filters require version 3.");
   const definition = {
     // Legacy clients reject v2 instead of ignoring products and broadening to Any EIC.
     // Empty products have the original v1 semantics, even on a v2 input.
-    version: filters.assetProducts.length ? 2 : 1,
+    version: extended ? 3 : filters.assetProducts.length ? 2 : 1,
     scope: normalizeScope(input.scope),
     filters,
   };
