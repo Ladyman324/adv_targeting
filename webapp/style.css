@@ -2448,8 +2448,9 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 #quickFilters button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--panel));box-shadow:inset 0 -2px var(--accent)}
 #quickFilters[hidden],#activeFilters[hidden],#activeFilters button[hidden],#firmSort[hidden]{display:none}
 #activeFilters:not([hidden]){margin-top:7px}
-#filterPane{padding:10px 16px}
-#filterPane>summary{font-size:13px}
+#filterPane{padding:0 16px}
+#filterPane>summary{font-size:13px;line-height:20px;padding-block:10px}
+#filterPane>summary::after{line-height:20px}
 #filterPane>summary:after{content:"›";font-size:16px}
 #filterPane[open]>summary:after{content:"⌄"}
 #filterPane .filter-group>summary{padding:10px 0;font-size:13px}
@@ -2505,11 +2506,10 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 #filterPane .filter-group[open]>summary:after{transform:rotate(90deg);color:var(--accent)}
 #filterPane .filter-group[open]{padding-bottom:12px}
 #filterPane .filter-group>summary:hover{color:var(--accent)}
-#filterPane[open]>summary{padding-bottom:8px}
 #panel:has(#filterPane[open]) header{position:relative}
 #panel:has(#filterPane[open]) #firmPanel{display:none}
 #filterPane[open]{flex:1 0 auto}
-#panel:has(#filterPane[open]) #filterPane>summary{position:sticky;top:0;background:var(--panel);z-index:2;padding-block:10px}
+#panel:has(#filterPane[open]) #filterPane>summary{position:sticky;top:0;background:var(--panel);z-index:2}
 #firms .firm-line .frow{background:none}
 #firms .firm-line .frow.active{background:color-mix(in srgb,var(--accent) 12%,var(--panel));outline-color:var(--accent)}
 #firms .firm-line:hover{background:var(--panel-2)}
@@ -2650,3 +2650,12 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .freshness-view .freshness-table th{position:sticky;top:0;background:var(--panel-2);z-index:1}
 .freshness-view .freshness-table td{font-variant-numeric:tabular-nums}
 .freshness-view .freshness-status[data-state=current]{color:var(--accent)}
+
+#filterPane:not([open]) .filter-return-label,#filterPane[open] .filter-open-label{display:none}
+#filterPane[open]>summary:after{content:none}
+.filter-return-label{color:var(--accent)}
+.no-crd{display:inline-block;font-size:11px;font-weight:550;line-height:1.5;padding:1px 6px;border-radius:5px;background:var(--panel-2);color:var(--muted);border:1px solid var(--hair)}
+.desk-act-contact{font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.desk-act-contact>p{margin:0 0 9px}
+.desk-act-contact>p>b{font-weight:500;color:var(--muted);margin-right:5px}
+.desk-act-contact .act-contact-actions{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}

@@ -17,7 +17,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  if(u.hostname!=='fixture.test'||r.method()!=='GET') return route.abort();
  const name=u.pathname.slice(1)||'index.html';
  if(name.startsWith('api/')||name.startsWith('.auth')){
- const obj=name==='.auth/me'?{clientPrincipal:{userDetails:'rep@example.test'}}:
+ const obj=u.searchParams.get('mode')==='person'?{contacts:[{
+   contactKey:'act-0123456789abcdef0123456789',name:'Mr. Example Person',company:'Sample Advisors',
+   email:'example@sample.test',emailApproved:true,primary:{city:'Atlanta',state:'GA'}
+ }]}:name==='.auth/me'?{clientPrincipal:{userDetails:'rep@example.test'}}:
  u.searchParams.has("staff")?{self:{id:"rep@eicatlanta.com"},people:[
    {id:"rep@eicatlanta.com",name:"Example Rep"},{id:"owner@eicatlanta.com",name:"External Rep"},
    {id:"desk@eicatlanta.com",name:"Sales Desk",aliases:["Desk User"]}]}:
@@ -40,6 +43,24 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.waitForTimeout(1300);
  assert.equal(await page.locator("#selectsOnly").isChecked(),true);
  assert.equal(await page.locator("#advancedCount").textContent(),"");
+ if(await page.locator('[data-training-video="dismiss"]').isVisible())await page.locator('[data-training-video="dismiss"]').click();
+ const filterSwitch=page.locator('#filterPane>summary');
+ const origin=await filterSwitch.boundingBox();
+ await filterSwitch.click();
+ assert.equal((await filterSwitch.innerText()).trim(),'← Back to firms in view');
+ assert.deepEqual(await filterSwitch.boundingBox(),origin);
+ await filterSwitch.click();
+ assert.deepEqual(await filterSwitch.boundingBox(),origin);
+ await page.fill('#globalSearch','example@sample.test');
+ const hit=page.locator('#advisorResults [data-act-hit]');
+ await hit.waitFor();
+ assert.equal(await page.getByText(/No advisor match/).count(),0);
+ await hit.click();
+ await page.locator('#firmOverview .desk-act-contact [data-act-email]').waitFor();
+ assert.equal(await page.locator('#firmOverviewName .no-crd').textContent(),'No linked CRD');
+ assert.equal(await page.locator('dialog.act-dialog').count(),0);
+ await page.locator('#firmOverviewClose').click();
+ await page.fill('#globalSearch','');
  assert.equal(await page.locator('[data-clear-filter="selects"]').count(),1);
  await page.evaluate(async()=>{
    document.querySelector("#filterPane").open=true;

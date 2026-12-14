@@ -11,7 +11,7 @@
     linked: "In ACT!", added: "Added to ACT!", review: "ACT! match needs review",
     unlinked: "Not in ACT!", pending: "ACT! addition needs verification", unknown: "ACT! status unavailable",
   };
-  let locate;
+  let locate, desktopContact;
   let openFirm;
   let assetBook;
 
@@ -249,9 +249,11 @@
     contactDetails(contact);
   }
 
-  function contactDetails(contact) {
-    const dialog = openDialog(contact.name);
-    const body = dialog.querySelector(".act-dialog-body");
+  function contactDetails(contact, push = true) {
+    const panel = desktopContact?.(contact, push);
+    const dialog = panel ? null : openDialog(contact.name);
+    const body = panel?.body || dialog.querySelector(".act-dialog-body");
+    const close = panel?.close || (() => dialog.close());
     const dial = root.Dial;
     const key = contact.contactKey;
     const tel = key && dial?.state.ready && dial.telHref(key, contact.phone);
@@ -259,12 +261,12 @@
     const firmLink = firm && /^\d+$/.test(contact.firmCrd || "") && openFirm
       ? `<button type="button" class="ask-btn" data-act-firm>${esc(firm)}</button>` : esc(firm);
     if (isContactKey(key)) directory.set(key, contact);
-    body.innerHTML = `<p>${badge("linked")} ${chip("No matching CRD")}</p>
+    body.innerHTML = `${panel ? "" : `<p>${badge("linked")} ${chip("No matching CRD")}</p>`}
       ${contact.owner ? `<p class="ca-owner">● EIC relationship — owned by ${esc(contact.owner)}</p>` : ""}
       ${contact.title ? `<p>${esc(contact.title)}</p>` : ""}
       <p><b>Working office from ACT!</b> ${esc(address(contact.primary) || "Address unavailable")}</p>
-      ${contact.phone ? `<p><b>Phone</b> ${esc(contact.phone)}${!tel && dial?.isDnc(key) ? " ? Do not call" : ""}</p>` : ""}
-      ${contact.email ? `<p><b>Email</b> ${esc(contact.email)}${key && !contact.emailApproved ? " ? Needs review" : ""}</p>` : ""}
+      ${contact.phone ? `<p><b>Phone</b> ${esc(contact.phone)}${!tel && dial?.isDnc(key) ? " · Do not call" : ""}</p>` : ""}
+      ${contact.email ? `<p><b>Email</b> ${esc(contact.email)}${key && !contact.emailApproved ? " · Needs review" : ""}</p>` : ""}
       <div class="act-contact-actions">
         ${tel ? `<a class="ask-btn" href="${esc(tel)}" data-act-call>Call</a>` : ""}
         ${key && contact.emailApproved ? '<button type="button" class="ask-btn" data-act-email>Email</button>' : ""}
@@ -283,8 +285,8 @@
       ...(contact.emailApproved ? {} : { followUp:null }),
     });
     const status = body.querySelector(".act-result");
-    body.querySelector("[data-act-pin]")?.addEventListener("click", () => { locate(contact); dialog.close(); });
-    body.querySelector("[data-act-firm]")?.addEventListener("click", () => { dialog.close(); openFirm(contact.firmCrd); });
+    body.querySelector("[data-act-pin]")?.addEventListener("click", () => { locate(contact); close(); });
+    body.querySelector("[data-act-firm]")?.addEventListener("click", () => { if (!panel) close(); openFirm(contact.firmCrd); });
     body.querySelector("[data-act-call]")?.addEventListener("click", event => {
       if (dial.isDnc(key)) {
         event.preventDefault();
@@ -294,7 +296,7 @@
       root.ContactActivityView.dial(body, contact.phone);
     });
     body.querySelector("[data-act-email]")?.addEventListener("click", () => {
-      dialog.close();
+      close();
       root.EmailComposer?.open([snapshot(contact)]);
     });
     const queue = body.querySelector("[data-act-queue]");
@@ -312,7 +314,7 @@
     if (picker) {
       const owner = root.AdvisorListWorkspace?.();
       (owner ? dial.readLists(owner.id) : dial.loadLists()).then(lists => {
-        if (!dialog.isConnected) return;
+        if (!picker.isConnected) return;
         const choices = lists.filter(list => !/^(?:role-|__)/.test(list.id));
         if (!choices.length) return;
         const body = picker.querySelector("div");
@@ -334,6 +336,11 @@
     }
   }
 
+  async function searchContacts(query, signal) {
+    const result = await request("?mode=person&search=" + encodeURIComponent(query), undefined, signal);
+    return result.contacts;
+  }
+
   const searches = new WeakMap();
   function searchInto(host, query, onChange = () => {}, onSelect = () => {}, action = null, include = () => true, quick = null) {
     query = String(query || "").trim().toLowerCase();
@@ -347,9 +354,9 @@
     if (query.length < 2 || !/[^\d\s]/.test(query)) return;
     const controller = new AbortController();
     searches.set(host, { query, controller });
-    request("?mode=person&search=" + encodeURIComponent(query), undefined, controller.signal).then((result) => {
-      if (controller.signal.aborted || !result.contacts.length) return;
-      const contacts = result.contacts.filter(include).slice(0, 8);
+    searchContacts(query, controller.signal).then((results) => {
+      if (controller.signal.aborted || !results.length) return;
+      const contacts = results.filter(include).slice(0, 8);
       if (!contacts.length) return;
       host.innerHTML = `<div class="act-search-heading">ACT! contacts <small>No matching CRD</small></div>
         ${contacts.map((contact, i) => `${quick ? '<div class="ares-person">' : ""}<button type="button" class="act-search-result" data-act-hit="${i}">
@@ -382,6 +389,7 @@
     node.querySelectorAll("[data-act-profile]").forEach(mount);
   }
   root.ActAddresses = { slot, officeSlot, badgeSlot, render, searchInto,
+    searchContacts, setDesktopContact: callback => { desktopContact = callback; },
     isContactKey, current, snapshot, buildingContacts, loadListContacts, openByKey, contactDetails,
     refreshAssetDisplay, setAssetBook: callback => { assetBook = callback; },
     setLocator: (callback, firmCallback) => { locate = callback; openFirm = firmCallback; } };

@@ -4648,15 +4648,16 @@ async function openListMember(id, detail){
   if (!item) return;
   closeListManager(false);
   if (ActAddresses.isContactKey(id)) {
+    listMemberReturn = id;
+    detailsHistory = [];
     try {
       await ActAddresses.openByKey(id);
-      const dialog = document.querySelector("dialog.act-dialog[open]");
-      if (dialog) {
-        dialog.addEventListener("close", () => restoreListMember(id), { once:true });
-        return;
-      }
-    } finally {
-      if (!document.querySelector("dialog.act-dialog[open]")) restoreListMember(id);
+      detailsHistory = [];
+      syncDetailsHeader();
+      detailsBack.focus();
+    } catch (error) {
+      returnFromListMember();
+      showNotice(error.message);
     }
     return;
   }
@@ -6656,6 +6657,7 @@ let detailsHistory = [];
 
 function detailKey(entry){
   if (!entry) return "";
+  if (entry.type === "act-contact") return "act-contact:" + entry.contact.contactKey;
   if (entry.type === "firm") return `firm:${entry.crd}`;
   if (entry.type === "advisor") return `advisor:${entry.feature.properties.id}:${addrKey(entry.feature.properties)}`;
   if (entry.type === "location") return `location:${entry.location.lat}:${entry.location.lon}:${entry.location.addr}:${entry.onlyFirm || ""}`;
@@ -6721,6 +6723,7 @@ function syncDetailHash(entry){
 
 async function renderDetailEntry(entry, push=false){
   if (!entry) return;
+  if (entry.type === "act-contact") return ActAddresses.contactDetails(entry.contact, push);
   if (entry.type === "firm") return openFirmOverview(entry.crd, false, push);
   if (entry.type === "advisor") return openAdvisorDetails(entry.feature, push);
   if (entry.type === "location") return openRoster(entry.location, push, entry.onlyFirm, entry.roster);
@@ -7747,7 +7750,25 @@ scopeSel.addEventListener("change", () => switchScope(scopeSel.value));
 // out of scope for that reason; city / ZIP / state cover what a rep types.
 const searchBox = document.getElementById("globalSearch");
 const locOut = document.getElementById("locResults");
-const actOut = document.getElementById("actSearchResults");
+let directoryHits = [], directoryRequest;
+function resetDirectorySearch(){
+  directoryRequest?.abort();
+  directoryHits = [];
+}
+async function findDirectoryContacts(query){
+  resetDirectorySearch();
+  if (query.length < 2 || !/[^\d\s]/.test(query)) return;
+  const request = directoryRequest = new AbortController();
+  try {
+    const rows = await ActAddresses.searchContacts(query, request.signal);
+    if (request.signal.aborted || advQuery !== query || !rows.length) return;
+    directoryHits = rows.slice(0,8);
+    renderNationalSearch();
+    updateGlobalResults();
+  } catch (error) {
+    if (!request.signal.aborted) console.warn("ACT! search unavailable");
+  }
+}
 const globalOut = document.getElementById("globalResults");
 let locSug = [];
 
@@ -10220,7 +10241,7 @@ function clearSearch(redrawMap = false){
   advQuery = ""; locSug = [];
   locOut.innerHTML = ""; locOut.hidden = true;
   advOut.innerHTML = ""; advOut.hidden = true;
-  ActAddresses.searchInto(actOut, "");
+  resetDirectorySearch();
   globalOut.hidden = true;
   if (redrawMap) redraw();
 }
@@ -10253,7 +10274,7 @@ function positionGlobalResults(){
 }
 
 function updateGlobalResults(){
-  globalOut.hidden = locOut.hidden && advOut.hidden && actOut.hidden;
+  globalOut.hidden = locOut.hidden && advOut.hidden;
   globalOut.querySelector(".quick-bar")?.remove();
   if (globalOut.querySelector("[data-quick-id]")) globalOut.insertAdjacentHTML("beforeend",quickBar());
   positionGlobalResults();
@@ -10263,8 +10284,8 @@ function runSearch(){
   if (!searchBox.value.trim()){ clearSearch(); return; }
   renderLocSuggest();
   advQuery = searchBox.value.trim().toLowerCase();
+  findDirectoryContacts(advQuery);
   renderAdvisorResults();
-  ActAddresses.searchInto(actOut, advQuery, updateGlobalResults, () => { globalOut.hidden = true; },null,undefined,quickButton);
   updateGlobalResults();
 }
 
@@ -10275,7 +10296,7 @@ addEventListener("resize", positionGlobalResults);
 
 searchBox.addEventListener("input", () => {
   clearTimeout(searchTimer);
-  ActAddresses.searchInto(actOut, "");
+  resetDirectorySearch();
   if (!searchBox.value.trim()){
     const wasFocused = !!focusedAdvisorId;
     focusedAdvisorId = null; focusedAdvisorLabel = "";
@@ -10318,7 +10339,7 @@ searchBox.addEventListener("keydown", e => {
     }
     const first = locationLike
       ? locOut.querySelector(".lres")
-      : advOut.querySelector(".ares") || actOut.querySelector("[data-act-hit]") || locOut.querySelector(".lres");
+      : advOut.querySelector(".ares") || locOut.querySelector(".lres");
     if (first) first.click();
     else if (locationLike && SUPPORT.geo !== "ready")
       showNotice(SUPPORT.geo === "failed"
@@ -10333,7 +10354,7 @@ searchBox.addEventListener("keydown", e => {
 // save/restore of the query across the scope switch.
 globalOut.addEventListener("click", e => {
   if (!e.target.closest(".ares, .lres")) return;
-  ActAddresses.searchInto(actOut, "");
+  resetDirectorySearch();
   locOut.innerHTML = ""; locOut.hidden = true;
   globalOut.hidden = true;
 });
@@ -10649,6 +10670,35 @@ function searchCity(i){
   return d[i] || "";
 }
 
+function directoryName(contact){
+  return String(contact.name || "").replace(/^(mr|mrs|ms|dr|miss)\.?\s+/i, "");
+}
+function possibleAdvisor(contact, rows){
+  const {city, state} = contact.primary || {};
+  const name = looseName(directoryName(contact));
+  if (!name || !city || !state || !contact.company) return null;
+  const matches = rows.filter(row => [row[1],row[6]].some(n => n && looseName(n) === name) &&
+    looseName(searchFirm(row[2])) === looseName(contact.company) &&
+    looseName(searchCity(row[4])) === looseName(city) && row[3] === state);
+  return matches.length === 1 ? matches[0] : null;
+}
+async function suggestAdvisor(contact, body){
+  await loadSearchManifest();
+  const {prefix} = shardFor(directoryName(contact));
+  if (!prefix) return;
+  const rows = await loadSearchShard(prefix);
+  if (!body.isConnected || !rows) return;
+  const row = possibleAdvisor(contact, rows);
+  if (!row) return;
+  const review = document.createElement("button");
+  review.type = "button";
+  review.className = "ask-btn";
+  review.textContent = "Possible match · View CRD " + row[0] + " ›";
+  review.title = "Same name, firm, city and state. These records are still separate.";
+  review.onclick = () => openNationalAdvisor(row);
+  body.prepend(review);
+}
+
 function renderNationalSearch(){
   const q = advQuery;
   advOut.hidden = false;
@@ -10721,7 +10771,30 @@ function renderNationalSearch(){
           : hits.exhausted
             ? `Too many advisors match “${esc(searchBox.value)}” — type one more letter.`
             : `No advisor match for “${esc(searchBox.value)}”.`}</p>`;
-  advOut.innerHTML = firmsHtml + advisorsHtml;
+  advOut.innerHTML = firmsHtml + (directoryHits.length && !advisorRows.length && !hits.error
+    ? '<p class="result-label">Advisors</p>' : advisorsHtml);
+  // Keep SEC ranking intact. Place a possible ACT! counterpart next to its
+  // namesake without inheriting any permissions, addresses or recipient IDs.
+  const directoryRows = document.createDocumentFragment();
+  for (const contact of directoryHits) {
+    const name = directoryName(contact);
+    const city = contact.primary?.city, state = contact.primary?.state;
+    const match = advisorRows.indexOf(possibleAdvisor(contact, advisorRows));
+    const item = document.createElement("div");
+    item.className = "ares-person";
+    item.innerHTML = `<button type="button" class="ares" data-act-hit="${esc(contact.contactKey)}">
+      <span class="an">${esc(name)} <span class="no-crd">ACT! · No linked CRD</span></span>
+      <span class="af">${esc(contact.company || contact.firm || "")}</span>
+      <span class="ac">${esc([city,state].filter(Boolean).join(", "))}</span>
+      ${match < 0 ? "" : `<span class="ac">Possible match · Review CRD ${esc(advisorRows[match][0])}</span>`}
+      </button>${quickButton(contact.contactKey)}`;
+    item.firstElementChild.onclick = () => ActAddresses.contactDetails(contact);
+    if (match >= 0) advOut.querySelector(`[data-national-advisor="${match}"]`).parentElement.after(item);
+    else directoryRows.append(item);
+  }
+  const people = advOut.querySelectorAll("[data-national-advisor], [data-act-hit]");
+  if (people.length) people[Math.min(2,people.length-1)].parentElement.after(directoryRows);
+  else advOut.append(directoryRows);
   advOut.querySelector('[data-retry-advisor-search]')?.addEventListener('click', () => {
     SEARCH_SHARD_ERRORS.delete(hits.error);
     renderNationalSearch();
@@ -11432,6 +11505,23 @@ document.addEventListener("click", async e => {
 function openAdvisorPopup(f, row){
   openAdvisorDetails(f);
 }
+
+ActAddresses.setDesktopContact((contact, push) => {
+  beginDetails({type:"act-contact", contact}, push);
+  openFirmCrd = null;
+  syncDetailHash(null);
+  detailsDrawer.dataset.detailsType = "advisor";
+  document.getElementById("detailsKind").textContent = "Advisor";
+  document.getElementById("firmOverviewName").innerHTML =
+    `<span class="desk-name">${esc(contact.name)}</span><span class="no-crd">No linked CRD</span>`;
+  document.getElementById("firmOverviewMeta").textContent =
+    [contact.company || contact.firm, "ACT!"].filter(Boolean).join(" · ");
+  const body = document.createElement("div");
+  body.className = "desk-act-contact";
+  document.getElementById("firmOverviewBody").replaceChildren(body);
+  suggestAdvisor(contact, body).catch(() => {}); // The ACT! record is usable without the SEC index.
+  return {body, close:closeDetails};
+});
 
 function openAdvisorDetails(f, detailPush=true){
   if (!f) return;
