@@ -278,7 +278,7 @@ function render(rows, note){
   ROWS = rows;
   if (note !== undefined) { NOTE = note; limit = PAGE; }
 
-  const matched = fieldResultsInOrder(rows.filter(r => passes(r)));
+  const matched = fieldResultsInOrder(rows.filter(r => passes(r) && Outreach.matchesOutreach(fieldRules.find,r[COL.crd])));
   const shown = matched.slice(0, limit);
   if (!shown.some(row => String(row[COL.crd]) === expandedAdvisorCrd)) expandedAdvisorCrd = "";
   const count = $("fieldResultCount");
@@ -714,16 +714,19 @@ function mountInlineAdvisor(detail, row) {
     <div class="field-office" data-location hidden></div>
     ${!inBuilding ? `<button type="button" ${neighbors.length ? "" : "hidden"} class="field-inline-building" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 22h22M5 22V2h12v20m0-14h5v14M8 6h1m4 0h1M8 10h1m4 0h1M8 14h1m4 0h1M10 22v-4h2v4"/></svg>
-      <span data-neighbor-count>${neighbors.length} other advisor${neighbors.length === 1 ? "" : "s"} in this building</span> <span aria-hidden="true">›</span>
+      <span data-neighbor-count>Checking this building…</span> <span aria-hidden="true">›</span>
     </button>` : ""}`;
   showOffice(detail,row);
   const building = detail.querySelector(".field-inline-building");
   if (building) {
-    const ready=buildingRoster(row,neighbors).then(result=>{
+    const ready=buildingRoster(row,neighbors).catch(()=>{
+      building.title="Only downloaded contacts available";
+      return neighbors;
+    }).then(result=>{
       neighbors=result;
       building.hidden=!result.length;
       building.querySelector("[data-neighbor-count]").textContent=result.length+" other advisor"+(result.length===1?"":"s")+" in this building";
-    }).catch(()=>{ building.title="Only downloaded contacts available"; });
+    });
     building.onclick=async()=>{
       building.disabled=true;
       await ready;
@@ -879,10 +882,19 @@ async function buildingRoster(r,initial){
   const [data,extra]=await Promise.all([stateOffices(state).catch(()=>null),
     ActAddresses.buildingContacts(...parts).catch(()=>[])]);
   const rows=new Map(initial.map(o=>[String(o[COL.crd]),o]));
+  let exactOnly=false;
   if (data){
-    const pins=OfficeIndex.resolve(data.byStreet.get(key)||[]);
+    let pins=OfficeIndex.resolve(data.byStreet.get(key)||[]);
     const self=pins.find(o=>String(o.pin[6])===id);
-    if (self && !self.key) return [];
+    // Mirror desktop's exact office fallback for pins far from the street's modal geocode.
+    if (self && !self.key) {
+      const exact=pins.filter(o=>o.lon===self.lon && o.lat===self.lat &&
+        o.pin[3]===self.pin[3] && o.pin[4]===self.pin[4] && o.pin[5]===self.pin[5]);
+      const ids=new Set(exact.map(o=>String(o.pin[6])));
+      for (const other of rows.keys()) if (!ids.has(other)) rows.delete(other);
+      exactOnly=true;
+      pins=exact.map(o=>({...o,key:"exact"}));
+    }
     for (const o of pins) if (!o.key) rows.delete(String(o.pin[6]));
     const matches=pins.filter(o=>o.key && String(o.pin[6])!==id);
     const cells=new Set(matches.map(o=>Math.round(o.lat/CELL)+"_"+Math.round(o.lon/CELL)));
@@ -899,7 +911,7 @@ async function buildingRoster(r,initial){
       rows.set(other,item);
     }
   }
-  for (const contact of extra) if (contact.contactKey!==id)
+  if (!exactOnly) for (const contact of extra) if (contact.contactKey!==id)
     rows.set(contact.contactKey,memberSnapshotRow(null,contact));
   return [...rows.values()];
 }
@@ -1627,8 +1639,47 @@ function reportFieldListError(error){
 let memberSort = "list", memberFilter = "all";
 let memberObserver;
 let memberVisits = {}, memberDays = 30, memberScope = "me", memberRequest = 0;
+const fieldRules={find:null,members:null};
+function fieldRuleControls(key,options){
+  const n=Object.keys(options?.interactions||{}).length;
+  return `<details class="field-activity-rules" data-rules="${key}">
+    <summary>Sales activity${n?" ("+n+")":""}</summary>
+    ${Outreach.interactionControls(options||{})}
+    <small>Your recorded meetings and email replies. Known automatic replies and bounces excluded.</small>
+    <small role="status"></small></details>`;
+}
+$("status").insertAdjacentHTML("beforebegin",fieldRuleControls("find"));
+document.addEventListener("change",async event=>{
+  const parent=event.target.closest(".field-activity-rules");
+  if (!parent) return;
+  const list=parent.dataset.rules==="members"?fieldList:null;
+  const target=fieldRules, key=parent.dataset.rules;
+  const options={kind:"all",now:Date.now()};
+  for(const row of parent.querySelectorAll("[data-interaction]")){
+    const [mode,days]=row.querySelectorAll("select");
+    days.disabled=!mode.value;
+    if(mode.value) (options.interactions??={})[row.dataset.interaction]={mode:mode.value,days:Number(days.value)};
+  }
+  target[key]=options;
+  const count=Object.keys(options.interactions||{}).length;
+  parent.querySelector("summary").textContent="Sales activity"+(count?" ("+count+")":"");
+  const status=parent.querySelector("[role=status]");
+  status.textContent=count?"Checking activity…":"";
+  if(list) {fieldListScroll=0;renderFieldMemberRows();}
+  try {
+    await Outreach.loadOutreachRules(options);
+    if(target[key]!==options)return;
+    status.textContent="";
+  } catch {
+    if(target[key]!==options)return;
+    options.failed=true;
+    status.textContent="History unavailable. Change the filter to retry.";
+  }
+  if(list) {if(fieldList===list)renderFieldMemberRows();}
+  else {limit=PAGE;render(ROWS);}
+});
 let shownMembers = [];
-function fieldSubset() { return memberFilter !== "all" || !!fieldMemberQuery.trim(); }
+function fieldSubset() { return !!fieldRules.members?.interactions || memberFilter !== "all" || !!fieldMemberQuery.trim(); }
 function setShownMembers(items) {
   shownMembers = items;
   const group = $("listsInner").querySelector(".field-directory-actions");
@@ -1677,7 +1728,7 @@ function renderListEdit(){
       <select id="memberDays" aria-label="Outreach period">${Outreach.ranges(memberDays)}</select>
       <select id="memberSort" aria-label="Sort members">${[["list","List order"],["name","Name"],["distance","Distance"],["assets","EIC assets"],["touch","Last interaction"]].map(([value,label]) =>
         `<option value="${value}"${memberSort === value ? " selected" : ""}>${label}</option>`).join("")}</select></div>
-    <small class="observed-hint">Recorded calls and observed sends only · History may be incomplete</small>
+    ${fieldRuleControls("members",fieldRules.members)}
     <small id="memberStatus" role="status"></small>${fieldListNotice()}
     <div id="fieldMemberRows"></div>`;
   loadIndex().then(() => {
@@ -1714,10 +1765,10 @@ function renderFieldMemberRows(){
   memberObserver?.disconnect();
   const q = fieldMemberQuery.trim().toLowerCase();
   const visited = memberVisits[memberFilter];
-  if (memberFilter !== "all" && !visited) {
+  if ((fieldRules.members?.interactions && !fieldRules.members.checks) || memberFilter !== "all" && !visited) {
     setShownMembers([]);
     host.replaceChildren();
-    $("memberStatus").textContent = visited === false ? "Outreach unavailable. Tap the filter to retry." : "Checking outreach…";
+    $("memberStatus").textContent = fieldRules.members?.failed || visited === false ? "Outreach unavailable. Tap the filter to retry." : "Checking outreach…";
     return;
   }
   const itemRow = item => memberCache.get(item) || item.row || memberSnapshotRow(item);
@@ -1726,7 +1777,7 @@ function renderFieldMemberRows(){
     const value = milesBetween(HERE.lat,HERE.lon,row);
     return Number.isFinite(value) ? value : Infinity;
   };
-  const entries = fieldList.items.filter(it => (!visited || !Outreach.recent(visited,it.crd,memberDays)) &&
+  const entries = fieldList.items.filter(it => Outreach.matchesOutreach(fieldRules.members,it.crd) && (!visited || !Outreach.recent(visited,it.crd,memberDays)) &&
     [it.name,it.firm,it.city,it.state].some(value => String(value || "").toLowerCase().includes(q)))
     .map(item => ({item,row:itemRow(item)}));
   const score = ({item,row}) => {
@@ -1805,6 +1856,7 @@ async function selectFieldList(id){
   const saved = await Dial.readList(id);
   if (!listsOpen || request !== fieldListRequest) return;
   fieldList = saved;
+  fieldRules.members=null;
   visitFieldList(id);
   memberFilter = "all"; memberSort = "list";
   fieldMemberQuery = "";
@@ -2517,6 +2569,7 @@ async function handleFieldListAction(button){
     }
     if (action === "smart") {
       memberFilter = "all"; memberSort = "list";
+      fieldRules.members=null;
       fieldList = { name:FIELD_ROLE_META[id].label, smart:id, items:flaggedField(id) };
       fieldMemberQuery = "";
       fieldListScroll = 0;

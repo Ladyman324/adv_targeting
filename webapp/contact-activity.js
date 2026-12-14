@@ -1431,5 +1431,32 @@ const Outreach = (() => {
   function recent(map,id,days,now = Date.now()) {
     return (map.get(String(id))||0) >= now-days*day;
   }
-  return {names,ranges,personal,load,relationships,combine,recent,interactionAge};
+  const interactionNames={meeting:"Last meeting",reply:"Email reply"};
+  function interactionControls(opts){
+    return Object.entries(interactionNames).map(([key,label])=>{
+      const rule=opts.interactions?.[key];
+      return `<div class="activity-rule" data-interaction="${key}">
+        <span>${label}</span><select aria-label="${label} condition">
+          <option value="">Any</option><option value="within" ${rule?.mode==="within"?"selected":""}>Within</option>
+          <option value="none" ${rule?.mode==="none"?"selected":""}>None in</option>
+        </select><select aria-label="${label} period" ${rule?"":"disabled"}>${ranges(rule?.days||90)}</select></div>`;
+    }).join("");
+  }
+  async function loadOutreachRules(options){
+    const rules=Object.entries(options.interactions||{});
+    if (options.interactions && !rules.length) throw Error("Missing interaction filters.");
+    const loads=rules.map(async ([key,rule])=>{
+      if (!Object.hasOwn(interactionNames,key) || !["within","none"].includes(rule.mode) ||
+          ![30,60,90,180,365].includes(rule.days)) throw Error("Invalid interaction filters.");
+      return {...rule,dates:await load(key,"me")};
+    });
+    if (options.kind!=="all") loads.push(load(options.kind,options.scope).then(dates=>({mode:"none",days:options.days,dates})));
+    options.checks=await Promise.all(loads);
+  }
+  function matchesOutreach(filter,id) {
+    if (!filter || (filter.kind==="all" && !filter.interactions)) return true;
+    return !!filter.checks && filter.checks.every(c=>recent(c.dates,id,c.days,filter.now)===(c.mode==="within"));
+  }
+  return {names,ranges,personal,load,relationships,combine,recent,interactionAge,
+    interactionNames,interactionControls,loadOutreachRules,matchesOutreach};
 })();

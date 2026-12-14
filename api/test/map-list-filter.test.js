@@ -41,6 +41,12 @@ test("map list scopes count contacts once and keep selected, visible, and matchi
   assert.equal(context.passesFilters({ id:"300" }), false);
   assert.equal(context.passesFilters({ id:"200" }), true);
   assert.equal(context.visibleAdvisorIds().join(","), "100," + act.contactKey);
+  vm.runInContext('directoryIds=new Set(["200"])',context);
+  assert.equal(context.passesFilters({ id:"100" }),false);
+  assert.equal(context.passesFilters({ id:"200" }),true);
+  assert.equal(context.passesFilters({ id:"300" }),false);
+  vm.runInContext('directoryIds=null',context);
+  assert.equal(context.passesFilters({ id:"100" }),true);
   const captured = context.mapListScopes(new Set(["200", noPin.contactKey]));
   assert.equal(captured.selected.join(","), "200," + noPin.contactKey);
   assert.equal(captured.matches.join(","), ["100", "200", act.contactKey, noPin.contactKey].join(","));
@@ -66,7 +72,7 @@ test("adding 24 contacts to a list with six already on it appends 18 in order", 
 });
 
 test("dynamic lists require regional filter rules that can be reapplied", () => {
-  const context = { scope:"US", lassoPolygon:null, mapListFilter:null, mapOutreach:null };
+  const context = { scope:"US", directoryIds:null, lassoPolygon:null, mapListFilter:null, mapOutreach:null };
   vm.createContext(context);
   vm.runInContext(section("function dynamicAudienceIssue(", "async function saveDynamicList("), context);
   assert.match(context.dynamicAudienceIssue(), /Choose a state or sales territory/);
@@ -75,6 +81,9 @@ test("dynamic lists require regional filter rules that can be reapplied", () => 
   context.mapOutreach={kind:"both",days:60};
   assert.equal(context.dynamicAudienceIssue(), "");
   context.mapOutreach=null;
+  context.directoryIds = new Set(["100"]);
+  assert.match(context.dynamicAudienceIssue(), /temporary advisor filter/);
+  context.directoryIds = null;
   context.lassoPolygon = [[33, -84]];
   assert.match(context.dynamicAudienceIssue(), /Clear the lasso or list filter/);
   context.lassoPolygon = null;

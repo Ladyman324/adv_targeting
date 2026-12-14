@@ -27,9 +27,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
    {kind:"meeting",name:"Test advisor",at:now,note:"Meeting note"},
    {kind:"email",name:"Test batch",at:now,batchId:"sample",status:"paused",sent:3,recipients:10}
  ]}:
- u.searchParams.has("relationships")?{connected:[[key,now]],meetings:[]}:
+ u.searchParams.has("relationships")?{connected:[[key,now]],meetings:[["999",now]]}:
  u.searchParams.has("timeline")?{rows:[{kind:"call",at:now,id:"abc",label:"Call · Voicemail",by:"Matt Keeter",source:"Map",note:"Example message"}],last:now}:
- {entries:[[key,now]],replyEntries:[],events:[],items:[],settings:{},lists:[],audiences:[]};
+ {entries:[[key,now]],replyEntries:[[key,now],["999",now]],events:[],items:[],settings:{},lists:[],audiences:[]};
  return route.fulfill({json:obj});
  }
  const file=path.join(name.startsWith('data/')||name.startsWith('vendor/')?data:app,name);
@@ -62,6 +62,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.click("#activityHistory");
  await page.click('#activityDrawer [data-kind="email"]');
  assert.match(await page.innerText(".activity-stream"),/Partially sent.*Paused/);
+ assert(await page.evaluate(()=>{
+   const stream=document.querySelector(".activity-stream"),drawer=document.querySelector("#activityDrawer");
+   stream.innerHTML=stream.innerHTML.repeat(40);
+   return drawer.getBoundingClientRect().width===480 && stream.scrollHeight>stream.clientHeight &&
+     stream.scrollWidth===stream.clientWidth && stream.querySelector("time").getBoundingClientRect().right<=stream.getBoundingClientRect().right-9;
+ }));
  await page.fill('#activityDrawer input[type="search"]','Partially sent');
  assert.equal(await page.locator(".activity-stream button").count(),1);
  await page.fill('#activityDrawer input[type="search"]','');
@@ -105,6 +111,22 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.locator("#geoKind").selectOption("all");
  await waitFor(()=>page.evaluate(()=>document.querySelector("#advancedCount").textContent===""));
  assert.equal(await page.locator("#selectsOnly").isChecked(),true);
+ const interaction=(key,index=0)=>page.locator('#geoControls [data-interaction="'+key+'"] select').nth(index);
+ await interaction("meeting").selectOption("none");
+ await interaction("meeting",1).selectOption("365");
+ await interaction("reply").selectOption("within");
+ await waitFor(()=>page.evaluate(()=>mapOutreach?.checks?.length===2));
+ assert(await page.evaluate(async()=>{
+   const definition=captureAudienceDefinition();
+   if(definition.version!==4 || !matchesOutreach(mapOutreach,"1234567") || matchesOutreach(mapOutreach,"999"))return false;
+   resetMapOutreach();
+   await applyAudienceDefinition({definition});
+   return mapOutreach.interactions.meeting.days===365 && matchesOutreach(mapOutreach,"1234567");
+ }));
+ await page.click('[data-clear-filter="reply"]');
+ await waitFor(()=>page.evaluate(()=>mapOutreach?.checks?.length===1));
+ await page.click('[data-clear-filter="meeting"]');
+ await waitFor(()=>page.evaluate(()=>!mapOutreach));
  await page.locator("#geoDays").selectOption("365");
  await page.locator("#geoKind").selectOption("both");
  await waitFor(()=>page.evaluate(()=>mapOutreach?.kind==="both"));
@@ -153,6 +175,13 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  console.log("Delegate search, grants, removal, owner labels and workspace switching verified");
  assert(await page.evaluate(()=>document.querySelector("#showAdvisors").onclick===document.querySelector(".stat-advisors").onclick));
  await page.locator("#showAdvisors").click();
+ assert.equal(await page.evaluate(()=>document.querySelector("#firmOverview").getBoundingClientRect().width),480);
+ await page.evaluate(()=>{
+   const blocked=rosterContactActions("1234567","Test",{t:"review",w:"5550100",e:"test@example.com"});
+   if (blocked) throw Error("Review-only contact received outreach controls");
+   const enabled=rosterContactActions("1234567","Test",{t:"confirmed",w:"5550100",wx:"123"});
+   if (!enabled.includes("tel:5550100,123")) throw Error("Phone extension lost");
+ });
  await page.locator("[data-freeze]").click();
  assert.equal(await page.evaluate(()=>detailsCurrent.roster.frozen),true);
  assert.equal(await page.evaluate(()=>detailsCurrent.roster.shown.length===mapListScopes().inView.length),true);

@@ -281,6 +281,7 @@ function visibleListActContacts(){
 }
 
 function listActContactPassesFilters(contact,ignoreSelected=false){
+  if (directoryIds && !directoryIds.has(String(contact.contactKey))) return false;
   const states = scope.startsWith("T:") ? TERRITORIES[scope.slice(2)] : [scope];
   const state = contact.primary?.state;
   const firm = NAT_FIRM_BY_CRD.get(contact.firmCrd);
@@ -1494,19 +1495,28 @@ function openPersonActions(trigger){
   back._workspace = listWorkspace;
   back.innerHTML = `<div class="ask person-action-dialog" role="dialog" aria-modal="true"
       aria-labelledby="personActionTitle">
-    <h3 id="personActionTitle">${esc(name)}</h3>
+    <div class="person-action-heading"><h3 id="personActionTitle">${esc(name)}</h3>
+      <button type="button" data-person-close aria-label="Close advisor actions">×</button></div>
     ${queue ? `<button type="button" class="ask-btn" data-queue-toggle="${esc(crd)}" aria-pressed="${on}">${on ? "Remove from call list" : "Add to call list"}</button>` : ""}
     <button type="button" class="ask-btn" data-map-pick="${esc(crd)}" aria-pressed="${mapSelectedIds.has(crd)}">
       ${mapSelectedIds.has(crd) ? "Remove from map selection" : "Select for map action"}</button>
-    <p class="person-action-label">Sales roles</p>
+    <p class="person-action-label">Advisor labels</p>
     <div class="person-action-roles">${flagMarks(crd)}</div>
     <p class="person-action-label">${listWorkspace ? `Add to ${esc(delegateName(listWorkspace.owner.email))}'s lists` : "Add to a list"}</p>
+    ${lists.length>5 ? '<input type="search" class="ask-name" placeholder="Find a list" aria-label="Find a list" data-find-list>' : ""}
     <div class="person-action-lists">${lists.length ? lists.map((list) =>
       `<button type="button" class="ask-btn" data-person-list="${esc(list.id)}"
-        data-person-crd="${esc(crd)}">${esc(list.name)} <small>${Number(list.count) || 0}</small></button>`).join("")
+        data-person-crd="${esc(crd)}"><span>${esc(list.name)}</span> <small>${Number(list.count) || 0}</small></button>`).join("")
       : `<p class="hint">Create a call list first.</p>`}</div>
     <p class="person-action-status" role="status" aria-live="polite"></p>
-    <button type="button" class="ask-btn ghost" data-person-close>Close</button></div>`;
+    </div>`;
+  const find=back.querySelector("[data-find-list]");
+  if (find) find.oninput=()=>{
+    const q=find.value.trim().toLowerCase();
+    const rows=[...back.querySelectorAll("[data-person-list]")];
+    for (const row of rows) row.hidden=!row.querySelector("span").textContent.toLowerCase().includes(q);
+    back.querySelector(".person-action-status").textContent=rows.some(row=>!row.hidden)?"":"No matching lists";
+  };
   personActionBack = back;
   trigger.setAttribute("aria-expanded", "true");
   document.body.appendChild(back);
@@ -1523,7 +1533,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key !== "Tab") return;
   const focusable = [...personActionBack.querySelectorAll(
-    'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled])')];
+    'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled])')].filter(el=>!el.hidden);
   if (!focusable.length) return;
   const first = focusable[0], last = focusable[focusable.length - 1];
   if (event.shiftKey && document.activeElement === first) {
@@ -2514,6 +2524,12 @@ async function recordDialOutcome(disposition){
  * eventually disagree, and the disagreement would be silent.
  */
 let mapListFilter = null;
+// A directory snapshot intersects the map filters and never mutates saved lists.
+let directoryIds = null;
+function setDirectoryIds(ids){
+  directoryIds=ids;
+  activityOptionCache.clear();
+}
 
 async function filterMapByList(id, ownerId, snapshot){
   const saved = snapshot || await Dial.readList(id, ownerId);
@@ -2531,6 +2547,7 @@ async function filterMapByList(id, ownerId, snapshot){
   syncTargetingUI();
   actContactMarker?.remove();
   actContactMarker = null;
+  if (directoryIds) setDirectoryIds(null);
   mapListFilter = { id, name:saved.name, ownerId, ids:new Set(items.map(item => String(item.crd))), actContacts };
   closeListManager();
   redraw();
@@ -2852,9 +2869,10 @@ function audienceScopeDefinition(){
     states:territory ? [...(TERRITORIES[territory] || [])] : [scope] };
 }
 function captureAudienceDefinition(){
-  const outreach=mapOutreach && {kind:mapOutreach.kind,days:mapOutreach.days,scope:mapOutreach.scope};
-  return { version:quickAct || quickDirect || outreach ? 3 : assetProducts.size ? 2 : 1, scope:audienceScopeDefinition(), filters:{
-    ...(quickAct?{quickAct:true}:{}), ...(quickDirect?{quickDirect:true}:{}), ...(outreach?{outreach}:{}),
+  const interactions=mapOutreach?.interactions;
+  const outreach=mapOutreach && mapOutreach.kind!=="all" && {kind:mapOutreach.kind,days:mapOutreach.days,scope:mapOutreach.scope};
+  return { version:interactions ? 4 : quickAct || quickDirect || outreach ? 3 : assetProducts.size ? 2 : 1, scope:audienceScopeDefinition(), filters:{
+    ...(interactions?{interactions}:{}), ...(quickAct?{quickAct:true}:{}), ...(quickDirect?{quickDirect:true}:{}), ...(outreach?{outreach}:{}),
     selectedFirms:[...selectedFirms], selectsOnly, aum:[...aumSel], roles:[...roleSel], reg,
     lastEmailed, lastCalled, joinedFirm, ownerOnly, emailScope, callScope,
     rankedOnly, excluded:[...excludedFirms], continentalOnly,
@@ -2863,6 +2881,7 @@ function captureAudienceDefinition(){
 }
 function dynamicAudienceIssue(){
   if (scope === "US") return "Choose a state or sales territory to create a dynamic list.";
+  if (directoryIds) return "Clear the temporary advisor filter or save these contacts as a static list.";
   if (lassoPolygon || mapListFilter) return "Clear the lasso or list filter to save these rules as a dynamic list.";
   return "";
 }
@@ -2875,7 +2894,7 @@ async function saveDynamicList(name, description, definition){
 }
 async function applyAudienceDefinition(audience){
   const definition = audience && audience.definition;
-  if (!definition || ![1, 2, 3].includes(definition.version)) throw new Error("This audience uses an unsupported rule version.");
+  if (!definition || ![1, 2, 3, 4].includes(definition.version)) throw new Error("This audience uses an unsupported rule version.");
   const f = definition.filters || {};
   const rule=f.outreach;
   if(definition.version===3 && !(f.quickAct||f.quickDirect||rule))throw Error("Incomplete saved filters.");
@@ -2883,7 +2902,9 @@ async function applyAudienceDefinition(audience){
       ![30,60,90,180,365].includes(rule.days)||!["me","team"].includes(rule.scope)||
       (Outreach.personal(rule.kind)&&rule.scope!=="me")))throw Error("Unsupported outreach filter.");
   if((f.quickAct||f.quickDirect) && !await loadContacts())throw Error("Contact data unavailable.");
-  const dates=rule ? await Outreach.load(rule.kind,rule.scope) : null;
+  if (!!f.interactions !== (definition.version===4)) throw Error("Unsupported interaction filters.");
+  const options=rule || f.interactions ? {...(rule||{kind:"all",scope:"me",days:30}),interactions:f.interactions,now:Date.now()} : null;
+  if (options) await loadOutreachRules(options);
   const products = AssetProductFilters.normalize(f.assetProducts);
   const needsAssets = !!f.assetsOnly || products.length > 0;
   if (needsAssets && SUPPORT.act !== "ready") await loadRegionalSupport();
@@ -2896,6 +2917,7 @@ async function applyAudienceDefinition(audience){
     if (!result || result.status !== "applied") throw new Error(`Could not load ${definition.scope.label || target}.`);
   }
   mapListFilter = null;
+  setDirectoryIds(null);
   selectedFirms = Array.isArray(f.selectedFirms) ? f.selectedFirms.map(String) : [];
   selectsOnly = !!f.selectsOnly;
   selectsBox.checked = selectsOnly;
@@ -2903,12 +2925,9 @@ async function applyAudienceDefinition(audience){
   refill(aumSel, f.aum); refill(roleSel, f.roles); reg = f.reg || "all";
   await loadAudienceActivity(f);
   resetMapOutreach();
-  if(rule){
-    mapOutreach={...rule,dates,now:Date.now()};
-    document.getElementById("geoKind").value=rule.kind;
-    document.getElementById("geoDays").value=String(rule.days);
-    document.getElementById("geoScope").value=rule.scope;
-    document.getElementById("geoScope").disabled=Outreach.personal(rule.kind);
+  if(options){
+    mapOutreach=options;
+    document.getElementById("geoOutreach").innerHTML=historyControls("geo",options);
   }
   emailScope = audienceActivityScope(f, 'email');
   callScope = audienceActivityScope(f, 'call');
@@ -3083,18 +3102,17 @@ function runPreview(entry) {
     return `<span class="${full?"run-full":""}" title="${full?"Full":"Partial"} · Original list size">${kind==="call"?"Call":"Email"} · ${shortDate(r.at)} · ${r.count}/${r.total}</span>`;
   }).join("")+"</small>";
 }
+const {interactionNames,interactionControls,loadOutreachRules,matchesOutreach}=Outreach;
 function historyControls(prefix,opts={}) {
   const kind=opts.kind||"all";
   return `<div class="outreach-controls" id="${prefix}Controls">
-    <select aria-label="Outreach filter" id="${prefix}Kind">${Object.entries(Outreach.names).map(([key,label])=>
+    <select aria-label="Outreach filter" id="${prefix}Kind">${Object.entries(Outreach.names).filter(([key])=>key===kind || !Object.hasOwn(interactionNames,key)).map(([key,label])=>
       `<option value="${key}"${kind===key?" selected":""}>${key==="all"?"All contacts":label}</option>`).join("")}</select>
     <select aria-label="Whose outreach" id="${prefix}Scope"${Outreach.personal(kind)?" disabled":""}><option value="me">Me</option><option value="team"${opts.scope==="team"?" selected":""}>Team</option></select>
     <select aria-label="Outreach period" id="${prefix}Days">${Outreach.ranges(opts.days || 30)}</select>
-    ${prefix==="members"?"":"<small>Recorded activity only · Coverage varies by mailbox. Interactions include replies, connected calls and meetings.</small>"}
+    ${interactionControls(opts)}
+    <small>Meetings and replies are yours. Known auto-replies and bounces are excluded. Mailbox coverage varies.</small>
     <small role="status" id="${prefix}Status"></small></div>`;
-}
-function matchesOutreach(filter,id) {
-  return !filter || filter.kind==="all" || !!filter.dates && !Outreach.recent(filter.dates,id,filter.days,filter.now);
 }
 document.addEventListener("change",async e=>{
   const parent=e.target.closest(".outreach-controls");
@@ -3103,6 +3121,11 @@ document.addEventListener("change",async e=>{
   scopeSelect.disabled=Outreach.personal(kind.value);
   if (scopeSelect.disabled) scopeSelect.value="me";
   const options={kind:kind.value,days:Number(period.value),scope:scopeSelect.value,now:Date.now()};
+  for(const row of parent.querySelectorAll("[data-interaction]")){
+    const [mode,days]=row.querySelectorAll("select");
+    days.disabled=!mode.value;
+    if(mode.value) (options.interactions??={})[row.dataset.interaction]={mode:mode.value,days:Number(days.value)};
+  }
   const isMap=parent.id==="geoControls";
   const detail=listDetail;
   const request=isMap ? ++mapOutreachRequest : 0;
@@ -3114,13 +3137,13 @@ document.addEventListener("change",async e=>{
     paintListMemberRows();
   }
   const status=parent.querySelector('[role="status"]');
-  status.textContent=options.kind==="all"?"":"Checking activity…";
+  status.textContent=options.kind==="all" && !options.interactions?"":"Checking activity…";
   try {
-    if (options.kind!=="all") options.dates=await Outreach.load(options.kind,options.scope);
+    await loadOutreachRules(options);
     if (!parent.isConnected) return;
     if (isMap) {
       if (request!==mapOutreachRequest) return;
-      mapOutreach=options.kind==="all"?null:options;
+      mapOutreach=options.kind==="all" && !options.interactions?null:options;
       activityOptionCache.clear();
       status.textContent="";
       redraw();
@@ -3131,9 +3154,8 @@ document.addEventListener("change",async e=>{
     }
   } catch {
     if (isMap && request===mapOutreachRequest) {
-      resetMapOutreach();
-      redraw();
-      status.textContent="History unavailable. Outreach filter cleared.";
+      document.getElementById("geoOutreach").innerHTML=historyControls("geo",mapOutreach||{});
+      document.getElementById("geoStatus").textContent="History unavailable. Previous filters kept.";
     } else if (!isMap && detail?.outreach===options) status.textContent="History unavailable. Change filter to retry.";
   }
 });
@@ -3142,6 +3164,10 @@ function resetMapOutreach(){
   mapOutreach=null;
   const kind=document.getElementById("geoKind");
   if (kind) {
+    for (const row of kind.closest(".outreach-controls").querySelectorAll("[data-interaction]")){
+      row.querySelector("select").value="";
+      row.lastElementChild.disabled=true;
+    }
     kind.value="all";
     document.getElementById("geoScope").disabled=false;
     document.getElementById("geoStatus").textContent="";
@@ -3469,14 +3495,15 @@ function paintListMemberRows(){
     const book=ACT_ASSETS?.accounts && teamBook(rows.map(r=>String(r.crd)));
     totals.textContent=book?.total ? " · "+money(book.total)+" EIC assets"+(items.length!==rows.length?" shown":""):"";
   }
-  const filterCount=Object.values(filters).filter(Boolean).length+(listDetail.outreach?.kind && listDetail.outreach.kind!=="all"?1:0);
+  const interactionCount=Object.keys(listDetail.outreach?.interactions||{}).length;
+  const filterCount=Object.values(filters).filter(Boolean).length+interactionCount+(listDetail.outreach?.kind && listDetail.outreach.kind!=="all"?1:0);
   const summary=listsBack.querySelector(".member-filters summary");
   summary.textContent=filterCount?"Filters ("+filterCount+")":"Filters";
   summary.classList.toggle("has-filter",!!filterCount);
   const filtersPanel=listsBack.querySelector("#memberFilters");
   summary.title=[...filtersPanel.querySelectorAll("input:checked")].map(i=>i.parentElement.textContent.trim())
-    .concat(listDetail.outreach?.kind && listDetail.outreach.kind!=="all" ?
-      [...filtersPanel.querySelectorAll("select")].map(s=>s.selectedOptions[0]?.textContent):[]).join(" · ") || "Filter members";
+    .concat(interactionCount || listDetail.outreach?.kind && listDetail.outreach.kind!=="all" ?
+      [...filtersPanel.querySelectorAll("select")].filter(s=>s.value && !s.disabled && s.offsetWidth).map(s=>s.selectedOptions[0]?.textContent):[]).join(" · ") || "Filter members";
   listsBack.querySelector("[data-clear-member]").hidden=!filterCount;
   const subset=!!key || filterCount>0;
   const bar=listsBack.querySelector(".list-member-actions");
@@ -7366,6 +7393,8 @@ function applyScopeUI(){
     resetMapOutreach();
     document.getElementById("geoScope").disabled=true;
   } else if(document.getElementById("geoScope")) document.getElementById("geoScope").disabled=Outreach.personal(document.getElementById("geoKind").value);
+  for(const row of document.querySelectorAll("#geoControls [data-interaction]"))
+    row.lastElementChild.disabled=national || !row.querySelector("select").value;
   const advNote = document.getElementById("advisorFilterNote");
   if (advNote) advNote.hidden = !national;
   document.querySelectorAll("[data-national-only]").forEach(el => { el.hidden = !national; });
@@ -7607,6 +7636,7 @@ async function switchScope(next, panTo){
     }
     ALL = next === "US" ? [] : result.features;
     if (next !== "US") buildAddrIndex();
+    if (scope!==next) setDirectoryIds(null);
     scope = next;
     scopeSel.value = next;
     const failures = failedSupportLabels();
@@ -8119,6 +8149,7 @@ function hasDirect(id){return REACHES_PERSON_KINDS.has(contactFor(id)?.wk);}
 function passesBase(p, skipActivity=null){
   if ((quickAct && !linkedToAct(p.id)) || (quickDirect && !hasDirect(p.id))) return false;
   if (mapOutreach && !matchesOutreach(mapOutreach,p.id)) return false;
+  if (directoryIds && !directoryIds.has(String(p.id))) return false;
   if (mapListFilter && !mapListFilter.ids.has(String(p.id))) return false;
   // Exclusion belongs HERE, not in passesFilters: the firm list, the KPI counts
   // and the markers are all built from passesBase, so an excluded firm put only
@@ -9456,7 +9487,7 @@ function paintActivityOptions(element, kind, ready){
 }
 
 function clearUnreachableActivitySelections(){
-  if (scope === 'US') return;
+  if (scope === 'US' || directoryIds) return;
   const configs = [
     ['email', 'Last emailed', () => lastEmailed, value => { lastEmailed = value; }, activityState('email')],
     ['call', 'Last called', () => lastCalled, value => { lastCalled = value; }, activityState('call')],
@@ -9894,6 +9925,7 @@ function refreshActiveFilters(){
   syncActivityFilterUI();
   const items = [];
   const add = (label, key) => items.push({ label, key });
+  if (directoryIds) add("Only "+directoryIds.size.toLocaleString()+(directoryIds.size===1?" advisor":" advisors"),"directory");
   if (selectedFirms.length){
     const id=selectedFirms[0],name=NAT_FIRM_BY_CRD.get(id)?.[0]||FIRMS.find(f=>f.crd===id)?.firm;
     add(selectedFirms.length===1&&name ? firmLabel(name) : `${selectedFirms.length} selected firms`,"firms");
@@ -9915,7 +9947,9 @@ function refreshActiveFilters(){
   if (scope !== "US"){
     if (roleSel.size) add(`People: ${[...roleSel].map(kind => ROLE_FILTER_LABELS[kind]).join(", ")}`, "roles");
     if (reg !== "all") add(reg === "dual" ? "Dually registered" : "RIA-only", "reg");
-    if (mapOutreach) add(`${Outreach.names[mapOutreach.kind]} · ${mapOutreach.scope==="me"?"Me":"Team"} · ${mapOutreach.days}d`,"outreach");
+    for (const [key,rule] of Object.entries(mapOutreach?.interactions||{}))
+      add(`${key==="meeting"?(rule.mode==="within"?"Met":"No meeting"):(rule.mode==="within"?"Replied":"No reply")} · ${rule.days}d`,key);
+    if (mapOutreach && mapOutreach.kind!=="all") add(`${Outreach.names[mapOutreach.kind]} · ${mapOutreach.scope==="me"?"Me":"Team"} · ${mapOutreach.days}d`,"outreach");
     if (lastEmailed) add(`Last emailed${emailScope === "team" ? " (team)" : ""}: ${ACTIVITY_FILTER_LABELS[lastEmailed]}`, "lastEmailed");
     if (lastCalled) add(`Last called${callScope === "team" ? " (team)" : ""}: ${ACTIVITY_FILTER_LABELS[lastCalled]}`, "lastCalled");
     if (joinedFirm) add(`Joined firm: ${JOINED_FILTER_LABELS[joinedFirm]}`, "joinedFirm");
@@ -9943,12 +9977,12 @@ function refreshActiveFilters(){
   if (excludedFirms.size)
     add(`${excludedFirms.size} firm${excludedFirms.size === 1 ? "" : "s"} excluded`, "excluded");
   const tally={firm:aumSel.size+selectedFirms.length+excludedFirms.size,people:[rankedOnly,ownerOnly,contactableOnly,reg!=="all",joinedFirm].filter(Boolean).length,
-    relationship:roleSel.size+Number(assetsOnly),sales:[mapOutreach,lastCalled,lastEmailed].filter(Boolean).length};
+    relationship:roleSel.size+Number(assetsOnly),sales:[mapOutreach && mapOutreach.kind!=="all",lastCalled,lastEmailed].filter(Boolean).length+Object.keys(mapOutreach?.interactions||{}).length};
   for (const node of document.querySelectorAll("[data-filter-count]")){
     const n=tally[node.dataset.filterCount]; node.textContent=n?" ("+n+")":"";
   }
   const visible=items.filter(i=>!["selects","crm","direct","ranked"].includes(i.key) && (i.key!=="assets"||assetProducts.size));
-  const advanced=visible.filter(i=>!["advisor","lasso","list","list-selected"].includes(i.key)).length;
+  const advanced=visible.filter(i=>!["advisor","lasso","list","list-selected","directory"].includes(i.key)).length;
   document.getElementById("advancedCount").textContent=advanced?" ("+advanced+")":"";
   const wrap = document.getElementById("activeFilters");
   wrap.hidden=!visible.length;
@@ -9977,6 +10011,7 @@ function syncFilterButtons(){
 function resetAllFilters(){
   resetMapOutreach();
   mapListFilter = null;
+  setDirectoryIds(null);
   mapSelectedIds.clear();
   reg = "all"; roleSel.clear(); lastEmailed = ""; lastCalled = ""; joinedFirm = "";
   emailScope = "me"; callScope = "me"; activityOptionCache.clear();
@@ -10008,12 +10043,18 @@ document.getElementById("activeFilters").addEventListener("click", e => {
   if (key === "advisor"){ focusedAdvisorId = null; focusedAdvisorLabel = ""; }
   if (key === "list-selected") mapSelectedIds.clear();
   if (key === "lasso") clearLasso(false);
+  if (key === "directory") setDirectoryIds(null);
   if (key === "list") mapListFilter = null;
   if (key === "selects"){ selectsOnly = false; selectsBox.checked = false; selectsBox.closest(".switch").classList.remove("on"); }
   if (key === "raum"){ aumSel.clear(); syncTargetingUI(); }
   if (key === "roles") roleSel.clear();
   if (key === "reg") reg = "all";
-  if (key === "outreach") resetMapOutreach();
+  if (["meeting","reply","outreach"].includes(key)){
+    const select=document.querySelector(key==="outreach"?"#geoKind":`#geoControls [data-interaction="${key}"] select`);
+    select.value=key==="outreach"?"all":"";
+    select.dispatchEvent(new Event("change",{bubbles:true}));
+    return;
+  }
   if (key === "lastEmailed") lastEmailed = "";
   if (key === "lastCalled") lastCalled = "";
   if (key === "joinedFirm") joinedFirm = "";
@@ -10860,7 +10901,7 @@ function locationRosterSections(rows, sort, prioritize){
 }
 
 function hasLocationFilters(location){
-  return !!(selectedFirms.length || excludedFirms.size || lassoPolygon || mapListFilter
+  return !!(directoryIds || selectedFirms.length || excludedFirms.size || lassoPolygon || mapListFilter
     || AUM_BOUNDS.length || selectsOnly || roleSel.size || reg !== "all" || ownerOnly
     || mapOutreach || lastEmailed || lastCalled || joinedFirm || contactableOnly || quickDirect || quickAct || assetsOnly || rankedOnly
     || (continentalOnly && location.feats.some(f => !passesContinental(f.properties))));
@@ -10904,6 +10945,15 @@ function rosterLegend(){
   </dl></details>`;
 }
 
+function rosterContactActions(id,name,c){
+  const act=ActAddresses.isContactKey(id) ? ActAddresses.current(id) : null;
+  const phone=act ? act.phone : c.t==="review" ? "" : c.w ? c.w+(c.wx ? ","+c.wx : "") : c.c;
+  const href=Dial.telHref(id,phone);
+  const email=act ? act.emailApproved===true && act.email : c.e && Dial.tierCanEmail(c.t,c.src) && c.e;
+  const label=act ? "Office" : c.w ? (PHONE_KIND[c.wk]||PHONE_KIND._).label : "Mobile";
+  return (href ? `<a class="roster-contact" data-contact="${act || c.w?"work":"cell"}" data-advisor="${esc(id)}" href="${esc(href)}" aria-label="Call ${esc(name)}" title="${esc(label)} · ${esc(phone)}">${deskIcon("call")}</a>` : "")+
+    (email ? `<button type="button" class="roster-contact" data-contact="email" data-advisor="${esc(id)}" aria-label="Email ${esc(name)}" title="Compose in Advisor Map · ${esc(email)}">${deskIcon("email")}</button>` : "");
+}
 function renderLocationAdvisor(row, entry, muted, showFirm){
   const { feature, contact, team, firm, name } = row;
   const p = feature.properties, id = String(p.id);
@@ -10932,7 +10982,7 @@ function renderLocationAdvisor(row, entry, muted, showFirm){
       ${secondary?`<div class="rm" title="${esc(notes)}">${esc(secondary)}</div>`:""}
       ${marks?`<div class="roster-badges">${marks}</div>`:""}
     </div>
-    <div class="roster-row-actions">${quickButton(id)}${personActionButton(id,name,false)}</div>
+    <div class="roster-row-actions">${rosterContactActions(id,name,contact)}${quickButton(id)}${personActionButton(id,name,false)}</div>
     <template class="roster-extra"><div class="roster-marks">
       ${contactDots(id,false)}${rosterActivityMarks(id)}${flagGlyphs(id)}${owner}${address}
       ${p.u?`<a class="rlink" href="${esc(p.u)}" target="_blank" rel="noopener">IAPD ↗</a>`:""}
@@ -11005,6 +11055,13 @@ function refreshLocationRoster(){
   const add=body.querySelector("[data-roster-add]");
   add.textContent="Add "+shown.length.toLocaleString()+" to List";
   add.disabled=!shown.length || !!roster.loading || !!roster.error && !!local.act;
+  const only=body.querySelector("[data-directory-only]");
+  if (only){
+    only.textContent=directoryIds ? "Clear map limit" : "Show only these "+shown.length.toLocaleString();
+    only.disabled=!directoryIds && (add.disabled || unavailable || scope==="US");
+    only.setAttribute("aria-pressed",String(!!directoryIds));
+    only.title=directoryIds ? "Restore the map with your other filters" : "Limit the map to these advisors across all pages. Other map filters still apply.";
+  }
   body.querySelector("[data-roster-message]").textContent=unavailable ? "Your outreach data is not available yet." :
     roster.loading ? "Checking ACT!…" : roster.error || "";
   const prioritize = mixed && roster.matchesFirst && shown.some(r=>!r.matching) && shown.some(r=>r.matching);
@@ -11103,7 +11160,7 @@ function openRoster(a, detailPush=true, onlyFirm=null, saved=null){
     <div class="roster-options">
       <select aria-label="Sort advisors" data-directory-order>${directorySortOptions(roster.sort)}</select>
       <button type="button" data-match-toggle hidden></button>
-      ${a.view?`<button type="button" data-freeze aria-pressed="${!!roster.frozen}">${roster.frozen?"Resume map":"Freeze"}</button>`:""}
+      ${a.view?`<button type="button" data-freeze aria-pressed="${!!roster.frozen}">${roster.frozen?"Resume map":"Freeze"}</button><button type="button" data-directory-only></button>`:""}
       <button type="button" class="ask-btn" data-roster-add></button>
     </div>
     <div class="directory-options" hidden>
@@ -11223,6 +11280,18 @@ locationBody.addEventListener("click", event => {
     return;
   }
   if (event.target.closest("[data-coverage]")) return populationSummary();
+  if (event.target.closest("[data-directory-only]")){
+    if (!detailsCurrent.location.view || scope==="US") return;
+    setDirectoryIds(directoryIds ? null : new Set(roster.shown.map(r=>String(r.feature.properties.id))));
+    // A standalone search pin lives outside the normal filtered marker layers.
+    if (directoryIds){
+      actContactMarker?.remove();
+      actContactMarker=null;
+    }
+    document.getElementById("activeFilters").scrollLeft=0;
+    redraw();
+    return;
+  }
   if (event.target.closest("[data-match-toggle]")) roster.local.matches=!roster.local.matches;
   else if (event.target.closest("[data-freeze]")){
     roster.frozen=!roster.frozen;
@@ -11601,7 +11670,7 @@ function expandRosterRow(row,feature){
 }
 
 document.getElementById("firmOverviewBody").addEventListener("click", e => {
-  if (e.target.closest("a, [data-person-actions], [data-quick-id]")) return;
+  if (e.target.closest("a, [data-contact], [data-person-actions], [data-quick-id]")) return;
   const row = e.target.closest(".rrow");
   if (!row) return;
   const f = rosterRows[+row.dataset.ri];

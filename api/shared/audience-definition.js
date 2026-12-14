@@ -27,7 +27,7 @@ const STRING_FILTERS = new Set(["reg", "lastEmailed", "lastCalled", "joinedFirm"
 // every audience saved before the team view existed was built on.
 const STRING_DEFAULTS = { reg: "all", emailScope: "me", callScope: "me" };
 const FILTER_KEYS = new Set([...ARRAY_FILTERS, ...BOOLEAN_FILTERS, ...STRING_FILTERS,
-  "assetProducts", "quickAct", "quickDirect", "outreach"]);
+  "assetProducts", "quickAct", "quickDirect", "outreach", "interactions"]);
 const ENUMS = {
   aum: new Set(["lt100m", "100m1b", "1b10b", "10b100b", "gt100b"]),
   roles: new Set(["key", "dd", "scheduler"]),
@@ -117,6 +117,18 @@ function normalizeFilters(value) {
     if (key in input && typeof input[key] !== "boolean") throw bad("Invalid quick filter.");
     if (input[key]) filters[key] = true;
   }
+  if ("interactions" in input) {
+    const rules=object(input.interactions,"interactions");
+    if (!Object.keys(rules).length) throw bad("Missing interaction rules.");
+    filters.interactions={};
+    for (const [key,value] of Object.entries(rules)) {
+      const rule=object(value,"interaction");
+      if (!["meeting","reply"].includes(key) || Object.keys(rule).length!==2 ||
+          !["within","none"].includes(rule.mode) || ![30,60,90,180,365].includes(rule.days))
+        throw bad("Invalid interaction filter.");
+      filters.interactions[key]={mode:rule.mode,days:rule.days};
+    }
+  }
   if ("outreach" in input) {
     const rule = object(input.outreach, "outreach");
     const {kind, scope, days} = rule;
@@ -142,15 +154,16 @@ function normalizeDefinition(value) {
   for (const key of Object.keys(input))
     if (!["version", "scope", "filters"].includes(key))
       throw bad(`definition.${key} is not supported.`);
-  if (![1, 2, 3].includes(Number(input.version)))
-    throw bad("definition.version must be 1, 2 or 3.");
+  if (![1, 2, 3, 4].includes(Number(input.version)))
+    throw bad("definition.version must be 1, 2, 3 or 4.");
   const filters = normalizeFilters(input.filters);
   const extended = !!(filters.quickAct || filters.quickDirect || filters.outreach);
-  if (extended !== (Number(input.version) === 3)) throw bad("Extended filters require version 3.");
+  if (!!filters.interactions !== (Number(input.version) === 4)) throw bad("Interaction filters require version 4.");
+  if (!filters.interactions && extended !== (Number(input.version) === 3)) throw bad("Extended filters require version 3.");
   const definition = {
     // Legacy clients reject v2 instead of ignoring products and broadening to Any EIC.
     // Empty products have the original v1 semantics, even on a v2 input.
-    version: extended ? 3 : filters.assetProducts.length ? 2 : 1,
+    version: filters.interactions ? 4 : extended ? 3 : filters.assetProducts.length ? 2 : 1,
     scope: normalizeScope(input.scope),
     filters,
   };

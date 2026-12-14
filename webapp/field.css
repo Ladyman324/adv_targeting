@@ -1450,3 +1450,12 @@ body:not([data-field-section="advisors"]):is([data-field-section="lists"],[data-
 #historyStale{color:var(--muted);font-size:13px}
 .field-tab-screen .field-history-copy small,.field-tab-screen .field-directory-row small{color:color-mix(in srgb,var(--muted) 85%,var(--ink))}
 :is(.field-tab-screen,#fieldListPicker,#session) :is(button,a,summary,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+.field-activity-rules{color:var(--muted);font-size:13px;margin:0 16px}
+#listsInner .field-activity-rules{margin:0}
+.field-activity-rules summary{padding:10px 0;color:var(--accent);cursor:pointer}
+.field-activity-rules .activity-rule{display:grid;align-items:center;grid-template-columns:1fr .95fr 1.15fr;gap:5px;margin-bottom:6px}
+.field-activity-rules select{min-width:0;width:100%;font:inherit;font-size:12px;min-height:40px;border:1px solid var(--hair);border-radius:8px;background:var(--panel);color:var(--ink)}
+.field-activity-rules select:disabled{opacity:.55}
+.field-activity-rules small{display:block;margin:4px 0;line-height:1.4}
+.field-office + .field-inline-building{min-height:44px}

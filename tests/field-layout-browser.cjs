@@ -88,11 +88,17 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
               defaultId:"custom",lists:queues.map(({id,name,items}) => ({id,name,count:items.length})) });
           }
           case "/api/email":
-            if (url.searchParams.get("op") === "activity_filter_summary") return json({entries:[[remote[0],new Date(Date.now()-35*86400000).toISOString()]],replyEntries:[]});
+            if (url.searchParams.get("op") === "activity_filter_summary") return json({entries:[[remote[0],new Date(Date.now()-35*86400000).toISOString()]],replyEntries:[[remote[0],new Date().toISOString()]]});
             if (url.searchParams.get("op") === "batches") return json({ batches:[{id:"fixture-batch",
               name:"Portfolio update",status:"completed",sentCount:1,recipientCount:1}] });
             return url.searchParams.get("op") === "queue_work"
               ? json({ count: queue.length, entries: queue }) : json({ reps: [] });
+          case "/data/pins_GA.json": {
+            // The most common pin is far away. Two advisors still share an exact office.
+            const pin=(id,lat)=>[-84,lat,0,0,0,"30309",id,"Fixture"];
+            return json({cities:["Atlanta"],addrs:["100 Peachtree Street"],firms:[["Firm"]],
+              pins:[pin(advisor[0],33.8),pin(prospect[0],33.8),pin("11",34),pin("12",34),pin("13",34)]});
+          }
           case "/data/tile_index.json": return json({ columns, cells: ["seattle", "denver"] });
           case "/data/name_index.json": return json({
             columns: ["name", "crd", "cell", "city", "state", "alt"], shards: ["fa","al"], split: [],
@@ -123,6 +129,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
               candidates:[] });
             return json({ status: "unlinked", draft: {} });
           case "/api/log":
+            if (url.searchParams.has("relationships")) return json({meetings:[[advisor[0],new Date().toISOString()]],connected:[]});
             if (url.searchParams.has("summary")) return json({entries:[[remote[0],new Date().toISOString()]]});
             if (url.searchParams.has("list_outreach")) {
               const at = new Date().toISOString();
@@ -281,6 +288,17 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await page.getByRole("button", { name:"Choose a city or ZIP" }).waitFor();
       await page.locator("#fieldLocation summary").tap();
       assert.equal(await page.locator("#fieldResultCount").innerText(), "2 advisors");
+      const personal=page.locator('[data-rules="find"]');
+      await personal.locator("summary").tap();
+      await personal.getByLabel("Last meeting condition").selectOption("within");
+      await page.getByText("1 advisor",{exact:true}).waitFor();
+      assert.match(await page.locator("#list").innerText(),/Harbour/);
+      await personal.getByLabel("Email reply condition").selectOption("within");
+      await page.getByText("0 advisors",{exact:true}).waitFor();
+      await personal.getByLabel("Email reply condition").selectOption("");
+      await personal.getByLabel("Last meeting condition").selectOption("");
+      await page.getByText("2 advisors",{exact:true}).waitFor();
+      await personal.locator("summary").tap();
       await page.evaluate(() => render([...ROWS].reverse()));
       await page.getByRole("combobox", { name:"Sort advisors" }).selectOption("name");
       assert.match(await page.locator("#list li").first().innerText(), /Christopher/);
@@ -422,9 +440,10 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal(await addressLink.getAttribute("href"), "mailto:andrew@example.test");
       assert.equal(await addressLink.getAttribute("data-mail"), null);
       const building = detail.getByRole("button",{name:"1 other advisor in this building",exact:true});
+      await building.waitFor();
       const buildingY = (await building.boundingBox()).y;
       assert.ok((await contactLine.boundingBox()).y < buildingY);
-      assert.ok(buildingY > (await detail.locator("[data-contact-activity]").boundingBox()).y);
+      assert.ok(buildingY > (await detail.locator(".field-office").boundingBox()).y);
       assert.ok((await numberLink.boundingBox()).y < (await addressLink.boundingBox()).y);
       await building.tap();
       const buildingRoster = page.getByRole("dialog",{name:"Other advisors in this building"});
@@ -720,6 +739,16 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await listsPage.getByRole("searchbox",{name:"Search members"}).fill("Avery");
       await listsPage.getByRole("button",{name:/Avery Faraway.*Remote Advisory/}).waitFor();
       assert.equal(await page.evaluate(() => Dial.state.listId),"custom");
+      const rules=listsPage.locator('[data-rules="members"]');
+      await rules.locator("summary").tap();
+      await rules.getByLabel("Email reply condition").selectOption("within");
+      await rules.getByLabel("Last meeting condition").selectOption("none");
+      await listsPage.locator("#fieldMemberRows .who").waitFor();
+      await rules.getByLabel("Last meeting condition").selectOption("within");
+      await listsPage.getByText("No matching members.").waitFor();
+      await rules.getByLabel("Last meeting condition").selectOption("");
+      await rules.getByLabel("Email reply condition").selectOption("");
+      await rules.locator("summary").tap();
       await listsPage.locator('[data-member-filter="call"]').tap();
       await listsPage.getByText("No matching members.").waitFor();
       await listsPage.locator('[data-member-filter="email"]').tap();

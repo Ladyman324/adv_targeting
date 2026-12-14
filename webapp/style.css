@@ -32,7 +32,7 @@ body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-se
 /* one source of truth for the sidebar width -- the stats strip and the details
    panel both position against it */
 :root{--panel-w:420px;--filter-control-w:216px;--dialer-width:340px;
-  --list-drawer-width:420px;--list-full-width:850px;--firm-drawer-width:480px}
+  --list-drawer-width:var(--firm-drawer-width);--list-full-width:850px;--firm-drawer-width:480px}
 #app{display:grid;grid-template-columns:var(--panel-w) 1fr;height:100vh;position:relative}
 #map{height:100vh;background:var(--panel-2)}
 .scope-loading{position:absolute;z-index:1240;top:64px;right:14px;
@@ -2582,3 +2582,49 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
   #showAdvisors svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round}
   #panel{scroll-padding-bottom:62px}
 }
+
+/* Shared desktop directory and activity drawers */
+@media(min-width:761px){
+  :root{--drawer-top:max(calc(var(--desk-bar) + 10px),var(--map-summary-bottom,0px))}
+  #firmOverview,.list-drawer,#activityDrawer{top:var(--drawer-top);right:14px;box-sizing:border-box;max-height:calc(100dvh - var(--drawer-top) - 14px)}
+  #activityDrawer{width:min(var(--firm-drawer-width),calc(100vw - var(--panel-w) - 28px));border-radius:14px}
+  .list-drawer{bottom:14px}
+}
+#activityDrawer .activity-stream{scrollbar-gutter:stable;overflow-x:hidden;overflow-y:auto;min-width:0;padding-right:10px}
+#activityDrawer .activity-stream :is(button,summary)>span{min-width:0;overflow-wrap:anywhere}
+#activityDrawer .activity-stream time{white-space:nowrap}
+#activityDrawer .history-range{flex-wrap:wrap}
+.firm-overview .roster-row-actions{display:flex;gap:5px;align-items:center}
+.roster-contact{display:grid;place-items:center;width:30px;height:30px;border:0;border-radius:50%;padding:0;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent);cursor:pointer}
+.roster-contact:hover{background:color-mix(in srgb,var(--accent) 22%,var(--panel))}
+.roster-contact svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.roster-options:has([data-directory-only]) select{width:90px}
+.roster-options [data-directory-only]{white-space:nowrap}
+@media(max-width:960px){
+  .firm-overview .roster-row-actions{display:grid;grid-template-columns:repeat(2,30px)}
+}
+.person-action-back{z-index:12000}
+.person-action-back .person-action-dialog{box-sizing:border-box;width:min(390px,94vw);max-height:90dvh;overflow:auto;padding:18px}
+.person-action-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.person-action-heading h3{font-size:16px;margin:0;overflow-wrap:anywhere}
+.person-action-heading button{background:none;border:none;color:var(--muted);font:inherit;font-size:21px;cursor:pointer}
+.person-action-dialog .person-action-label{font-size:12px;font-weight:600;text-transform:none;letter-spacing:0;margin:16px 0 7px}
+.person-action-dialog .contact-flags{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.person-action-dialog .flag-mark{width:auto;height:54px;flex-direction:column;justify-content:center;opacity:1;line-height:1;font:inherit;font-size:12px;border:1px solid var(--hair);border-radius:8px}
+.person-action-dialog .flag-mark.on,.person-action-dialog [aria-pressed=true].ask-btn{background:var(--panel-2);border-color:currentColor}
+.person-action-dialog [data-flag=key]:after{content:"Key person"}
+.person-action-dialog [data-flag=dd]:after{content:"Research"}
+.person-action-dialog [data-flag=scheduler]:after{content:"Scheduler"}
+.person-action-dialog .person-action-lists{gap:0;margin-top:6px;scrollbar-gutter:stable}
+.person-action-lists .ask-btn{margin:0;box-shadow:none;background:none;gap:8px;font-size:13px}
+.person-action-lists .ask-btn[hidden]{display:none}
+.person-action-lists .ask-btn span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.person-action-lists .ask-btn:before{content:"+";color:var(--accent);font-size:17px}
+.person-action-lists small{margin-left:auto}
+.person-action-dialog :is(.ask-btn,.flag-mark):hover{background:var(--panel-2);color:var(--accent)}
+.person-action-dialog .person-action-status{margin:8px 0 0;color:var(--accent)}
+.person-action-dialog .person-action-status:empty{display:none}
+
+.outreach-controls .activity-rule{grid-column:1/-1;display:grid;grid-template-columns:1fr .92fr 1.12fr;align-items:center;gap:5px;color:var(--muted);font-size:12px}
+.outreach-controls .activity-rule select{min-width:0;width:100%}
+.outreach-controls .activity-rule select:disabled{opacity:.55}

@@ -22,7 +22,7 @@ function setup(){
   const books={acv:{acv:10,ix:[0]},alsoAcv:{acv:10,ix:[0]},lcv:{lcv:20,ix:[1]},
     mf:{mf:30,ix:[2]},midcap:{midcap:5,ix:[3]},zero:{n:1,ix:[4]}};
   const noop=()=>{};
-  const context={quickAct:false,quickDirect:false,mapSelectedIds:new Set(),mapOutreach:null,resetMapOutreach:noop,historyControls:()=>"",assetsOnly:false,assetProducts:new Set(),SUPPORT:{act:"ready"},scope:"GA",AssetProductFilters,
+  const context={setDirectoryIds:noop,quickAct:false,quickDirect:false,mapSelectedIds:new Set(),mapOutreach:null,resetMapOutreach:noop,historyControls:()=>"",assetsOnly:false,assetProducts:new Set(),SUPPORT:{act:"ready"},scope:"GA",AssetProductFilters,
     bookFor:id=>books[id]||null,document:{getElementById:id=>nodes[id]||(nodes[id]={dataset:{}})},
     redraw:noop,reportFilterReach:noop,refill:(set,items)=>{set.clear();(items||[]).forEach(x=>set.add(x));},
     selectedFirms:[],selectsOnly:false,aumSel:new Set(),roleSel:new Set(),reg:"all",lastEmailed:"",lastCalled:"",
@@ -76,7 +76,7 @@ test("specific saved audiences use v2; legacy Any EIC remains v1",async()=>{
   assert.equal(c.assetsOnly,true);assert.deepEqual([...c.assetProducts],["lcv","mf"]);
   await c.applyAudienceDefinition({definition:{version:1,scope:{value:"GA"},filters:{assetsOnly:true}}});
   assert.equal(c.assetsOnly,true);assert.equal(c.assetProducts.size,0);assert.equal(c.captureAudienceDefinition().version,1);
-  await assert.rejects(c.applyAudienceDefinition({definition:{version:4}}),/unsupported/);
+  await assert.rejects(c.applyAudienceDefinition({definition:{version:5}}),/unsupported/);
 });
 test("saved product audiences reject unavailable book data or invalid products before mutation",async()=>{
   const {c,click}=setup();click("acv");c.SUPPORT.act="failed";c.loadRegionalSupport=async()=>{};
