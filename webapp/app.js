@@ -5645,6 +5645,10 @@ function paintSettings(){
 
     + `<div class="set-row set-block" data-delegates>${delegateSettings()}</div>`
 
+    + `<details class="data-info"><summary>Map data</summary>
+      <p id="dataMeta" class="set-sub">${mapDataSummary}</p>
+      <p class="set-sub">Counts follow the map view. Branch locations geocoded via US&nbsp;Census · tiles © OpenStreetMap</p>
+    </details>`
     + TrainingVideo.settingsCard()
     + `<div class="set-row settings-account"><div>Signed in as<p class="set-sub">${esc((ME && ME.userDetails) || "not signed in")}</p></div>
       <button type="button" class="set-signout" data-set="signout">Log out</button></div></section>
@@ -6129,7 +6133,7 @@ function loadMeta(){
     .catch(err => {
       META = null;
       supportFailed("meta", err);
-      document.getElementById("dataMeta").textContent = "Metadata unavailable.";
+      updateMapDataSummary("Metadata unavailable.");
     });
 }
 
@@ -7380,18 +7384,25 @@ function checkDataVersion(){
                `loaded (generated ${fmtDate(META.generated_utc)}). Reload with Ctrl+F5.`);
 }
 
+let mapDataSummary = "Loading source and coverage details…";
+function updateMapDataSummary(html){
+  mapDataSummary = html;
+  const target = document.getElementById("dataMeta");
+  if(target) target.innerHTML = html;
+}
+
 function renderMetadata(){
   if (!META) return;
   checkDataVersion();
   const placed = META.placed_rows || 0;
   const pct = key => placed ? ((META.precision?.[key] || 0) / placed * 100).toFixed(1) : "0.0";
-  document.getElementById("dataMeta").innerHTML =
+  updateMapDataSummary(
     `<b>SEC feed ${fmtDate(META.source_date)}</b> · map built ${fmtDate(META.generated_utc)}<br>` +
     `${esc(META.refresh_cadence || "Refreshes with each SEC bulk-feed pipeline run")}<br>` +
     `${META.coverage_pct.toFixed(2)}% geocoded (${META.unplaced_rows.toLocaleString()} unplaced)` +
     `${META.pin_rows ? ` · ${META.pin_rows.toLocaleString()} pins after one-per-advisor placement` : ""}<br>` +
     `${pct("rooftop")}% rooftop · ${pct("approximate")}% approximate · ${pct("neighbour")}% nearest` +
-    (META.precision?.source_published ? ` · ${pct("source_published")}% firm/ACT coordinates` : "");
+    (META.precision?.source_published ? ` · ${pct("source_published")}% firm/ACT coordinates` : ""));
 }
 
 // enable or disable the controls the current scope can actually honour. Only the

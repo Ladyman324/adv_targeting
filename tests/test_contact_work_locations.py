@@ -126,6 +126,69 @@ def test_export_prefers_roster_row_when_sec_branch_has_same_address_key():
 
 
 class ContactWorkLocationTests(unittest.TestCase):
+    def test_act_address_follows_approved_person_without_contact_firm(self):
+        contacts = {"1": {"e": "aaron@example.com", "t": "confirmed", "aid": "act-1"}}
+        act = [{"id": "act-1", "businessAddress": {
+            "line1": "100 Main St", "line2": "Suite 310", "city": "Fresh Meadows",
+            "state": "NY", "postalCode": "11366", "latitude": 40.73, "longitude": -73.79}}]
+        firms = {("1", "250"), ("1", "251"), ("2", "252")}
+        def choose(approved, **kwargs):
+            return select_candidates(contacts, pd.DataFrame([roster_row()]), act, firms,
+                                     ZIPS, {"1": approved}, **kwargs)[0]
+        rows = choose("act-1")
+        self.assertEqual(set(rows.firm_crd), {"250", "251"})
+        self.assertTrue(rows.location_source.eq("ACT").all())
+        self.assertTrue(rows.lat.isna().all())
+        self.assertTrue(rows.branch_street2.eq("Suite 310").all())
+        contacts["1"]["fc"] = "999"
+        self.assertEqual(len(choose("act-1")), 2)
+        self.assertEqual(choose("other").location_source.tolist(), ["firm_roster"])
+        possible = choose("act-1", include_fallbacks=True)
+        self.assertEqual(possible.dropna(subset=["lat", "lon"]).location_source.tolist(),
+                         ["firm_roster"])
+        act[0]["businessAddress"].update(line1="Offices at Main", line2="100 Main Street")
+        switched = choose("act-1").iloc[0]
+        self.assertEqual(switched.branch_street1, "100 Main Street")
+        self.assertEqual(switched.branch_street2, "Offices at Main")
+        act[0]["isActive"] = False
+        self.assertEqual(choose("act-1").location_source.tolist(), ["firm_roster"])
+
+    def test_same_building_reuses_street_point_without_changing_source(self):
+        import contact_work_locations as work
+        base = dict(branch_street1="1776 Peachtree St NW", branch_city="Atlanta",
+                    branch_state="GA", branch_postal="30309", location_source="ACT",
+                    lat=float("nan"), lon=float("nan"))
+        origin = dict(base, branch_street1="1776 PEACHTREE STREET NW",
+                      lat=33.802698, lon=-84.393018, geocode_precision="rooftop")
+        rows = pd.DataFrame([base, dict(base, branch_street1="1776 Peachtree St NE"),
+                             dict(base, branch_postal="30308"), dict(base, branch_state="AL")])
+        found = work.existing_coordinates(rows, pd.DataFrame([origin]))
+        self.assertEqual(found.lat.notna().tolist(), [True, False, False, False])
+        self.assertEqual(found.iloc[0].location_source, "ACT")
+        self.assertEqual(found.iloc[0].coordinate_origin, "sec_exact_address")
+        multiple = pd.DataFrame([origin, dict(origin, lat=33.9)])
+        self.assertTrue(work.existing_coordinates(pd.DataFrame([base]), multiple).lat.isna().all())
+
+    def test_census_deduplicates_and_rejects_wrong_street(self):
+        import contact_work_locations as work
+        from unittest.mock import patch
+        base = dict(branch_street1="1776 Peachtree St NW", branch_city="Atlanta",
+                    branch_state="GA", branch_postal="30309-1234", advisor_crd="1452953",
+                    lat=float("nan"), lon=float("nan"))
+        rows = pd.DataFrame([base, dict(base, branch_street1="1776 Peachtree Street NW Ste 620S"),
+                             dict(base, branch_street1="1776 Other St")])
+        hit = dict(match="Match", matched="1776 PEACHTREE ST NW, ATLANTA, GA, 30309",
+                   lonlat="-84.393,33.803")
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                work, "CACHE", pathlib.Path(folder) / "cache.csv"), patch.object(
+                work, "_post_chunk", return_value=pd.DataFrame([dict(hit, id="0"), dict(hit, id="1")])) as post:
+            work.free_geocode(rows)
+            post.assert_not_called()
+            resolved = work.free_geocode(rows, allow_network=True)
+            post.assert_called_once_with([["0", "1776 PEACHTREE ST NW", "Atlanta", "GA", "30309"],
+                                          ["1", "1776 OTHER ST", "Atlanta", "GA", "30309"]])
+            self.assertEqual(resolved.lat.notna().tolist(), [True, True, False])
+
     def test_roster_precedence(self):
         test_roster_published_office_replaces_hq_only_with_email_and_firm_agreement()
 

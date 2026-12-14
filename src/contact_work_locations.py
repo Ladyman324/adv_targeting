@@ -1,9 +1,8 @@
 """Build source-backed working offices for approved contact identities.
 
 This layer is separate from the SEC branch filing. Prefer a verified ACT! primary
-address over the firm roster when both point to the current advisor and firm.
-Only an exact email/ACT-id link to an approved CRD AND a current SEC firm pair
-can change a map pin or sales territory. The original filing remains intact.
+business address for the approved person. SEC employment supplies the firm
+pairs independently. The original filing remains intact.
 
 Run after build_contacts.py and before placement.py:
     python src/contact_work_locations.py
@@ -65,6 +64,8 @@ def source_record(row: dict, source: str, zips: dict) -> dict | None:
     state = str(row.get("state") or "").strip().upper()
     postal = str(row.get("location_zip") or "").strip()
     street = clean_street(row.get("location_street"), city, state, postal)
+    if re.match(r"^(?:P\.?\s*O\.?|POST OFFICE)\s+BOX\b", street, re.I):
+        return None
     if not (city and state in USPS_REGIONS and ZIP.fullmatch(postal) and street):
         return None
     zip5 = postal[:5]
@@ -78,8 +79,8 @@ def source_record(row: dict, source: str, zips: dict) -> dict | None:
         lat = lon = math.nan
     # A source coordinate may be an HQ or a parsing mistake. The ZIP
     # centroid is only a sanity check, never itself used as a map pin.
-    if (math.isfinite(lat) and math.isfinite(lon)
-            and miles(lat, lon, float(centroid[1]), float(centroid[2])) > 60):
+    if (not (math.isfinite(lat) and math.isfinite(lon))
+            or miles(lat, lon, float(centroid[1]), float(centroid[2])) > 60):
         lat = lon = math.nan
     return {"branch_street1": street,
             "branch_street2": str(row.get("location_street2") or "").strip(), "branch_city": city,
@@ -89,7 +90,8 @@ def source_record(row: dict, source: str, zips: dict) -> dict | None:
 
 
 def select_candidates(contacts: dict, rosters: pd.DataFrame, act: list,
-                      employment: set, zips: dict, approved: dict | None = None) -> tuple[pd.DataFrame, list]:
+                      employment: set, zips: dict, approved: dict | None = None, *,
+                      include_fallbacks: bool = False) -> tuple[pd.DataFrame, list]:
     """Prefer approved ACT primary, then a unique roster email and firm."""
     by_email: dict[str, set[str]] = collections.defaultdict(set)
     for crd, c in contacts.items():
@@ -135,15 +137,18 @@ def select_candidates(contacts: dict, rosters: pd.DataFrame, act: list,
         options.sort(key=lambda o: math.isfinite(o["lat"]), reverse=True)
         chosen[pair] = options[0]
 
+    firms_by_person = collections.defaultdict(set)
+    for person, firm in employment:
+        firms_by_person[str(person)].add(str(firm))
+    fallbacks = []
     act_counts = collections.Counter(str(row.get("id") or "").lower() for row in act)
     link_counts = collections.Counter(str(c.get("aid") or "").lower() for c in contacts.values())
     act_by_id = {str(row.get("id") or "").lower(): row for row in act}
     for crd, c in contacts.items():
         if c.get("t") != "confirmed":
             continue
-        firm = str(c.get("fc") or "")
-        pair = (str(crd), firm)
-        if pair not in employment:
+        firms = firms_by_person.get(str(crd))
+        if not firms:
             continue
         act_id = str(c.get("aid") or "").lower()
         if (not act_id or act_counts[act_id] != 1 or link_counts[act_id] != 1
@@ -153,38 +158,85 @@ def select_candidates(contacts: dict, rosters: pd.DataFrame, act: list,
         if not raw or raw.get("isPrivate") or raw.get("isActive") is False or (approved is None and str(raw.get("emailAddress") or "").strip().lower() != str(c.get("e") or "").strip().lower()):
             continue
         address = raw.get("businessAddress") or {}
+        # Some business addresses start with a building name or suite.
+        # Preserve both lines, using the numbered street for matching.
+        first, second = (str(address.get(k) or "").strip() for k in ("line1", "line2"))
+        if (not re.match(r"^\d+\s", street_key(first))
+                and re.match(r"^\d+\s+.*\b(?:ST|RD|AVE|BLVD|DR|LN|CT|PKWY|HWY|PL|CIR|TER|WAY|PIKE)\b",
+                             street_key(second))):
+            first, second = second, first
         location = source_record({
             "city": address.get("city"), "state": address.get("state"),
-            "location_street": address.get("line1"),
-            "location_street2": address.get("line2"),
+            "location_street": first,
+            "location_street2": second,
             "location_zip": address.get("postalCode"),
-            "location_lat": address.get("latitude"),
-            "location_lon": address.get("longitude"),
+            # ACT! supplies ZIP-level coordinates even on complete streets.
+            # Resolve the primary street independently, preserving the suite.
         }, "ACT", zips)
         if location:
-            location.update(advisor_crd=str(crd), firm_crd=firm,
-                            source_file="approved ACT JSON")
-            chosen[pair] = location
-    return pd.DataFrame(chosen.values()), audit
+            for firm in sorted(firms):
+                pair = (str(crd), firm)
+                if include_fallbacks and pair in chosen:
+                    fallbacks.append(chosen[pair])
+                chosen[pair] = dict(location, advisor_crd=str(crd), firm_crd=firm,
+                                    source_file="approved ACT JSON")
+    return pd.DataFrame([*chosen.values(), *fallbacks]), audit
 
 
-def existing_coordinates(candidates: pd.DataFrame, branches: pd.DataFrame) -> pd.DataFrame:
-    """Reuse a geocoded SEC street only when state, city, ZIP and street agree."""
+_STREET_WORDS = {
+    "STREET": "ST", "ROAD": "RD", "AVENUE": "AVE", "BOULEVARD": "BLVD",
+    "DRIVE": "DR", "LANE": "LN", "COURT": "CT", "PARKWAY": "PKWY",
+    "PWKY": "PKWY", "PARKWY": "PKWY", "EXPRESSWAY": "EXPY",
+    "HIGHWAY": "HWY", "PLACE": "PL", "CIRCLE": "CIR", "TERRACE": "TER",
+    "NORTH": "N", "SOUTH": "S", "EAST": "E", "WEST": "W",
+    "NORTHEAST": "NE", "NORTHWEST": "NW", "SOUTHEAST": "SE", "SOUTHWEST": "SW",
+}
+
+
+def street_key(value):
+    line = str(value).upper().replace(".", "").replace(",", " ")
+    line = re.sub(r"\s+(?:(?:SUITE|STE|FLOOR|FL|UNIT|APT)\s+|#\s*)[A-Z0-9-]+\s*$", "", line)
+    line = re.sub(r"\s+\d+(?:ST|ND|RD|TH)\s+(?:FL|FLOOR)$", "", line)
+    words = line.split()
+    if words and words[0] == "ONE":
+        words[0] = "1"
+    return " ".join(_STREET_WORDS.get(word, word) for word in words)
+
+
+def existing_coordinates(candidates: pd.DataFrame, branches: pd.DataFrame,
+                         origin="sec_exact_address") -> pd.DataFrame:
+    """Reuse a known point only when state, city, ZIP and street agree."""
+    if branches.empty or not candidates["lat"].isna().any():
+        return candidates
     key = ["branch_street1", "branch_city", "branch_state", "branch_postal"]
     def addr(frame):
-        return (frame[key[0]].fillna("").astype(str).str.upper().str.strip()
+        return (frame[key[0]].fillna("").map(street_key)
                 + "|" + frame[key[1]].fillna("").astype(str).str.upper().str.strip()
                 + "|" + frame[key[2]].fillna("").astype(str).str.upper().str.strip()
                 + "|" + frame[key[3]].fillna("").astype(str).str[:5])
-    source = branches[branches["lat"].notna() & branches["lon"].notna()].copy()
+    source = branches.loc[branches["lat"].notna() & branches["lon"].notna(),
+                          key + ["lat", "lon"] + (["geocode_precision"] if "geocode_precision" in branches else [])].copy()
+    if "geocode_precision" in source:
+        source = source[source.geocode_precision.isin(["rooftop", "approximate"])]
     source["_loc_key"] = addr(source)
+    # Reject ambiguous buildings and city-only filings. Do not attach
+    # a location to a different direction, house number or postal area.
+    source = source[~source["_loc_key"].str.startswith("|")]
+    if "geocode_precision" in source:
+        # Prefer precise matches over interpolations of the same street.
+        fine = source.geocode_precision.eq("rooftop")
+        source = source[fine | ~source["_loc_key"].isin(source.loc[fine, "_loc_key"])]
+    spans = source.groupby("_loc_key")[["lat", "lon"]].agg(["min", "max"])
+    safe = ((spans["lat"]["max"] - spans["lat"]["min"] < .002)
+            & (spans["lon"]["max"] - spans["lon"]["min"] < .002))
     coords = source.drop_duplicates("_loc_key").set_index("_loc_key")[["lat", "lon"]]
+    coords = coords.loc[safe[safe].index]
     missing = candidates["lat"].isna()
     keys = addr(candidates.loc[missing])
     for col in ("lat", "lon"):
         candidates.loc[missing, col] = keys.map(coords[col]).to_numpy()
     resolved = missing & candidates["lat"].notna()
-    candidates.loc[resolved, "coordinate_origin"] = "sec_exact_address"
+    candidates.loc[resolved, "coordinate_origin"] = origin
     return candidates
 
 
@@ -202,15 +254,23 @@ def free_geocode(candidates: pd.DataFrame, *, allow_network: bool = False) -> pd
     unique = missing.drop_duplicates("_loc_key").copy()
     cached = pd.read_csv(CACHE, dtype=str).fillna("") if CACHE.exists() else pd.DataFrame()
     known = set(cached["_loc_key"]) if len(cached) else set()
-    todo = unique[~unique["_loc_key"].isin(known)]
+    todo = unique[~unique["_loc_key"].isin(known)].copy()
+    todo["street_query"] = todo.branch_street1.map(street_key)
+    todo = todo[todo.street_query.str.match(r"^\d+ [A-Z0-9]") &
+                ~todo.street_query.str.contains(r"@|HTTPS?:|[\r\n]|\d{3}[- ]\d{3}[- ]\d{4}")]
+    todo = todo[todo.branch_city.str.fullmatch(r"[A-Za-z .'-]+")].copy()
+    todo["zip5"] = todo.branch_postal.str[:5]
+    query = ["street_query", "branch_city", "branch_state", "zip5"]
+    aliases = todo.groupby(query)["_loc_key"].agg(list).to_dict()
+    todo = todo.drop_duplicates(query)
     fresh = []
     print(f"  free Census geocode: {len(todo):,} new addresses; {len(known):,} cached")
     if not allow_network:
         todo = todo.iloc[:0]
     for start in range(0, len(todo), 2000):
         chunk = todo.iloc[start:start + 2000]
-        records = [[str(i), r.branch_street1, r.branch_city,
-                    r.branch_state, r.branch_postal]
+        records = [[str(i), r.street_query, r.branch_city,
+                    r.branch_state, r.branch_postal[:5]]
                    for i, r in enumerate(chunk.itertuples(index=False))]
         result = _post_chunk(records)
         lookup = dict(enumerate(chunk.to_dict("records")))
@@ -219,21 +279,22 @@ def free_geocode(candidates: pd.DataFrame, *, allow_network: bool = False) -> pd
             if original is None:
                 continue
             lat, lon = _coords(hit.get("lonlat", ""))
-            number = re.match(r"^\s*(\d+)", original["branch_street1"])
-            got_number, _, got_zip = _returned_street(hit.get("matched", ""))
+            number = re.match(r"^\s*(\d+)", original["street_query"])
+            got_number, got_street, got_zip = _returned_street(str(hit.get("matched", "")))
             valid = (hit.get("match") == "Match"
                      and math.isfinite(lat) and math.isfinite(lon)
                      and state_agrees(hit.get("matched"), original["branch_state"])
                      and got_zip == original["branch_postal"][:5]
-                     and (not number or number.group(1) == got_number))
-            fresh.append({"_loc_key": original["_loc_key"],
-                          "lat": lat if valid else "", "lon": lon if valid else ""})
-        # Missing responses are cached as unresolved to avoid repeated calls.
-        completed = {r["_loc_key"] for r in fresh}
-        for record in chunk.to_dict("records"):
-            if record["_loc_key"] not in completed:
-                fresh.append({"_loc_key": record["_loc_key"], "lat": "", "lon": ""})
-        pd.DataFrame(fresh).to_csv(CACHE, index=False)
+                     and number and number.group(1) == got_number
+                     and original["street_query"] == street_key(got_number + " " + got_street))
+            for key in aliases[tuple(original[field] for field in query)]:
+                fresh.append({"_loc_key": key, "lat": lat if valid else "",
+                              "lon": lon if valid else ""})
+        # Leave absent responses retryable. Only cache explicit responses.
+        if result.empty:
+            continue
+        checkpoint = pd.concat([cached, pd.DataFrame(fresh)], ignore_index=True)
+        checkpoint.to_csv(CACHE, index=False)
         print(f"    Census batch {start // 2000 + 1}: "
               f"{sum(bool(r['lat']) for r in fresh):,} resolved so far")
     if len(cached):
@@ -325,24 +386,35 @@ def main(*, census: bool = False, google_max_calls: int = 0) -> None:
     approved, manifest = approved_pairs()
     if not act_path or sha256_file(act_path) != manifest["actSource"]["sha256"]:
         raise RuntimeError("ACT locations require the snapshot pinned to the identity ledger")
-    candidates, audit = select_candidates(contacts, load_rosters(), act, pairs, zips, approved)
+    candidates, audit = select_candidates(contacts, load_rosters(), act, pairs, zips, approved,
+                                           include_fallbacks=True)
     if candidates.empty:
         raise RuntimeError("no approved source-backed working locations")
-    # Use the existing SEC branch rows only as a carrier for firm scoring and
-    # other advisor metadata. Their coordinates/address are replaced below.
-    ids = set(candidates["advisor_crd"])
+    # Any SEC filing can corroborate an exact street. Only the advisor's
+    # own current employer can supply the scoring and firm metadata.
     frames = []
     for path in sorted(glob.glob(str(INTERIM / "branch_geocoded_*.parquet"))):
         frame = pd.read_parquet(path)
-        sub = frame[frame["advisor_crd"].astype(str).isin(ids)]
-        if len(sub):
-            frames.append(sub)
+        frames.append(frame)
     branches = pd.concat(frames, ignore_index=True)
     branches["advisor_crd"] = branches["advisor_crd"].astype(str)
     branches["firm_crd"] = branches["firm_crd"].astype(str)
     candidates = existing_coordinates(candidates, branches)
-    candidates = free_geocode(candidates, allow_network=census)
-    candidates = google_geocode(candidates, max_calls=google_max_calls)
+    # Reuse corroborated office points even if a different advisor supplied
+    # the coordinates. Preserve the source address, including its suite.
+    candidates = free_geocode(candidates)
+    candidates = google_geocode(candidates, max_calls=0)
+    candidates = existing_coordinates(candidates, candidates, "known_office")
+    # No need to look up or flag a backup office for a resolved primary.
+    pair = ["advisor_crd", "firm_crd"]
+    primary = candidates.location_source.eq("ACT") & candidates.lat.notna()
+    resolved = pd.MultiIndex.from_frame(candidates.loc[primary, pair])
+    candidates = candidates[primary | ~pd.MultiIndex.from_frame(candidates[pair]).isin(resolved)].copy()
+    if census:
+        candidates = free_geocode(candidates, allow_network=True)
+        candidates = existing_coordinates(candidates, candidates, "known_office")
+    if google_max_calls:
+        candidates = google_geocode(candidates, max_calls=google_max_calls)
     # Ungeocoded addresses remain in the audit; they cannot silently inherit
     # the old SEC pin or a ZIP/city centroid as a fake street location.
     missing = candidates[candidates["lat"].isna()]
@@ -352,6 +424,9 @@ def main(*, census: bool = False, google_max_calls: int = 0) -> None:
                       "state": row.branch_state, "city": row.branch_city,
                       "street": row.branch_street1, "zip": row.branch_postal})
     candidates = candidates[candidates["lat"].notna() & candidates["lon"].notna()].copy()
+    # Approved ACT candidates precede their roster backups. Only fall back
+    # after trying to locate the primary, never to a city or ZIP centroid.
+    candidates = candidates.drop_duplicates(["advisor_crd", "firm_crd"])
     templates = branches.drop_duplicates(["advisor_crd", "firm_crd"])
     selected = templates.merge(candidates, on=["advisor_crd", "firm_crd"],
                                how="inner", suffixes=("", "_work"))
@@ -367,7 +442,7 @@ def main(*, census: bool = False, google_max_calls: int = 0) -> None:
                            + selected["branch_postal"])
     selected["geocode_precision"] = selected["coordinate_origin"].map(
         {"published": "source_published",
-         "sec_exact_address": "approximate",
+         "sec_exact_address": "approximate", "known_office": "approximate",
          "census": "approximate", "google": "approximate"})
     selected["geocode_source"] = selected["coordinate_origin"]
     selected["addr_key"] = [
