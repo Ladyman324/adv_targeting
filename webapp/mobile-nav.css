@@ -18,3 +18,19 @@
 .field-nav{z-index:8}
 #mobileMapTabs{z-index:1350}
 @media(min-width:761px){#mobileMapTabs{display:none}}
+
+/* iPhone WebKit can paint bottom-fixed layers above their reported position
+   until the first scroll. Anchor the whole stack from the top instead. */
+@supports (height:100dvh){
+  :is(.field-nav,#mobileMapTabs){
+    top:calc(100dvh - var(--field-nav-top)); bottom:auto
+  }
+  #fieldListDock,#fieldListPicker,.field-date-picker,#fieldConnection{
+    top:calc(100dvh - var(--field-nav-top) - 5px); bottom:auto; transform:translateY(-100%)
+  }
+  @media(max-width:760px){
+    #mobileActions,#mapLists{
+      top:calc(100dvh - var(--field-nav-top) - 24px); bottom:auto; transform:translateY(-100%)
+    }
+  }
+}

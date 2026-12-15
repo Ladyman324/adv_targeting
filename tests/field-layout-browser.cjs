@@ -195,8 +195,11 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
         document.querySelector(".field-nav").style.marginBottom = "40px";
         window.dispatchEvent(new Event("pageshow"));
       });
-      // Ignore transient gaps. A persistent one is corrected without user input.
-      for (let i=0;i<25 && await navPosition()!==750;i++) await page.waitForTimeout(40);
+      // Top anchoring must work on first paint without timers or scrolling.
+      assert.equal(await page.locator(".field-nav").evaluate(el=>getComputedStyle(el).top),"692px");
+      await page.setViewportSize({width,height:680});
+      assert.equal(await navPosition(),680);
+      await page.setViewportSize({width,height:750});
       assert.equal(await navPosition(),750);
       await page.evaluate(() => {
         document.querySelector(".field-nav").style.marginBottom = "";
