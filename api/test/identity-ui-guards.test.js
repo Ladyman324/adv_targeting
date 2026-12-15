@@ -118,7 +118,8 @@ test("review tier is blocked from controlled actions but not raw mailto", () => 
   const field = source("field.js");
   const dial = source("dial.js");
   assert.match(desk, /return !snap\.emailConfirmed \? null/);
-  assert.match(desk, /status: Dial\.emailRouteStatus\(item\)/);
+  assert.match(desk, /return prepareListEmail\(\{items, id:Dial\.state\.listId/);
+  assert.match(desk, /const status = Dial\.emailRouteStatus\(snap, item\.emailMatch \? item\.email : undefined\)/);
   assert.match(field, /const unconfirmed = r\[COL\.tier\] === "review"/);
   assert.match(field, /const mail = r\[COL\.email\] && emailConfirmed/);
   assert.match(field, /const queueBtn = dnc \|\| unconfirmed/);
@@ -147,7 +148,7 @@ test("teammate hints carry CRDs, tier, and source for server authorization", () 
 test("controlled actions log only eligible routes and disclose identity evidence", () => {
   const field = source("field.js");
   const email = source("email.js");
-  assert.match(field, /const controlledEmail = r\.actContact \? r\.actContact\.emailApproved : r\[COL\.email\]\s*&& Dial\.tierCanEmail/);
+  assert.match(field, /const controlledEmail = r\.actContact \? !!ActAddresses\.emailRecipient\(r\.actContact\) : r\[COL\.email\]\s*&& Dial\.tierCanEmail/);
   assert.match(field, /r\.actContact && !controlledEmail\) \? "" : controlledEmail/);
   assert.match(field, /controlledEmail[\s\S]{0,350}data-mail=[\s\S]{0,350}href="mailto:/);
   assert.match(field, /app suppression controls do not apply/);

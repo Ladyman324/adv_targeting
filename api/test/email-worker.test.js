@@ -900,7 +900,7 @@ test("after-hours calendar work moves to its newly reserved slot without touchin
 
 test("bounce pause needs pending work, and only new failures can re-trigger after review",async()=>{
   const f=fixture("send","send_scheduled");
-  const sent=Array.from({length:100},(_,i)=>({state:"sent",recipientEmail:i+"@example.test",
+  const sent=Array.from({length:30},(_,i)=>({state:"sent",recipientEmail:i+"@example.test",
     bounceKind:i<4?"hard":"soft"}));
   f.store.listMessages=async()=>[...sent,f.message];
   const refresh=()=>worker.refreshBatch("user-1","batch-1",f);

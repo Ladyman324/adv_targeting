@@ -489,7 +489,12 @@ def _bulk_destination():
     # map-wide picker captures a scope and requires an explicit queue switch.
     paths = len(re.findall(r"\bawait bulkQueue\(", src))
     picker = src.split("async function openMapListAction(", 1)[-1].split("\n}", 1)[0]
-    scoped = "groups[choice].slice()" in picker and "await Dial.confirmCallSwitch()" in picker
+    outreach = src.split("async function openMapOutreach(", 1)[-1].split("\n}", 1)[0]
+    confirm = outreach.find("if (!await Dial.confirmCallSwitch(")
+    start = outreach.find("await Dial.startTemporaryQueue(prepared, name)")
+    scoped = ("groups[choice].slice()" in picker and "groups[picker.value]" in outreach
+              and 0 <= confirm < start and "return;" in outreach[confirm:start]
+              and "prepared.every(callableContact)" in outreach[confirm:start])
     return (guarded and paths >= 2 and scoped,
             f"guarded={guarded}, {paths} call-list shortcuts, scoped map selection={scoped}")
 
@@ -3739,7 +3744,7 @@ def _unconfirmed_actions():
         'const queue=trigger.closest(".contact-list-actions") && c.t!=="review" && !Dial.isDnc(crd)' in app
         and 'async function addMany(' in dial and len(queue_body) == 2
         and 'if (it.unconfirmed) { unconfirmed++; continue; }' in queue_body[0]
-        and 'return addMany([item]);' in dial)
+        and 'result = await addMany([item]);' in dial.split("async function add(item) {", 1)[-1].split("\n  }", 1)[0])
     # The irreversible one is refused outright, in the shared vocabulary so both
     # shells inherit it.
     dnc_blocked = "item.unconfirmed" in dial and "cannot be added" in dial
