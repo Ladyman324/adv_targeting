@@ -190,6 +190,17 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const navBeforeLocation = await navPosition();
       assert.equal(await page.locator("#list > li").count(),0);
       assert.equal(navBeforeLocation,750);
+      // Simulate a stale fixed-position anchor on return, before any scroll.
+      await page.evaluate(() => {
+        document.querySelector(".field-nav").style.marginBottom = "40px";
+        window.dispatchEvent(new Event("pageshow"));
+      });
+      assert.equal(await navPosition(),750);
+      await page.evaluate(() => {
+        document.querySelector(".field-nav").style.marginBottom = "";
+        visualViewport.dispatchEvent(new Event("resize"));
+      });
+      assert.equal(await navPosition(),750);
       await page.evaluate(() => {
         Object.defineProperty(visualViewport,"height",{configurable:true,value:710});
         visualViewport.dispatchEvent(new Event("resize"));

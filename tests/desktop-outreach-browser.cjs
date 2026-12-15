@@ -54,6 +54,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.fill('#globalSearch','example@sample.test');
  const hit=page.locator('#advisorResults [data-act-hit]');
  await hit.waitFor();
+ assert.equal(await hit.locator('.roster-act.linked').textContent(),'ACT!');
+ assert.equal(await hit.locator('.no-crd').textContent(),'No CRD');
  assert.equal(await page.getByText(/No advisor match/).count(),0);
  await hit.click();
  await page.locator('#firmOverview .desk-act-contact [data-act-email]').waitFor();
@@ -460,6 +462,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
    assert.equal(await field.innerText(),"Field");
    assert.equal(await field.getAttribute("href"),"field.html");
    assert((await field.boundingBox()).height>=44);
+   assert((await field.boundingBox()).y>=10);
+   assert.equal(await page.locator("#desktopNav").evaluate(n=>n.offsetHeight===parseFloat(getComputedStyle(n.parentElement).paddingTop)),true);
    assert((await page.locator("#settingsBtn").boundingBox()).x+32<=width);
  }
  console.log("Desktop summary, color modes, lists, timeline and call form verified");

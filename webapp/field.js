@@ -4758,22 +4758,41 @@ const finderControls = $("fieldFinderControls");
 const fieldViewport = window.visualViewport;
 if (fieldViewport) {
   const root = document.documentElement;
+  const nav = document.querySelector(".field-nav");
   let appliedInset = 0;
   const pinFieldNavigation = () => {
     const active = document.activeElement;
     const editing = active?.isContentEditable ||
       (active?.matches("textarea, input:not([type]), input:is([type=search],[type=text],[type=email],[type=tel],[type=url],[type=number],[type=password])") && !active.readOnly);
-    const inset = editing && fieldViewport.scale === 1
-      ? Math.max(0, Math.round(root.clientHeight - fieldViewport.height - fieldViewport.offsetTop))
-      : 0;
+    // On return from Map, Safari can keep fixed elements at the old toolbar
+    // position until the first scroll. Measure the uncorrected edge each time.
+    if (!nav?.getClientRects().length) return;
+    const bottom = nav.getBoundingClientRect().bottom + appliedInset;
+    const gap = Math.round(bottom - fieldViewport.height - fieldViewport.offsetTop);
+    const inset = fieldViewport.scale !== 1 ? 0 : editing ? gap : Math.min(0, gap);
     if (inset === appliedInset) return;
     appliedInset = inset;
     root.style.setProperty("--field-viewport-bottom", inset + "px");
   };
+  let frame;
+  const schedulePin = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(pinFieldNavigation);
+  };
   for (const event of ["resize", "scroll"]) fieldViewport.addEventListener(event, pinFieldNavigation, {passive:true});
-  for (const event of ["resize", "pageshow", "focusin", "focusout"])
+  for (const event of ["resize", "focusin", "focusout"])
     window.addEventListener(event, pinFieldNavigation, {passive:true});
-  pinFieldNavigation();
+  window.addEventListener("scroll", schedulePin, {passive:true});
+  const settleNavigation = () => {
+    pinFieldNavigation();
+    schedulePin();
+    // Restoring a page may finish after pageshow without another resize.
+    setTimeout(schedulePin, 250);
+    setTimeout(schedulePin, 700);
+  };
+  window.addEventListener("pageshow", settleNavigation);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) settleNavigation(); });
+  settleNavigation();
 }
 
 let finderScrollReference = Math.max(0, window.scrollY);

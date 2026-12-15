@@ -10785,6 +10785,9 @@ async function suggestAdvisor(contact, body){
   body.prepend(review);
 }
 
+function searchActBadge(){
+  return '<span class="roster-act linked" title="In ACT!" aria-label="In ACT!">ACT!</span>';
+}
 function renderNationalSearch(){
   const q = advQuery;
   advOut.hidden = false;
@@ -10842,7 +10845,7 @@ function renderNationalSearch(){
       const outside = currentTerritory && territory !== currentTerritory
         ? " · outside current territory" : "";
       const shownName = advisorDisplayName(row[0], row[1]);
-      return `<div class="ares-person"><button type="button" class="ares" data-national-advisor="${i}"><span class="an">${esc(shownName)}</span><span class="advisor-signals">${advisorSignals(row[0])}</span>` +
+      return `<div class="ares-person"><button type="button" class="ares" data-national-advisor="${i}"><span class="an">${esc(shownName)}</span><span class="advisor-signals">${linkedToAct(row[0]) ? searchActBadge() : ""}${advisorSignals(row[0])}</span>` +
         `<span class="af">${esc(searchFirm(row[2]))} · CRD ${esc(row[0])}` +
         `${row[6] ? ` · filed as ${esc(row[6])}` : ""}</span>` +
         `<span class="ac">${esc(searchCity(row[4]))}, ${esc(row[3])} · ${esc(territory)}${outside}${row[5].includes("|") ? ` · also ${esc(row[5].split("|").filter(s => s !== row[3]).join(", "))}` : ""}</span></button>`
@@ -10869,9 +10872,10 @@ function renderNationalSearch(){
     const item = document.createElement("div");
     item.className = "ares-person";
     item.innerHTML = `<button type="button" class="ares" data-act-hit="${esc(contact.contactKey)}">
-      <span class="an">${esc(name)} <span class="no-crd">ACT! · No linked CRD</span></span>
+      <span class="an">${esc(name)}</span>
+      <span class="advisor-signals">${searchActBadge()}<span class="no-crd" title="No linked CRD">No CRD</span>${contact.owner ? `<span class="rel-owner">${esc(contact.owner)}</span>` : ""}</span>
       <span class="af">${esc(contact.company || contact.firm || "")}</span>
-      <span class="ac">${esc([city,state].filter(Boolean).join(", "))}</span>
+      <span class="ac">${esc([city,state].filter(Boolean).join(", "))}${STATE_TO_TERRITORY[state] ? " · " + esc(STATE_TO_TERRITORY[state]) : ""}</span>
       ${match < 0 ? "" : `<span class="ac">Possible match · Review CRD ${esc(advisorRows[match][0])}</span>`}
       </button>${quickButton(contact.contactKey)}`;
     item.firstElementChild.onclick = () => ActAddresses.contactDetails(contact);
@@ -11599,9 +11603,9 @@ ActAddresses.setDesktopContact((contact, push) => {
   detailsDrawer.dataset.detailsType = "advisor";
   document.getElementById("detailsKind").textContent = "Advisor";
   document.getElementById("firmOverviewName").innerHTML =
-    `<span class="desk-name">${esc(contact.name)}</span><span class="no-crd">No linked CRD</span>`;
+    `<span class="desk-name">${esc(contact.name)}</span><span class="advisor-signals">${searchActBadge()}<span class="no-crd">No linked CRD</span></span>`;
   document.getElementById("firmOverviewMeta").textContent =
-    [contact.company || contact.firm, "ACT!"].filter(Boolean).join(" · ");
+    [contact.company || contact.firm, [contact.primary?.city, contact.primary?.state].filter(Boolean).join(", ")].filter(Boolean).join(" · ");
   const body = document.createElement("div");
   body.className = "desk-act-contact";
   document.getElementById("firmOverviewBody").replaceChildren(body);

@@ -2434,7 +2434,8 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
   #app #statsBar{height:48px;top:43px;inset-inline:0}
 }
 @media(max-width:760px){
-  :root{--desk-bar:48px}
+  :root{--map-top-space:calc(10px + env(safe-area-inset-top, 0px));--desk-bar:calc(48px + var(--map-top-space))}
+  #desktopNav{box-sizing:border-box;padding-top:var(--map-top-space)}
   #desktopNav .nav-start{width:auto;flex:1;padding:0 5px}
   #desktopNav .nav-end{padding:0 3px}
   #desktopNav button span{display:none}
@@ -2668,6 +2669,11 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .filter-return-label{color:var(--accent)}
 .no-crd{display:inline-block;font-size:11px;font-weight:550;line-height:1.5;padding:1px 6px;border-radius:5px;background:var(--panel-2);color:var(--muted);border:1px solid var(--hair)}
 .desk-act-contact{font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.ares-person .no-crd{font-size:10.5px;line-height:1.25;padding:1px 5px}
+.ares-person .af:empty,.ares-person .ac:empty{display:none}
 .desk-act-contact>p{margin:0 0 9px}
+.desk-act-contact>p:has(>b){display:grid;grid-template-columns:82px minmax(0,1fr);gap:6px}
+.desk-act-contact>p:has(>b):first-of-type{margin-top:6px}
+.desk-act-contact .act-contact-actions{padding-bottom:12px;border-bottom:1px solid var(--hair)}
 .desk-act-contact>p>b{font-weight:500;color:var(--muted);margin-right:5px}
 .desk-act-contact .act-contact-actions{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
