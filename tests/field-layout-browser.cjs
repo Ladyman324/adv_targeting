@@ -190,6 +190,17 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const navBeforeLocation = await navPosition();
       assert.equal(await page.locator("#list > li").count(),0);
       assert.equal(navBeforeLocation,750);
+      // Force the installed-app branch with a status-bar-short dynamic viewport.
+      const simulateHomeScreen = await page.evaluateHandle(() => {
+        const sheet = [...document.styleSheets].find(s=>s.href?.includes("mobile-nav.css"));
+        const style = document.createElement("style");
+        style.textContent = [...sheet.cssRules].map(r=>r.cssText).join("\n")
+          .replace(/100dvh/g,"691px").replace(/\(display-mode:\s*standalone\)/g,"(min-width:1px)");
+        return document.head.appendChild(style);
+      });
+      assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue("--field-screen").trim()),"100vh");
+      assert.equal(await navPosition(),750);
+      await simulateHomeScreen.evaluate(el=>el.remove());
       // Simulate a stale fixed-position anchor on return, before any scroll.
       await page.evaluate(() => {
         document.querySelector(".field-nav").style.marginBottom = "40px";

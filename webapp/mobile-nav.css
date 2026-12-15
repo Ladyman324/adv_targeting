@@ -22,15 +22,26 @@
 /* iPhone WebKit can paint bottom-fixed layers above their reported position
    until the first scroll. Anchor the whole stack from the top instead. */
 @supports (height:100dvh){
+  :root{--field-screen:100dvh}
+  /* Home Screen launches can report a dynamic height one status bar short.
+     Use the same full-screen height for the page, map and navigation. */
+  @media(display-mode:standalone),(display-mode:fullscreen){
+    :root{--field-screen:100vh; height:var(--field-screen)}
+    body.field-app{min-height:var(--field-screen)}
+    .field-tab-screen{bottom:auto;height:calc(var(--field-screen) - env(safe-area-inset-top) - var(--field-nav-top))}
+    @media(max-width:760px){
+      #app{height:var(--field-screen)}
+    }
+  }
   :is(.field-nav,#mobileMapTabs){
-    top:calc(100dvh - var(--field-nav-top)); bottom:auto
+    top:calc(var(--field-screen) - var(--field-nav-top)); bottom:auto
   }
   #fieldListDock,#fieldListPicker,.field-date-picker,#fieldConnection{
-    top:calc(100dvh - var(--field-nav-top) - 5px); bottom:auto; transform:translateY(-100%)
+    top:calc(var(--field-screen) - var(--field-nav-top) - 5px); bottom:auto; transform:translateY(-100%)
   }
   @media(max-width:760px){
     #mobileActions,#mapLists{
-      top:calc(100dvh - var(--field-nav-top) - 24px); bottom:auto; transform:translateY(-100%)
+      top:calc(var(--field-screen) - var(--field-nav-top) - 24px); bottom:auto; transform:translateY(-100%)
     }
   }
 }
