@@ -39,6 +39,7 @@ def main():
         for css in ["style.css","email.css"]:
             page.add_style_tag(path=str(WEB/css))
         page.add_script_tag(path=str(WEB/"list_import.js"))
+        page.add_script_tag(path=str(WEB/"dial.js"))
         page.add_script_tag(content="""
           const esc=String,ROLE_META={},standingKindOf=()=>"",DIAL_NOTE_KEY="mock";let dialHistory={crd:"3",text:""};
           const dialKindLabel=()=>"office",personActionButton=()=>"",advisorSignals=()=>"",mailtoLink=()=>"";
@@ -46,13 +47,13 @@ def main():
           let dialError="",lastSaved,emailScope;
           const emailSavedList=async saved=>{emailScope=saved};
           const items=["1","2","3"].map(crd=>({crd,name:"Advisor "+crd,firm:"Example",phone:"5550100"}));
-          const Dial={emailTierKey:()=>"test",state:{listName:"Sample list",listId:"x",cursor:2,cycle:1,lists:[{id:"x",name:"Sample list",count:3}],items,auto:{}},
+          const Dial={capacity:window.Dial.capacity,listParts:window.Dial.listParts,emailTierKey:()=>"test",state:{listName:"Sample list",listId:"x",cursor:2,cycle:1,lists:[{id:"x",name:"Sample list",count:3}],items,auto:{}},
             temporaryLists:()=>[],isTemporaryQueue:()=>false,current:()=>Dial.state.running?items[2]:null,progress:()=>({done:2,left:1}),queueInProgress:()=>true,
             lastOutcome:id=>({1:{disposition:"voicemail"},2:{disposition:"connected"}}[id]),
             start:()=>Dial.state.running=true,canBack:()=>false,isDnc:()=>false,routeStatus:()=>({ok:true}),
             outcomeLabel:s=>s,telHref:()=>"#",OUTCOMES:[],tierCanEmail:()=>true,confirmGrave:()=>true,
             currentListRun:()=>({}),log:async entry=>{lastSaved=entry;return {}},actNotice:()=>"",REQUEUE:new Set(),
-            advance:async()=>Dial.state.running=false,MAX_QUEUE:500,updateSavedList:async (d,p)=>({...d,...p})};
+            advance:async()=>Dial.state.running=false,MAX_QUEUE:1000,updateSavedList:async (d,p)=>({...d,...p})};
           const listsBack=document.querySelector("#fixture"),CONTACTS_READY=true,ME={},SUPPORT={territories:"ready"},
             CONTACTS={advisors:{"1":{e:"a@example.test"},"2":{e:"b@example.test"}}},
             ADV_INDEX={advisors:[["1","A",0,"GA"],["2","B",0,"GA"]]},STATE_TO_TERRITORY={GA:"South"},

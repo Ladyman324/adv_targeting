@@ -14,6 +14,7 @@ with sync_playwright() as p:
  page.on('pageerror',lambda e:errors.append(str(e)))
  page.set_content('<aside id="dialer"></aside><div class="list-drawer" id="lists"></div>')
  for file in ['style.css','email.css']:page.add_style_tag(path=str(web/file))
+ page.add_script_tag(path=str(web/"dial.js"))
  page.add_script_tag(content="""
  const ACT_ASSETS={accounts:{}},teamBook=ids=>({total:ids.length*1000}),money=n=>'$'+n;
  const listsBack=document.querySelector('#lists'),listWorkspace=null,listImport=null,esc=String,

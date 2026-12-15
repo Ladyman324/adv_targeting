@@ -298,13 +298,13 @@
     return call(workspaceQueue(ownerId, id), { method:"DELETE" });
   }
 
-  async function saveNewList(name, items, ownerId) {
+  async function saveNewList(name, items, ownerId, refresh=true) {
     const id = "l" + crypto.randomUUID().replace(/-/g, "");
     const saved = await call(workspaceQueue(ownerId), {
       method: "PUT",
       body: JSON.stringify({ id, name, items, cursor: 0, cycle: 1 }),
     });
-    if (!ownerId) await loadLists();
+    if (!ownerId && refresh) await loadLists();
     return saved;
   }
 
@@ -828,9 +828,79 @@
   // Suppression is enforced HERE, at the point of adding, so a name on the
   // firm-wide do-not-call list never reaches a queue at all -- rather than
   // being caught later by whichever view remembered to check.
+  function capacity(count, always=false) {
+    const n = Number(count) || 0;
+    if (!always && n < MAX_QUEUE * .8) return "";
+    return n >= MAX_QUEUE ? " · Full" : " · " + (MAX_QUEUE - n).toLocaleString() + " remaining";
+  }
+
+  // A saved list also has a UTF-16 storage budget. Include the fields that
+  // the API fills in for sparse contacts, without changing the saved data.
+  function snapshotBytes(item) {
+    const row = {};
+    for (const key of ["crd","name","firm","phone","phoneKind","city","state","email",
+      "emailTierKey","contactTier","contactSource","contactRouteVersion","routeIssue"])
+      row[key] = String(item[key] || "");
+    for (const key of ["unconfirmed","identityApproved","emailConfirmed","emailEligibilityKnown"])
+      row[key] = !!item[key];
+    return 2 * (JSON.stringify(row).length + 1);
+  }
+
+  // Input is already eligible and deduplicated. Keep the source order and
+  // never rename an existing list or move its members into a continuation.
+  function listParts(name, additions, target=null) {
+    const parts = [];
+    let part, bytes;
+    function begin(saved) {
+      part = {name, target:saved, items:saved ? saved.items.slice() : [], added:0};
+      bytes = part.items.reduce((sum,item)=>sum+snapshotBytes(item), 32);
+      parts.push(part);
+    }
+    begin(target);
+    for (const item of additions) {
+      const size = snapshotBytes(item);
+      if (part.items.length >= MAX_QUEUE || bytes + size > 850*1024) begin(null);
+      part.items.push(item);
+      part.added++;
+      bytes += size;
+    }
+    if (parts.length > 1) {
+      const numbered = target && name.match(/^(.*) \((\d+)\)$/);
+      const base = numbered ? numbered[1] : name;
+      parts.forEach((p,i)=>{
+        if (p.target) return;
+        const suffix = " (" + ((numbered ? Number(numbered[2]) : 1) + i) + ")";
+        p.name = base.slice(0,60-suffix.length).trimEnd() + suffix;
+      });
+    }
+    return parts;
+  }
+
+  async function continueFullList(id, item, ownerId) {
+    const original = await readList(id,ownerId);
+    if (original.items.some(row=>String(row.crd)===String(item.crd))) return {...original,added:false};
+    const next = listParts(original.name,[item],original)[1];
+    if (!next) throw Error("List changed. Refresh and try again.");
+    const lists = await readLists(ownerId);
+    const match = lists.filter(l=>l.name.toLowerCase()===next.name.toLowerCase());
+    if (match.length>1 || match[0]?.count>=MAX_QUEUE)
+      throw Error("List full. Choose another destination or create a new list.");
+    const action = match.length ? "Add to" : "Create";
+    if (!confirm("“"+original.name+"” is full ("+original.items.length.toLocaleString()+" contacts).\n\n"+
+      action+" “"+next.name+"” for "+item.name+"? The active list will stay the same."))
+      return {cancelled:true};
+    const result = match.length ? await mutateListMember(match[0].id,"add",item,ownerId)
+      : {...await saveNewList(next.name,[item],ownerId),added:true};
+    if (!match.length && result.items?.length!==1) throw Error("Check the new list. The contact was not confirmed.");
+    return {...result,continuation:true,message:(result.added?"Added to ":"Already in ")+result.name};
+  }
+
   async function add(item) {
     if (!item || !item.crd) return { added: 0, blocked: 0 };
-    return addMany([item]);
+    const result = await addMany([item]);
+    if (!result.overflow) return result;
+    if (temporaryQueues.has(state.listId)) return {...result,message:"Temporary queue full. Choose a saved list."};
+    return continueFullList(state.listId,item);
   }
 
   // Best number first. A third of the file is switchboards, shared lines and
@@ -963,7 +1033,12 @@
 
   async function addToList(listId, item, ownerId) {
     if (!item || !item.crd) return { added: false };
-    return mutateListMember(listId, "add", item, ownerId);
+    try {
+      return await mutateListMember(listId, "add", item, ownerId);
+    } catch (error) {
+      if (error.status!==409 || !/list can hold at most/i.test(error.message)) throw error;
+      return continueFullList(listId,item,ownerId);
+    }
   }
 
   async function removeFromList(listId, crd, ownerId) {
@@ -1541,6 +1616,6 @@ A do-not-call is firm-wide and permanent, and cannot be added `
     isDone: (crd) => state.done.has(String(crd)),
     setAuto, armAuto, cancelAuto, say, REQUEUE, confirmGrave,
     whoAmI, signOut,
-    AUTO_MIN, AUTO_MAX, MAX_QUEUE,
+    AUTO_MIN, AUTO_MAX, MAX_QUEUE, capacity, listParts,
   };
 })(window);

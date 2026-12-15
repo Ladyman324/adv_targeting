@@ -1730,7 +1730,7 @@ function renderListEdit(){
   const disabled = n ? "" : " disabled";
   $("listsInner").innerHTML = `<header class="member-head">
     <button type="button" data-ledit="back">‹ Lists</button>
-    <div>${fieldListHeader(list.name)}<small>${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}${list.smart ? " · Smart view" : ""}</small></div>
+    <div>${fieldListHeader(list.name)}<small>${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}${list.smart ? " · Smart view" : Dial.capacity(n)}</small></div>
     ${list.smart ? "" : `<details class="field-list-options"><summary aria-label="List actions">⋯</summary>
       <div class="field-list-toolbar">
         <button type="button" data-lists="rename">Rename</button>
@@ -1991,7 +1991,7 @@ function renderFieldDirectoryRows(){
       : fieldFilterIcon;
     const content = `<span class="field-list-icon ${row.type === "list" ? "is-bookmark" : ""}">${icon}</span>
       <span class="field-list-copy"><span><b>${esc(row.name)}</b></span>
-      <small>${row.subtitle} · ${row.count ?? "—"} ${row.count === 1 ? "contact" : "contacts"}</small></span>
+      <small>${row.subtitle} · ${row.count ?? "—"} ${row.count === 1 ? "contact" : "contacts"}${row.type==="list"?Dial.capacity(row.count):""}</small></span>
       <span class="field-list-arrow" aria-hidden="true">›</span>`;
     if (row.type === "filter") return `<li class="lists-row">
       <a class="field-list-open field-directory-row" href="index.html?audience=${encodeURIComponent(row.id)}#audience">${content}</a></li>`;
@@ -2156,6 +2156,11 @@ function openFieldAddPeople(list, opener) {
     adding = button.disabled = true;
     try {
       const saved = await Dial.addToList(list.id, item);
+      if (saved.cancelled || saved.continuation) {
+        button.disabled=false;
+        status.textContent=saved.message || "List full. No changes.";
+        return;
+      }
       members.add(String(item.crd));
       button.querySelector(".field-add-action").textContent = "Added";
       status.textContent = `${item.name} is on ${list.name}.`;
@@ -2250,7 +2255,7 @@ function openPersonActionsField(trigger){
   const name = trigger.dataset.personName || row?.[COL.name] || `CRD ${crd}`;
   const lists = (Dial.state.lists || []).filter(list => !standingKindOf(list.id));
   const choices = lists.length ? lists.map(list => `<button type="button" data-person-list="${esc(list.id)}"
-    data-person-crd="${esc(crd)}"><span>${esc(list.name)}</span><small>${Number(list.count) || 0}</small></button>`).join("")
+    data-person-crd="${esc(crd)}"><span>${esc(list.name)}</span><small>${Number(list.count) || 0}${Dial.capacity(list.count,true)}</small></button>`).join("")
     : '<p class="lists-none">Create a call list first.</p>';
   const back = document.createElement("div");
   back.className = "person-action-back";
@@ -2354,7 +2359,11 @@ document.addEventListener("click", async (event) => {
         else {
           const item = row && await snapshotForQueue(row);
           if (!item || item.unconfirmed || Dial.isDnc(id)) throw new Error("This advisor can’t be added to a call list.");
-          await Dial.addToList(list,item);
+          const saved=await Dial.addToList(list,item);
+          if (saved.cancelled || saved.continuation) {
+            status.textContent=saved.message || "List full. No changes.";
+            return;
+          }
         }
         command.textContent = (Dial.inQueue(id) ? "Remove from " : "Add to ") + Dial.state.listName;
         status.textContent = onList ? "Removed." : "Added.";
@@ -2375,12 +2384,11 @@ document.addEventListener("click", async (event) => {
     const row = await resolveFieldRow({crd,name:back.querySelector("h3")?.textContent}).catch(() => null);
     if (!row) throw new Error("Load this person's details before adding them to a list.");
     const result = await Dial.addToList(listButton.dataset.personList, await snapshotForQueue(row));
-    if (status) status.textContent = result && result.added === false
-      ? "Already on that list." : "Added.";
+    if (status) status.textContent = result.cancelled ? "List full. No changes." : result.message || (result.added === false ? "Already on that list." : "Added.");
     await Dial.loadLists();
     const current = (Dial.state.lists || []).find((list) => list.id === listButton.dataset.personList);
     const count = listButton.querySelector("small");
-    if (count && current) count.textContent = Number(current.count) || 0;
+    if (count && current) count.textContent = (Number(current.count)||0)+Dial.capacity(current.count,true);
     renderDial();
   } catch (err) {
     if (status) status.textContent = err.message || "That could not be saved.";
@@ -2628,7 +2636,8 @@ async function handleFieldListAction(button){
       if (!Dial.state.ready || Dial.state.problem) throw Error(Dial.state.problem || "Queue is loading.");
       const contacts = list.smart ? await dialableFlagged(list.smart,items) : items;
       const callable = contacts.filter(it => it.phone && !it.unconfirmed && !Dial.isDnc(it.crd) && Dial.routeStatus(it).ok);
-      if (!callable.length || callable.length > Dial.MAX_QUEUE) throw Error("No valid queue for this selection. Check phone availability and list size.");
+      if (!callable.length) throw Error("No verified phone numbers in this selection.");
+      if (callable.length > Dial.MAX_QUEUE) throw Error("Select at most "+Dial.MAX_QUEUE.toLocaleString()+" callable contacts. Narrow the list using filters.");
       if (!confirm(`Start a new call list for ${callable.length} of ${items.length} shown contacts with verified numbers? The original list stays unchanged.`)) return;
       if (!await Dial.confirmCallSwitch()) return;
       Dial.cancelAuto();
@@ -3284,7 +3293,7 @@ function renderActiveListPicker(){
   const list = $("fieldListChoices");
   const markup = options.map(({ id, name, count }) => `<li><button type="button"
     data-field-list-choice="${esc(id)}"${id === selected ? ' aria-current="true"' : ""}>
-    <span>${esc(name)}</span><small>${Number(count).toLocaleString()} contact${count === 1 ? "" : "s"}</small>
+    <span>${esc(name)}</span><small>${Number(count).toLocaleString()} contact${count === 1 ? "" : "s"}${id.startsWith("__")?"":Dial.capacity(count,true)}</small>
     ${id === selected ? '<span class="field-picker-check" aria-hidden="true">✓</span>' : ""}
   </button></li>`).join("") + '<li><button type="button" data-field-list-choice="__new" class="field-picker-new">+ New list</button></li>';
   if (list.dataset.markup !== markup) {
@@ -3366,7 +3375,7 @@ function renderDial(){
   if (dock.hidden) { activeListActionsOpen = false; listMenuOpen = false; }
   const activeName = S.listName || "Call list";
   $("fieldActiveListName").textContent = activeName;
-  $("fieldActiveListCount").textContent = " · " + n.toLocaleString();
+  $("fieldActiveListCount").textContent = " · " + n.toLocaleString() + (activeStanding?"":Dial.capacity(n));
   $("fieldListActions").title = activeStanding ? "Updated by contact labels" : "Swipe right to add to " + activeName;
   $("fieldListActions").setAttribute("aria-expanded", String(activeListActionsOpen));
   $("fieldListActions").setAttribute("aria-label", "Actions for " + activeName);
@@ -4309,8 +4318,9 @@ document.addEventListener("click", (e) => {
     } else {
       snapshotForQueue(r).then((snap) => Dial.add(snap)).then((res) => {
         if (res.blocked) alert("That advisor is on the firm-wide do-not-call list.");
+        if (res.message) alert(res.message);
         openSheet(r);
-      });
+      }).catch(error=>alert(error.message));
     }
     return;
   }
@@ -4721,10 +4731,12 @@ document.addEventListener("touchend", async () => {
   const listId = Dial.state.listId;
   const item = await snapshotForQueue(r);
   if (Dial.state.listId !== listId) return;
-  const res = await Dial.add(item);
+  const res = await Dial.add(item).catch(error=>({message:error.message}));
   refreshFinderMembership();
-  flashRow(li, res.added ? "Added to list" : "Already in list", res.added ? async () => {
-    await Dial.removeFromList(listId, crd);
+  const message=res.message || (res.cancelled ? "List full. No changes." : res.added ? "Added to list"
+    : res.dupe ? "Already in list" : res.blocked ? "Do not call" : "Contact needs review");
+  flashRow(li, message, res.added ? async () => {
+    await Dial.removeFromList(res.continuation ? res.id : listId, crd);
     refreshFinderMembership();
   } : null);
 });

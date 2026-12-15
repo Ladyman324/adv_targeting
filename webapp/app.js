@@ -1506,7 +1506,7 @@ function openPersonActions(trigger){
     ${lists.length>5 ? '<input type="search" class="ask-name" placeholder="Find a list" aria-label="Find a list" data-find-list>' : ""}
     <div class="person-action-lists">${lists.length ? lists.map((list) =>
       `<button type="button" class="ask-btn" data-person-list="${esc(list.id)}"
-        data-person-crd="${esc(crd)}"><span>${esc(list.name)}</span> <small>${Number(list.count) || 0}</small></button>`).join("")
+        data-person-crd="${esc(crd)}"><span>${esc(list.name)}</span> <small>${Number(list.count) || 0}${Dial.capacity(list.count,true)}</small></button>`).join("")
       : `<p class="hint">Create a call list first.</p>`}</div>
     <p class="person-action-status" role="status" aria-live="polite"></p>
     </div>`;
@@ -1582,13 +1582,12 @@ document.addEventListener("click", async (event) => {
     if (!snapshot.identityApproved)
       throw new Error("Confirmed contact details are not available for this person yet.");
     const result = await Dial.addToList(listButton.dataset.personList, snapshot, workspace?.owner.id);
-    if (status) status.textContent = result && result.added === false
-      ? "Already on that list." : "Added.";
+    if (status) status.textContent = result.cancelled ? "List full. No changes." : result.message || (result.added === false ? "Already on that list." : "Added.");
     if (workspace) await refreshDelegatedLists(workspace);
     else await Dial.loadLists();
     const current = (workspace?.lists || Dial.state.lists).find(list => list.id === listButton.dataset.personList);
     const count = listButton.querySelector("small");
-    if (count && current) count.textContent = Number(current.count) || 0;
+    if (count && current) count.textContent = (Number(current.count)||0)+Dial.capacity(current.count,true);
     renderDialer();
   } catch (err) {
     if (status) status.textContent = err.message || "That could not be saved.";
@@ -1984,13 +1983,13 @@ function selectedDialProducts(cur) {
 // A queue entry is a snapshot, not a reference: the field view resolves people
 // from geographic tiles and cannot open a record it has no tile for, so a list
 // built here has to carry enough to dial from a phone in a car park.
-function dialSnapshot(id){
+function dialSnapshot(id, feature){
   if (ActAddresses.isContactKey(id)) {
     const contact = ActAddresses.current(id);
     if (contact) return ActAddresses.snapshot(contact);
   }
   const c = contactFor(id);
-  const f = ALL.find(x => String(x.properties.id) === String(id));
+  const f = feature === undefined ? ALL.find(x => String(x.properties.id) === String(id)) : feature;
   const p = f ? f.properties : null;
   return {
     crd: String(id),
@@ -2708,7 +2707,7 @@ async function openMapListAction(sourceList){
     </select></label>
     <p id="mapListCount" role="status"></p>
     <label id="mapListDestinationLabel" hidden>Destination<select class="ask-name" id="mapListDestination"><option value="">Choose an existing list</option>
-      ${destinations.map(list => `<option value="${esc(list.id)}">${esc(list.name)} · ${list.count.toLocaleString()}</option>`).join("")}
+      ${destinations.map(list => `<option value="${esc(list.id)}">${esc(list.name)} · ${list.count.toLocaleString()}${Dial.capacity(list.count,true)}</option>`).join("")}
     </select></label>
     <p id="mapListRules" hidden>Membership updates as contacts match the saved filters for ${esc(origin)}.</p>
     <label id="mapListNameLabel">List name<input class="ask-name" id="mapListName" maxlength="60" value="${esc(suggested.slice(0,60))}"></label>
@@ -2732,10 +2731,13 @@ async function openMapListAction(sourceList){
     const countText = choice === "inView"
       ? `${count.toLocaleString()} of ${groups.matches.length.toLocaleString()} contacts in map view`
       : choice ? `${count.toLocaleString()} ${choice === "selected" ? "selected" : "matching"} ${noun}` : "";
-    const countAvailable = count > 0 && count <= Dial.MAX_QUEUE;
+    const countAvailable = count > 0;
     host.querySelector("#mapListScopeLabel").hidden = dynamic || fixedSelection;
     host.querySelector("#mapListCount").hidden = dynamic || !countText;
-    host.querySelector("#mapListCount").textContent = countText;
+    const room=existing ? Dial.MAX_QUEUE-(destinations.find(l=>l.id===dest.value)?.count||0) : Dial.MAX_QUEUE;
+    const reviewSplit=!dynamic && count>room;
+    host.querySelector("#mapListCount").textContent = countText + (reviewSplit
+      ? " · Up to "+Dial.MAX_QUEUE.toLocaleString()+" per list. Review the split after duplicates and exclusions are removed." : "");
     host.querySelector("#mapListDestinationLabel").hidden = !existing;
     host.querySelector("#mapListRules").hidden = !dynamic || !definition;
     host.querySelector("#mapListNameLabel").hidden = existing || (dynamic && !definition);
@@ -2743,18 +2745,16 @@ async function openMapListAction(sourceList){
     if (dynamic && nameInput.value === suggested.slice(0,60)) nameInput.value = dynamicName.slice(0,60);
     if (!dynamic && nameInput.value === dynamicName.slice(0,60)) nameInput.value = suggested.slice(0,60);
     save.textContent = dynamic ? "Create dynamic list"
-      : (existing ? "Add" : "Save") + (count ? ` ${count.toLocaleString()} ${noun}` : "");
+      : reviewSplit ? "Review lists" : (existing ? "Add" : "Save") + (count ? ` ${count.toLocaleString()} ${noun}` : "");
     save.disabled = preparing || (dynamic ? !definition : !countAvailable || (existing && !dest.value));
-    const issue = dynamic ? dynamicProblem : count > Dial.MAX_QUEUE
-      ? `Choose a group of at most ${Dial.MAX_QUEUE.toLocaleString()} contacts.`
-      : scope === "US" && !groups.selected.length ? "Choose a state or sales territory to add contacts." : "";
+    const issue = dynamic ? dynamicProblem : scope === "US" && !groups.selected.length ? "Choose a state or sales territory to add contacts." : "";
     errorBox.hidden = !issue;
     errorBox.textContent = issue;
   };
   const perform = async () => {
     if (preparing) return;
     const dynamic = mode.value === "dynamic";
-    if (dynamic ? !definition : !groups[choice]?.length || groups[choice].length > Dial.MAX_QUEUE) return;
+    if (dynamic ? !definition : !groups[choice]?.length) return;
     const ids = dynamic ? [] : groups[choice].slice();
     const existing = mode.value === "existing";
     const destination = existing ? dest.value : "";
@@ -2781,24 +2781,16 @@ async function openMapListAction(sourceList){
       const skipped = items.length - available.length;
       if (!available.length) throw new Error("This group has no contacts that can be added.");
       if (skipped && !confirm(`Save ${available.length} of ${items.length} contacts? ${skipped} are suppressed or need identity review.`)) return;
-      let saved, added, duplicates = 0;
-      if (destination) {
-        const existing = await Dial.readList(destination, owner?.id);
-        if (!existing.etag) throw new Error("This list could not be loaded. Choose a current list.");
-        const merged = mergeListContacts(existing.items, available);
-        if (merged.items.length > Dial.MAX_QUEUE)
-          throw new Error(`This list can hold at most ${Dial.MAX_QUEUE.toLocaleString()} contacts.`);
-        ({ added, duplicates } = merged);
-        saved = added ? await Dial.updateSavedList(existing, { items:merged.items }, owner?.id) : existing;
-        updateListDetail(saved);
-      } else {
-        saved = await Dial.saveNewList(name, available, owner?.id);
-        added = saved.count;
-      }
+      const target=destination ? await Dial.readList(destination,owner?.id) : null;
+      if (destination && !target?.etag) throw Error("This list could not be loaded. Choose a current list.");
+      const result=await saveListSelection(target?.name || name,available,target,owner?.id,save.textContent === 'Review lists');
+      if (!result) return;
+      const {saved,added,duplicates}=result;
+      if (target) updateListDetail(saved);
       if (owner) await refreshDelegatedLists(listWorkspace);
       if (listsBack && !listDetail) paintListDirectoryRows();
       host.close();
-      showNotice(`${added.toLocaleString()} added to “${saved.name}”`
+      showNotice(`${added.toLocaleString()} added to ${result.destination}`
         + (destination ? ` · ${duplicates.toLocaleString()} already on the list` : "")
         + (skipped ? ` · ${skipped.toLocaleString()} excluded` : ""));
     } catch (error) {
@@ -2831,12 +2823,17 @@ async function loadActionContacts(ids, savedItems = []){
   const actContacts = await ActAddresses.loadListContacts(ids.map(crd => ({ crd })));
   const currentAct = new Map(actContacts.map(contact => [contact.contactKey, contact]));
   const savedById = new Map(savedItems.map(item => [String(item.crd), item]));
+  const byId=new Map();
+  if (ids.length>50) for (const f of ALL) {
+    const id=String(f.properties.id);
+    if (!byId.has(id)) byId.set(id,f);
+  }
   const items = ids.map(crd => {
     const act = currentAct.get(crd);
     if (act) return ActAddresses.snapshot(act);
     const saved = savedById.get(crd);
     if (ActAddresses.isContactKey(crd)) return { crd, name:saved?.name || "ACT! contact", unconfirmed:true };
-    const fresh = dialSnapshot(crd);
+    const fresh = dialSnapshot(crd,ids.length>50 ? byId.get(String(crd)) || null : undefined);
     return saved ? { ...fresh, city:fresh.city || saved.city, state:fresh.state || saved.state } : fresh;
   });
   return { items, currentAct };
@@ -2854,6 +2851,47 @@ function mergeListContacts(existing, selected){
     added++;
   }
   return { items, added, duplicates:selected.length - added };
+}
+
+// Map, selected members, imports into an existing list, and saved filters
+// all use the same deduplicated plan. Never switch the active queue.
+async function saveListSelection(name, selected, target=null, ownerId=null, review=false) {
+  const prior=target?.items || [];
+  const merged=mergeListContacts(prior,selected);
+  const parts=Dial.listParts(name,merged.items.slice(prior.length),target);
+  const writes=parts.filter(p=>p.added);
+  if (review && merged.added && parts.length===1 &&
+      !confirm("Save "+merged.added.toLocaleString()+" new contacts to “"+name+"”? "+
+        merged.duplicates.toLocaleString()+" duplicates skipped. Everything fits in one list.")) return null;
+  if (parts.length>1) {
+    const known=await Dial.readLists(ownerId);
+    const conflict=writes.find(p=>!p.target && known.some(l=>l.name.toLowerCase()===p.name.toLowerCase()));
+    if (conflict) throw Error("“"+conflict.name+"” already exists. Choose a different name or destination.");
+    const preview=writes.map(p=>p.name+" — "+p.added.toLocaleString()+(p.target?" new ("+p.items.length.toLocaleString()+" total)":""));
+    const reason=target && !parts[0].added ? "“"+name+"” is full. " : "";
+    if (!confirm(reason+"Each list holds up to "+Dial.MAX_QUEUE.toLocaleString()+" contacts, subject to storage space.\n"+
+      merged.added.toLocaleString()+" new · "+merged.duplicates.toLocaleString()+" duplicates skipped\n\n"+
+      preview.slice(0,8).join("\n")+(preview.length>8?"\n… and "+(preview.length-8)+" more":"")+
+      "\n\nCreate "+writes.filter(p=>!p.target).length+" new list(s)"+(parts[0].target && parts[0].added?" and fill the existing list":"")+"?")) return null;
+  }
+  const completed=[];
+  let saved=target;
+  try {
+    for (const p of writes) {
+      const row=p.target ? await Dial.updateSavedList(p.target,{items:p.items},ownerId)
+        : await Dial.saveNewList(p.name,p.items,ownerId,false);
+      if (row.dropped || (row.count ?? row.items.length)!==p.items.length)
+        throw Error("Review “"+p.name+"” before retrying. Its saved count differs from the preview.");
+      if (!saved || p.target) saved=row;
+      completed.push(p.name);
+    }
+    if (!ownerId && writes.some(p=>!p.target)) await Dial.loadLists();
+  } catch(error) {
+    if (completed.length) throw Error("Stopped after saving "+completed.join(", ")+". Check those lists before retrying. "+error.message);
+    throw error;
+  }
+  return {saved,added:merged.added,duplicates:merged.duplicates,
+    destination:parts.length===1 ? "“"+name+"”" : writes.length===1 ? "“"+writes[0].name+"”" : writes.length+" lists"};
 }
 
 function visibleAdvisorIds(){
@@ -3693,7 +3731,7 @@ function paintListEdit(){
     <div class="list-member-title">
       <div>
         <h3 id="listsWorkspaceTitle" tabindex="-1">${esc(d.name)}</h3>
-        <p class="list-meta">${owner ? managingLists(owner) : ""}${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}${d.smart ? " · Smart view" : ""}<span data-member-assets title="Shared accounts counted once"></span></p>
+        <p class="list-meta">${owner ? managingLists(owner) : ""}${n.toLocaleString()} ${n === 1 ? "contact" : "contacts"}${d.smart ? " · Smart view" : Dial.capacity(n)}<span data-member-assets title="Shared accounts counted once"></span></p>
         ${listUsageBadges(d.smart ? "smart" : "list", d.smart || d.id)}
         <span data-runs>${d.smart?"":runPreview({type:"list",id:d.id})}</span>
       </div>
@@ -3827,8 +3865,13 @@ async function openFlagList(kind, { start = false } = {}){
   // dialSnapshot builds the same item shape every other queue add uses --
   // name, firm, phone, city, state, email -- so a flag list behaves like any
   // other list once it is open.
+  const members=people.map(p=>dialSnapshot(p.crd));
+  if (Dial.listParts(label,members.filter(m=>m.phone && !m.unconfirmed && !Dial.isDnc(m.crd))).length>1) {
+    showNotice("This view exceeds the call queue limit. Select a smaller group to call.");
+    return false;
+  }
   const result = await Dial.replaceList(existing ? existing.id : ROLE_LIST_IDS[kind], label,
-    people.map(p => dialSnapshot(p.crd)), { phoneOnly: true, deleteIfEmpty: true });
+    members, { phoneOnly: true, deleteIfEmpty: true });
   if (!result.added) {
     showNotice(`Nobody on ${label} is currently eligible for the calling queue.`);
     renderDialer();
@@ -3908,6 +3951,16 @@ function listImportExceptions(){
   ];
 }
 
+function importParts(name,people) {
+  // Use the same snapshot sizes for the preview and for the final write.
+  let offset=0;
+  return Dial.listParts(name,people.map(listImportSnapshot)).map(part=>{
+    const start=offset;
+    offset+=part.added;
+    return {name:part.name,people:people.slice(start,offset)};
+  });
+}
+
 function paintListImporter(){
   if (!listsBack || !listImport) return;
   listsBack.classList.remove("expanded");
@@ -3918,8 +3971,9 @@ function paintListImporter(){
   if (plan) for (const [territory, people] of plan.groups) {
     let label = territory;
     try { label = listImportName(territory, people); } catch {}
-    groups += '<li><b>' + esc(label) + '</b><span>' + people.length
-      + ' people | ' + esc(territory) + '</span></li>';
+    if (!imp.target) for (const part of importParts(label,people))
+      groups += '<li><b>' + esc(part.name) + '</b><span>' + part.people.length.toLocaleString()
+        + ' people | ' + esc(territory) + '</span></li>';
   }
   listsBack.innerHTML =
     '<div class="ask lists lists-workspace list-import-workspace" aria-label="Import email list">'
@@ -3935,7 +3989,7 @@ function paintListImporter(){
         + ' matched</b><span>' + result.unmatched.length + ' unmatched | ' + imp.parsed.duplicateRows + ' duplicate rows | '
         + imp.parsed.invalidRows + ' invalid rows | ' + exceptions.length + ' need review</span></div>' : '')
     + (exceptions.length ? '<button type="button" class="ask-btn list-import-review-download" data-lists="import-exceptions">Download review CSV</button>' : '')
-    + (merge ? `<div class="list-import-summary"><b>${merge.added} new ${merge.added===1?'contact':'contacts'}</b> · ${merge.duplicates} already on this list</div>`:"")
+    + (merge ? `<div class="list-import-summary"><b>${merge.added} new ${merge.added===1?'contact':'contacts'}</b> · ${merge.duplicates} already on this list${Dial.capacity(imp.target.items.length,true)}${merge.items.length>Dial.MAX_QUEUE?" · Review continuation lists before saving.":""}</div>`:"")
     + (result && !imp.target ? '<div class="list-import-options">'
         + '<label class="list-import-field">List name <input id="listImportName" class="ask-name" maxlength="55" value="'
         + esc(imp.name) + '" placeholder="Edward Jones leadership"' + (imp.created.size ? ' disabled' : '') + '></label>'
@@ -3955,7 +4009,7 @@ function paintListImporter(){
         + '<option value="dd"' + (imp.role === "dd" ? ' selected' : '') + '>Research</option>'
         + '<option value="scheduler"' + (imp.role === "scheduler" ? ' selected' : '') + '>Scheduler</option>'
         + '</select></label><p class="lists-section-note">Labels appear to colleagues; each person&#39;s label records who applied it. Saved lists belong to your account.</p></div>' : '')
-    + (plan && !imp.target ? '<div class="list-import-preview"><h4>Lists to create</h4><ul>'
+    + (plan && !imp.target ? '<div class="list-import-preview"><h4>Lists to create · up to ' + Dial.MAX_QUEUE.toLocaleString() + ' contacts each</h4><ul>'
         + (groups || '<li>No eligible contacts</li>') + '</ul>'
         + '<p>' + plan.people.length + ' unique people | ' + plan.added
         + ' ranked advisors added | ' + plan.dnc + ' excluded by do-not-call'
@@ -3980,10 +4034,12 @@ function paintListImporter(){
     imp.name = name.value;
     if (!plan) return;
     const labels = listsBack.querySelectorAll(".list-import-preview li b");
-    [...plan.groups].forEach(([territory, people], i) => {
-      try { labels[i].textContent = listImportName(territory, people); }
-      catch { labels[i].textContent = territory; }
-    });
+    let i=0;
+    for (const [territory,people] of plan.groups) {
+      let label=territory;
+      try {label=listImportName(territory,people);} catch {}
+      for (const part of importParts(label,people)) labels[i++].textContent=part.name;
+    }
   });
 }
 
@@ -4083,14 +4139,14 @@ function wireImport(imp){
 
 async function appendImported(imp, additions) {
   const target=imp.target;
-  const {items,added}=mergeListContacts(target.items,additions);
+  const result=await saveListSelection(target.name,additions,target);
+  if(!result)return;
+  const {saved,added}=result;
   if(!added) throw Error("These contacts already belong to this list.");
-  if(items.length>Dial.MAX_QUEUE) throw Error("Too many contacts for this list.");
-  const saved=await Dial.updateSavedList(target,{items});
   if(listImport===imp){
     listImport=null;
     updateListDetail(saved);
-    showNotice("Added "+added+" to "+target.name);
+    showNotice("Added "+added+" to "+result.destination);
   }
 }
 
@@ -4214,11 +4270,10 @@ async function saveListImport(){
   imp.name = String((listsBack.querySelector("#listImportName") || {}).value || imp.name).trim();
   if (!imp.name || imp.name.length > 55)
     throw new Error("Choose a list name of 1 to 55 characters.");
-  const grouped = [...plan.groups].map(([territory, people]) =>
-    ({ territory, people, name:listImportName(territory, people) }));
-  if (grouped.some(group => group.people.length > Dial.MAX_QUEUE))
-    throw new Error("A territory exceeds the " + Dial.MAX_QUEUE
-      + "-person list limit. Narrow this selection before saving.");
+  const grouped = [...plan.groups].flatMap(([territory,people]) =>
+    importParts(listImportName(territory,people),people));
+  if (new Set(grouped.map(g=>g.name.toLowerCase())).size!==grouped.length)
+    throw Error("Some list names overlap. Shorten the name or change the territory grouping.");
   for (const group of grouped) {
     // Azure Table measures strings in UTF-16, not the UTF-8 bytes TextEncoder
     // reported. Keep the import preview below the server's entity budget.
@@ -4230,7 +4285,7 @@ async function saveListImport(){
   }
   if (!imp.created.size && !confirm("Create " + grouped.length + " list"
       + (grouped.length === 1 ? "" : "s") + " for " + plan.people.length
-      + " people?"
+      + " people?"+(grouped.length>1 ? "\n\n"+grouped.slice(0,8).map(g=>g.name+" — "+g.people.length.toLocaleString()).join("\n")+(grouped.length>8?"\nSee the preview for all lists.":"") : "")
       + (plan.scope.kind === "cross_territory"
         ? "\n\nThis list spans sales territories. Review the territory groups and advisor ownership before outreach."
         : "")
@@ -4321,7 +4376,7 @@ function paintListDirectoryRows(){
   directoryObserver?.disconnect();
   const entries = currentWorkspaceLists().filter(list => !standingKindOf(list.id)).map(list => ({
     id:list.id, name:list.name, type:"list", action:"edit-open",
-    subtitle:`${list.count.toLocaleString()} ${list.count === 1 ? "contact" : "contacts"}`,
+    subtitle:`${list.count.toLocaleString()} ${list.count === 1 ? "contact" : "contacts"}${Dial.capacity(list.count)}`,
   }));
   if (!listWorkspace) {
     for (const audience of dynamicAudiences)
@@ -4710,10 +4765,16 @@ document.addEventListener("click", async e => {
       if (policy.kind === "cross_territory" && !confirm("This selection may span sales territories. Review the advisor territory coverage before outreach. Continue?")) return;
       const eligible = policy.rows.filter(x => (!channel || (channel === "email" ? x.emailable : x.callable))
         && !x.dnc && !x.item.unconfirmed).map(x => x.item);
-      if (eligible.length > Dial.MAX_QUEUE || !eligible.length)
+      if ((channel && eligible.length > Dial.MAX_QUEUE) || !eligible.length)
         return showNotice(`This selection has ${eligible.length.toLocaleString()} available contacts. A list needs 1 to ${Dial.MAX_QUEUE}. Refine the saved filters and try again.`);
       const name = prompt("Name for the new list", audiencePreview.audience.name)?.trim();
       if (!name) return;
+      if (!channel) {
+        const result=await saveListSelection(name,eligible);
+        if (!result) return;
+        showNotice("Saved "+result.added.toLocaleString()+" contacts to "+result.destination+".");
+        return await selectSavedList(result.saved.id);
+      }
       const saved = await Dial.saveNewList(name, eligible);
       if (channel === "email") return await emailSavedList(saved);
       showNotice(`Saved ${saved.count.toLocaleString()} contacts to "${saved.name}".`);
@@ -5993,11 +6054,20 @@ function defaultListName(){
 // keeps running into.
 async function bulkQueue(ids, what){
   if (!ids.length){ showNotice(`No advisors ${what} to add.`); return; }
+  const eligible=[...new Set(ids)].map(id=>dialSnapshot(id)).filter(m=>m.phone && !m.unconfirmed && !Dial.isDnc(m.crd));
+  const split=async(name,target)=>{
+    try {
+      const result=await saveListSelection(name,eligible,target);
+      if (result) showNotice("Added "+result.added.toLocaleString()+" eligible contacts to "+result.destination+".");
+    } catch(error) { showNotice(error.message); }
+    renderDialer();
+  };
   if (Dial.state.items.length){
     const where = await askDestination(ids.length, Dial.state.listName,
                                        Dial.state.items.length);
     if (!where) return;
     if (where.mode === "new"){
+      if (Dial.listParts(where.name,eligible).length>1) return split(where.name,null);
       await Dial.createList(where.name);
       renderDialer();
     }
@@ -6008,7 +6078,15 @@ async function bulkQueue(ids, what){
   // of this list, which is precisely the case a rep must not have to guess at.
   let res;
   try {
-    res = await Dial.addMany(ids.map(dialSnapshot), { phoneOnly: true });
+    const {listId,listName,items}=Dial.state;
+    const fresh=eligible.filter(m=>!Dial.inQueue(m.crd));
+    if (Dial.listParts(listName,fresh,{items}).length>1) {
+      if (Dial.isTemporaryQueue()) throw Error("Choose a saved list for a group this large.");
+      const target=await Dial.readList(listId);
+      if (!target?.etag) throw Error("Refresh the list before adding contacts.");
+      return split(target.name,target);
+    }
+    res = await Dial.addMany(ids.map(id=>dialSnapshot(id)), { phoneOnly: true });
   } catch (err) {
     showNotice(err.message || "The call list could not be saved.");
     renderDialer();
@@ -6064,7 +6142,8 @@ document.addEventListener("click", async e => {
     const id = rq.dataset.rowQueue;
     if (Dial.inQueue(id)) await Dial.remove(id);
     else {
-      const r = await Dial.add(dialSnapshot(id));
+      const r = await Dial.add(dialSnapshot(id)).catch(error=>({message:error.message}));
+      if (r.message) showNotice(r.message);
       if (r.blocked) showNotice("That advisor is on the firm-wide do-not-call list.");
     }
     const on = Dial.inQueue(id);
@@ -6082,7 +6161,8 @@ document.addEventListener("click", async e => {
     try {
       if (Dial.inQueue(id)) await Dial.remove(id);
       else {
-        const r = await Dial.add(dialSnapshot(id));
+        const r = await Dial.add(dialSnapshot(id)).catch(error=>({message:error.message}));
+        if (r.message) showNotice(r.message);
         if (r.blocked) showNotice("That advisor is on the firm-wide do-not-call list.");
       }
       const selected=Dial.inQueue(id);
@@ -7185,7 +7265,7 @@ function quickBar(label="Active list"){
   const list=quickList();
   return `<div class="quick-bar" data-label="${esc(label)}"><label>${esc(label)}<select data-quick-list aria-label="Active list for quick adds" title="Choose where + adds contacts without changing the call queue">
     ${!list?'<option value="">Choose list…</option>':""}
-    ${quickLists().map(l=>`<option value="${esc(l.id)}" ${l===list?"selected":""}>${esc(l.name)} · ${Number(l.count)||0}</option>`).join("")}
+    ${quickLists().map(l=>`<option value="${esc(l.id)}" ${l===list?"selected":""}>${esc(l.name)} · ${Number(l.count)||0}${Dial.capacity(l.count,true)}</option>`).join("")}
     </select></label>${quickLists().length>7?'<button type="button" class="mini" data-find-list>Find</button>':""}</div>`;
 }
 document.addEventListener("click",event=>{
@@ -7199,7 +7279,7 @@ document.addEventListener("click",event=>{
   const input=dialog.querySelector("input"),results=dialog.lastElementChild;
   function filter(){
     const matches=quickLists().filter(l=>l.name.toLowerCase().includes(input.value.trim().toLowerCase()));
-    results.innerHTML=matches.map(l=>`<button type="button" data-target-id="${esc(l.id)}">${esc(l.name)} <small>${Number(l.count)||0}</small></button>`).join("")||"<p>No matching lists.</p>";
+    results.innerHTML=matches.map(l=>`<button type="button" data-target-id="${esc(l.id)}">${esc(l.name)} <small>${Number(l.count)||0}${Dial.capacity(l.count,true)}</small></button>`).join("")||"<p>No matching lists.</p>";
   }
   input.oninput=filter;
   results.onclick=e=>{
@@ -7319,6 +7399,10 @@ document.addEventListener("click",async event=>{
     const {items:[item]}=await loadActionContacts([id]);
     if (!item?.identityApproved) throw Error("Confirm this contact’s identity before adding it.");
     const saved=await Dial.addToList(list.id,item);
+    if (saved.cancelled || saved.continuation) {
+      syncQuickButtons();
+      return quickNotice(saved.message || "List full. No changes.");
+    }
     reflectMembership(saved);
     if (quickTarget?.id===list.id) quickTarget.members.add(id);
     if (saved.added===true){
