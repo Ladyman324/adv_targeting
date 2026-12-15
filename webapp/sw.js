@@ -24,7 +24,7 @@
  * VERSION is rewritten by web_assets.py from a hash of the shell files, so a
  * deploy invalidates the cache. Never edit it by hand.
  */
-const VERSION = "0a51042c65";
+const VERSION = "03b17b6cf8";
 const CACHE = `field-shell-${VERSION}`;
 
 const SHELL = [

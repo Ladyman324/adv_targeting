@@ -194,7 +194,19 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
         Object.defineProperty(visualViewport,"height",{configurable:true,value:710});
         visualViewport.dispatchEvent(new Event("resize"));
       });
-      assert.equal(await navPosition(),710);
+      // Safari can report a shorter visual viewport on entry from Map.
+      // No keyboard is open, so the browser already anchors the fixed bar.
+      assert.equal(await navPosition(),750);
+      await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+      assert.equal(await navPosition(),750);
+      await page.locator("#q").focus();
+      await page.evaluate(() => {
+        Object.defineProperty(visualViewport,"height",{configurable:true,value:450});
+        visualViewport.dispatchEvent(new Event("resize"));
+      });
+      assert.equal(await navPosition(),450);
+      await page.locator("#q").blur();
+      assert.equal(await navPosition(),750);
       await page.evaluate(() => {
         delete visualViewport.height;
         visualViewport.dispatchEvent(new Event("resize"));

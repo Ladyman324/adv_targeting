@@ -2176,7 +2176,8 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .member-find summary:before{content:"▸";margin-right:5px}
 .member-find details[open] summary:before{content:"▾"}
 .member-find details[open] summary,.member-find summary.has-filter{color:var(--accent);border-color:#367368}
-.member-filter-panel:not([hidden]){display:grid;gap:6px;padding:2px 0 4px}
+.list-member-workspace:has(.member-filters[open]) .list-scroll{flex-basis:0}
+.member-filter-panel:not([hidden]){flex:none;display:grid;gap:6px;padding:2px 0 4px}
 .member-filter-panel .desk-roster-filters{margin:0;gap:5px}
 .member-filter-panel .desk-roster-filters label{position:relative;cursor:pointer;min-height:26px;box-sizing:border-box;padding:4px 8px;border-radius:7px}
 .member-filter-panel [data-member-option]{position:absolute;opacity:0}
@@ -2373,7 +2374,7 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 @media(max-height:750px){
  .list-member-workspace .list-toolbar{margin-block:2px}
  .list-member-workspace .list-scroll{min-height:100px}
- .list-member-workspace .member-filter-panel{max-height:24vh;overflow:auto}
+ .list-drawer .ask.lists.list-member-workspace:has(.member-filters[open]){overflow:auto}
 }
 
 /* List delegation */
@@ -2415,15 +2416,19 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
   #statsBar .info-popover{top:calc(100% + 8px);bottom:auto}
   #app .scope-loading{top:calc(var(--desk-bar) + 10px)}
 }
-@media(max-width:1330px){#fieldLink span{display:none}}
-@media(min-width:761px) and (max-width:1210px){
+@media(min-width:761px) and (max-width:1500px){#fieldLink>span{display:none}}
+@media(min-width:761px) and (max-width:1380px){
   #statsBar .stats-toolbar,#statsBar .stats-assets,#statsBar .stats-primary,#statsBar .stats-strategies{gap:9px}
   #statsBar .stats-assets,#statsBar .stats-strategies{padding-left:10px}
   #statsBar .stat-actions button{padding-inline:6px}
   #desktopNav .nav-end{padding:0 5px}
   #app #statsBar{right:clamp(0px,1100px - 100vw,96px)}
 }
-@media(min-width:761px) and (max-width:1010px){
+@media(min-width:1024px) and (max-width:1240px){
+  #statsBar .stat-actions button{width:34px;justify-content:center;gap:0;font-size:0}
+  #statsBar .stat-actions svg{width:16px;height:16px}
+}
+@media(min-width:761px) and (max-width:1023px){
   :root{--desk-bar:92px}
   #desktopNav>div{height:43px;align-self:flex-start}
   #app #statsBar{height:48px;top:43px;inset-inline:0}
@@ -2435,6 +2440,14 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
   #desktopNav button span{display:none}
   #desktopNav :is(button,#fieldLink){padding:0 5px}
   #desktopNav h1{font-size:14px}
+  #desktopNav #fieldLink{height:44px;padding:0 10px;gap:5px;color:var(--accent);font-weight:600;
+    background:color-mix(in srgb,var(--accent) 10%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 42%,var(--hair));box-sizing:border-box}
+  #desktopNav #fieldLink svg{width:20px;height:20px}
+  #fieldLink .field-view-word{display:none}
+}
+@media(max-width:350px){
+  #desktopNav h1{font-size:13px}
+  #desktopNav #fieldLink{padding-inline:6px}
 }
 .area-choice{display:flex;align-items:center;gap:6px}
 .area-choice #scope{min-width:0;flex:1}
@@ -2551,10 +2564,9 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
   #panel .scope-filter .switch-lbl{font-size:11px}
   #panel .filter-switch-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
-@media(min-width:975px) and (max-width:1010px){
-  :root{--desk-bar:58px}
-  #desktopNav>div{height:100%}
-  #app #statsBar{height:58px;top:0;left:var(--panel-w);right:84px}
+@media(min-width:1024px) and (max-width:1130px){
+  #statsBar .stat-actions{gap:3px}
+  #statsBar .stats-assets,#statsBar .stats-strategies{padding-left:6px}
   #statsBar .stats-toolbar,#statsBar .stats-assets,#statsBar .stats-strategies{gap:6px}
 }
 

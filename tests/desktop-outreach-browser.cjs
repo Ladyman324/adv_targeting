@@ -70,7 +70,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.waitForTimeout(1100);
  if(await page.locator('[data-training-video="dismiss"]').isVisible())await page.locator('[data-training-video="dismiss"]').click();
  assert.equal(await page.isVisible("#resetAll"),false);
- for(const width of [1366,1024,1440]){
+ for(const width of [1366,1024,1100,1241,1381,1440]){
    await page.setViewportSize({width,height:900});
    const layout=await page.evaluate(()=>{
      const bounds=s=>document.querySelector(s).getBoundingClientRect();
@@ -222,6 +222,18 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
    paintListEdit();
  });
  await page.locator(".member-filters summary").click();
+ const originalSize=page.viewportSize();
+ await page.locator("#memberFilters").waitFor();
+ for (const height of [500,650,720,750,768,900]){
+   await page.setViewportSize({width:1280,height});
+   const fits=await page.locator("#memberFilters").evaluate(panel=>{
+     const next=panel.parentElement.querySelector(".list-selection");
+     return panel.scrollHeight<=panel.clientHeight+1 && panel.scrollWidth<=panel.clientWidth+1
+       && panel.getBoundingClientRect().bottom<=next.getBoundingClientRect().top;
+   });
+   assert(fits,`List filters clipped at ${height}px`);
+ }
+ await page.setViewportSize(originalSize);
  await page.locator("[data-list-member-select]").first().check();
  await page.locator('[data-member-option="ranked"]').evaluate(n=>n.click());
  assert.equal(await page.evaluate(()=>listDetail.selected.size),0);
@@ -390,6 +402,66 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
    const gap=fixture.querySelector("button").getBoundingClientRect().top-fixture.querySelector("a").getBoundingClientRect().bottom;
    fixture.remove();return gap>=8;
  }));
+ await page.evaluate(()=>{
+   closeListManager(false);
+   closeDetails();
+   Object.assign(Dial.state,{ready:true,problem:"",contactRouteVersion:"fixture",running:true,
+     listId:"saved",listName:"Saved queue",cursor:0,items:[{crd:"789",name:"Saved"}],
+     done:new Map(),dnc:new Map([["4",{}]]),lists:[{id:"saved",name:"Saved queue",count:1}]});
+   mapListScopes=()=>({inView:["1","2","3","4"],matches:["1","2","3","4","5"],selected:["5"]});
+   const sample=crd=>({crd,name:"Advisor "+crd,phone:"+14045550100",email:crd+"@example.test",
+     contactRouteVersion:"fixture",identityApproved:crd!=="3",unconfirmed:crd==="3",
+     emailConfirmed:crd==="1",emailEligibilityKnown:true,contactTier:"confirmed"});
+   loadActionContacts=async ids=>({items:ids.map(sample),currentAct:new Map()});
+   contactFor=sample;
+   dialSnapshot=sample;
+   EmailComposer.open=async recipients=>{window.testReview=recipients.map(r=>r.crd)};
+ });
+ assert.deepEqual(await page.locator(".stat-actions button").allTextContents(),["Call","Email","Add to List","CSV"]);
+ await page.click("#addMapToList");
+ assert.equal(await page.locator("#mapListScope").inputValue(),"inView");
+ assert.equal(await page.locator('[data-map-list-action="call"],[data-map-list-action="email"]').count(),0);
+ await page.click('[data-map-list-action="close"]');
+ await page.click("#emailMapView");
+ const review=page.locator(".map-list-action[open]");
+ await waitFor(()=>review.locator('[type="submit"]').isEnabled());
+ assert.match(await review.innerText(),/1 of 4 available for email review.*3 excluded/);
+ await review.locator('[type="submit"]').click();
+ assert.deepEqual(await page.evaluate(()=>window.testReview),["1"]);
+ for(const choice of ["continue","switch"]){
+   await page.click("#callMapView");
+   await waitFor(()=>review.locator('[type="submit"]').isEnabled());
+   assert.equal(await review.locator("select").inputValue(),"inView");
+   assert.match(await review.innerText(),/2 of 4 available to call.*2 excluded/);
+   if(choice==="continue"){
+     await review.locator("select").selectOption("selected");
+     await waitFor(async()=>/1 of 1 available to call/.test(await review.innerText()));
+     await review.locator("select").selectOption("matches");
+     await waitFor(async()=>/3 of 5 available to call/.test(await review.innerText()));
+   }
+   await review.locator('[type="submit"]').click();
+   await page.click('.queue-switch button[value="'+choice+'"]');
+   await review.waitFor({state:"hidden"});
+   if(choice==="continue")assert.equal(await page.evaluate(()=>Dial.state.listId),"saved");
+ }
+ assert.deepEqual(await page.evaluate(async()=>{
+   const id=Dial.state.listId;
+   await Dial.advance();
+   Dial.pause();
+   await Dial.startTemporaryQueue([dialSnapshot("5")],"Next");
+   await Dial.openList(id,{resume:true});
+   return [Dial.current()?.crd,Dial.state.lists.map(l=>l.id),Dial.state.items.map(i=>i.crd),Dial.isTemporaryQueue()];
+ }),["2",["saved"],["1","2"],true]);
+ assert.deepEqual(errors,[]);
+ console.log("Map outreach scopes, review, exclusions, temporary queue and switching verified");
+ for(const width of [320,390,760]){
+   await page.setViewportSize({width,height:810});
+   const field=page.locator("#fieldLink");
+   assert.equal(await field.innerText(),"Field");
+   assert.equal(await field.getAttribute("href"),"field.html");
+   assert((await field.boundingBox()).height>=44);
+   assert((await page.locator("#settingsBtn").boundingBox()).x+32<=width);
+ }
  console.log("Desktop summary, color modes, lists, timeline and call form verified");
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

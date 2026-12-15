@@ -333,6 +333,32 @@
     return (state.lists[0] && state.lists[0].id) || state.defaultId;
   }
 
+  // Map queues live only in this tab. They never replace the account's
+  // saved list, its cursor, or the list restored on the next page load.
+  const temporaryQueues = new Map();
+  const temporaryLists = () => Array.from(temporaryQueues.values(), q =>
+    ({ id:q.id, name:q.name, count:q.items.length }));
+
+  function rememberTemporary(){
+    const q = temporaryQueues.get(state.listId);
+    if (!q) return;
+    Object.assign(q, {items:state.items, cursor:state.cursor, cycle:state.cycle,
+      cycleStartedUtc:state.cycleStartedUtc, done:state.done});
+    return q;
+  }
+
+  async function startTemporaryQueue(items, name){
+    if (!items.length || items.length > MAX_QUEUE || state.problem || state.saving)
+      throw new Error(state.problem || "The call queue is unavailable. Try again.");
+    if (items.some(item => !item.crd || isDnc(item.crd) || !routeStatus(item).ok))
+      throw new Error("Contact details changed. Review this group again.");
+    const id = "map-" + crypto.randomUUID();
+    temporaryQueues.set(id, {id, name, items, cursor:0, done:new Map(),
+      cycleStartedUtc:new Date().toISOString()});
+    await openList(id, {resume:false});
+    return start();
+  }
+
   async function openList(id, { resume = state.running } = {}) {
     /* A rep who switches lists while working is still working.
      *
@@ -349,10 +375,12 @@
      * This cannot dial anyone by surprise: auto-dial is armed only after an
      * outcome is logged (armAutoDial in each view), never by start().
      */
-    const q = await call(`${API.queue}?id=${encodeURIComponent(id)}`);
+    const temporary = temporaryQueues.get(id);
+    const q = temporary || await call(`${API.queue}?id=${encodeURIComponent(id)}`);
+    rememberTemporary();
     if (q.id !== state.listId) {
       cancelAuto();
-      try { if (state.user && savedSessionId() !== q.id) localStorage.removeItem(sessionKey()); } catch {}
+      try { if (!temporary && state.user && savedSessionId() !== q.id) localStorage.removeItem(sessionKey()); } catch {}
     }
     state.listId = q.id;
     state.listName = q.name;
@@ -363,9 +391,11 @@
     state.cursor = Math.max(0, Math.min(Number(q.cursor) || 0, state.items.length));
     state.running = false;
     state.trail = [];
-    try { localStorage.setItem(ACTIVE_KEY, state.listId); } catch {}
+    if (!temporary) {
+      try { localStorage.setItem(ACTIVE_KEY, state.listId); } catch {}
+    } else state.done = q.done;
     await dropSuppressed();
-    await refreshProgress();
+    if (!temporary) await refreshProgress();
     // AFTER dropSuppressed(), so a session never resumes onto somebody who has
     // just been removed from the new list for being on do-not-call.
     if (resume) start();
@@ -479,6 +509,8 @@
   }
 
   async function save() {
+    const temporary = rememberTemporary();
+    if (temporary) { emit(); return temporary; }
     state.saving = true;
     emit();
     try {
@@ -879,10 +911,10 @@
 
   function queueInProgress() {
     return state.running || (state.done.size < state.items.length
-      && (state.done.size > 0 || savedSessionId() === state.listId));
+      && (state.done.size > 0 || temporaryQueues.has(state.listId) || savedSessionId() === state.listId));
   }
 
-  function confirmCallSwitch(id) {
+  function confirmCallSwitch(id, {resumeCurrent=false} = {}) {
     if (id === state.listId || !queueInProgress()) return Promise.resolve(true);
     return new Promise(resolve => {
       const dialog = document.createElement("dialog");
@@ -894,9 +926,12 @@
           <button value="continue" autofocus>Continue current queue</button>
           <button value="switch">Switch queue</button>
         </div></form>`;
-      dialog.querySelector("p").textContent = `You can resume “${state.listName}” later from Lists.`;
+      dialog.querySelector("p").textContent = temporaryQueues.has(state.listId)
+      ? `Resume “${state.listName}” from the call queue picker while this tab stays open.`
+      : `You can resume “${state.listName}” later from Lists.`;
       dialog.addEventListener("close", () => {
         const switchQueue = dialog.returnValue === "switch";
+        if (resumeCurrent && dialog.returnValue === "continue" && !state.running) start();
         dialog.remove();
         resolve(switchQueue);
       }, { once:true });
@@ -1003,7 +1038,7 @@
     if (next === -1) return false;        // everyone done; the UI offers a cycle
     state.cursor = next;
     state.running = true;
-    try { if (state.user) localStorage.setItem(sessionKey(), state.listId); } catch {}
+    try { if (state.user && !temporaryQueues.has(state.listId)) localStorage.setItem(sessionKey(), state.listId); } catch {}
     emit();
     return true;
   }
@@ -1017,7 +1052,7 @@
   function end() {
     cancelAuto();
     state.running = false;
-    try { if (state.user) localStorage.removeItem(sessionKey()); } catch {}
+    try { if (state.user && !temporaryQueues.has(state.listId)) localStorage.removeItem(sessionKey()); } catch {}
     emit();
   }
 
@@ -1093,6 +1128,7 @@
   // is attributed to whoever is actually signed in, not to whatever the page
   // claims. That property is the reason this endpoint is worth having.
   function currentListRun() {
+    if (temporaryQueues.has(state.listId)) return undefined;
     return { id:state.listId, started:state.cycleStartedUtc, members:state.items.map(item => String(item.crd)).sort() };
   }
 
@@ -1487,6 +1523,7 @@ A do-not-call is firm-wide and permanent, and cannot be added `
     add, addMany, addToList, removeFromList, remove, clear, move, inQueue, isDnc, telHref,
     setContactRouteVersion, routeStatus, emailRouteStatus, setEmailPolicy,
     tierCanEmail, emailTierKey, identityTierLabel, currentRoute, reconcileRoute, reconcileRoutes,
+    startTemporaryQueue, temporaryLists, isTemporaryQueue: () => temporaryQueues.has(state.listId),
     start, pause, end, current, remaining, advance, requeue, back, canBack, queueInProgress, confirmCallSwitch,
     // What was recorded for this person on this pass, if anything. Drives the
     // "you logged X" line, so a correction is made knowingly.

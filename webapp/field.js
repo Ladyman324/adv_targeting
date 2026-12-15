@@ -4752,14 +4752,18 @@ function flashRow(li, msg, undo){
 
 const locationMenu = $("fieldLocation");
 const finderControls = $("fieldFinderControls");
-// Fixed elements use the layout viewport. On phones, browser controls or the
-// keyboard can temporarily make the visible viewport shorter.
+// Browser chrome is already accounted for by fixed positioning. On entry
+// from Map, Safari may report a stale visual viewport until the first scroll.
+// Only compensate for an onscreen keyboard while an editor has focus.
 const fieldViewport = window.visualViewport;
 if (fieldViewport) {
   const root = document.documentElement;
   let appliedInset = 0;
   const pinFieldNavigation = () => {
-    const inset = fieldViewport.scale === 1
+    const active = document.activeElement;
+    const editing = active?.isContentEditable ||
+      (active?.matches("textarea, input:not([type]), input:is([type=search],[type=text],[type=email],[type=tel],[type=url],[type=number],[type=password])") && !active.readOnly);
+    const inset = editing && fieldViewport.scale === 1
       ? Math.max(0, Math.round(root.clientHeight - fieldViewport.height - fieldViewport.offsetTop))
       : 0;
     if (inset === appliedInset) return;
@@ -4767,7 +4771,8 @@ if (fieldViewport) {
     root.style.setProperty("--field-viewport-bottom", inset + "px");
   };
   for (const event of ["resize", "scroll"]) fieldViewport.addEventListener(event, pinFieldNavigation, {passive:true});
-  window.addEventListener("resize", pinFieldNavigation, {passive:true});
+  for (const event of ["resize", "pageshow", "focusin", "focusout"])
+    window.addEventListener(event, pinFieldNavigation, {passive:true});
   pinFieldNavigation();
 }
 

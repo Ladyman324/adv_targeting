@@ -30,9 +30,9 @@
   <link rel="stylesheet" href="vendor/leaflet.css">
   <link rel="stylesheet" href="vendor/MarkerCluster.css">
   <link rel="stylesheet" href="vendor/MarkerCluster.Default.css">
-  <link rel="stylesheet" href="style.css?v=6fef0838d3">
-  <link rel="stylesheet" href="contact-activity.css?v=6fef0838d3">
-  <link rel="stylesheet" href="email.css?v=6fef0838d3">
+  <link rel="stylesheet" href="style.css?v=71e2ab4a86">
+  <link rel="stylesheet" href="contact-activity.css?v=71e2ab4a86">
+  <link rel="stylesheet" href="email.css?v=71e2ab4a86">
 </head>
 <body>
   <svg class="action-icon-library" width="0" height="0" aria-hidden="true" focusable="false">
@@ -63,7 +63,7 @@
         <button id="workQueueBtn" type="button" title="Notifications" aria-label="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0v5l2 3H3l2-3ZM10 21q2 2 4 0"/></svg></button>
       </div>
       <div class="nav-end">
-        <a id="fieldLink" href="field.html" title="Field view" aria-label="Field view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M11 18h2"/></svg><span>Field view</span></a>
+        <a id="fieldLink" href="field.html" title="Field view" aria-label="Field view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M11 18h2"/></svg><span>Field<span class="field-view-word"> view</span></span></a>
         <button id="settingsBtn" type="button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1zM15.5 12a3.5 3.5 0 1 0-7 0 3.5 3.5 0 0 0 7 0"/></svg></button>
       </div>
     </div>
@@ -297,6 +297,8 @@
             <span id="countHelp" class="info-popover" role="tooltip"></span>
           </div>
           <div class="stat-actions" role="group" aria-label="Map actions">
+            <button type="button" id="callMapView" class="action-icon-btn" aria-haspopup="dialog" title="Review callable advisors in view"><svg aria-hidden="true"><use href="#icon-action-call"/></svg>Call</button>
+            <button type="button" id="emailMapView" class="action-icon-btn" aria-haspopup="dialog" title="Review email recipients in view"><svg aria-hidden="true"><use href="#icon-action-email"/></svg>Email</button>
             <button type="button" id="addMapToList" class="action-icon-btn" aria-haspopup="dialog" title="Choose which advisors to add to a list"><svg aria-hidden="true"><use href="#icon-action-add"/></svg>Add to List</button>
             <button type="button" id="exportAdvisors" class="action-icon-btn" title="Download advisors in view as CSV"
                     aria-label="Download advisors in view as CSV"><svg aria-hidden="true"><use href="#icon-action-csv"/></svg>CSV</button>
@@ -330,7 +332,6 @@
          until something is queued. -->
     <nav id="mapLists" aria-label="Map lists">
       <button type="button" id="clearMapList" class="ask-btn" hidden>Clear list filter</button>
-      <button type="button" id="saveListInView" class="ask-btn" hidden>Use contacts in view</button>
     </nav>
     <aside id="dialer" hidden aria-label="Call queue">
       <div id="dialerBar"></div>
@@ -358,14 +359,14 @@
   <script src="vendor/leaflet-heat.js"></script>
   <!-- Shared with the field view: one definition of what a call outcome is,
        one queue, one do-not-call list. Loaded before app.js, which uses it. -->
-  <script src="dial.js?v=6fef0838d3"></script>
-  <script src="training.js?v=6fef0838d3"></script>
-  <script src="list_import.js?v=6fef0838d3"></script>
-  <script src="asset-product-filters.js?v=6fef0838d3"></script>
-  <script src="office-index.js?v=6fef0838d3"></script>
-<script src="contact-activity.js?v=6fef0838d3"></script>
-  <script src="act-addresses.js?v=6fef0838d3"></script>
-  <script src="app.js?v=6fef0838d3"></script>
-  <script src="email.js?v=6fef0838d3"></script>
+  <script src="dial.js?v=71e2ab4a86"></script>
+  <script src="training.js?v=71e2ab4a86"></script>
+  <script src="list_import.js?v=71e2ab4a86"></script>
+  <script src="asset-product-filters.js?v=71e2ab4a86"></script>
+  <script src="office-index.js?v=71e2ab4a86"></script>
+<script src="contact-activity.js?v=71e2ab4a86"></script>
+  <script src="act-addresses.js?v=71e2ab4a86"></script>
+  <script src="app.js?v=71e2ab4a86"></script>
+  <script src="email.js?v=71e2ab4a86"></script>
 </body>
 </html>

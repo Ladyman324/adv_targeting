@@ -2252,7 +2252,7 @@ function renderDialer(){
   const dock = document.getElementById("dialer");
   if (!dock) return;
   const n = S.items.length;
-  const ordinaryLists = S.lists.filter((l) => !standingKindOf(l.id));
+  const ordinaryLists = [...Dial.temporaryLists(), ...S.lists.filter((l) => !standingKindOf(l.id))];
   const activeStanding = standingKindOf(S.listId);
   if (activeStanding && !flaggedAdvisors(activeStanding).length && !standingCleanup) {
     standingCleanup = Dial.deleteList(S.listId)
@@ -2272,7 +2272,7 @@ function renderDialer(){
    * list existed, was correct, and was unreachable. That is how this feature
    * came to look like it had never been built. */
   const standing = Object.keys(ROLE_META).reduce((n, kind) => n + flaggedAdvisors(kind).length, 0);
-  dock.hidden = !n && S.lists.length < 2 && !S.problem && !standing;
+  dock.hidden = !n && ordinaryLists.length < 2 && !S.problem && !standing;
   if (dock.hidden) { dialMenuOpen = false; return; }
 
   const bar = document.getElementById("dialerBar");
@@ -2578,6 +2578,101 @@ function mapListScopes(selected = mapSelectedIds){
   return { selected:[...selected].map(String), inView:[...inView], matches:[...matches] };
 }
 
+function callableContact(item){
+  return item.phone && !item.unconfirmed && !Dial.isDnc(item.crd) && Dial.routeStatus(item).ok;
+}
+
+async function openMapOutreach(channel){
+  if (document.querySelector(".map-list-action[open]")) return;
+  if (listWorkspace?.owner) return showNotice("Return to your own lists to start outreach from the map.");
+  const calling = channel === "call";
+  if (calling && (dialSaving || Dial.state.saving)) return showNotice("Finish saving the current call before switching queues.");
+  if (Dial.state.pending) Dial.cancelAuto();
+  const groups = mapListScopes();
+  const origin = scopeLabel(scope);
+  const host = document.createElement("dialog");
+  host.className = "map-list-action ask";
+  host.setAttribute("aria-labelledby","mapOutreachTitle");
+  host.innerHTML = `<form method="dialog">
+    <div class="lists-title"><h3 id="mapOutreachTitle">${calling ? "Call" : "Email"} advisors</h3></div>
+    <label>Contacts<select class="ask-name" id="mapOutreachScope">
+      ${[["inView","In map view"],["selected","Selected"],["matches","All matches"]]
+        .filter(([key])=>key!=="selected" || groups.selected.length)
+        .map(([key,label])=>`<option value="${key}">${label} · ${groups[key].length.toLocaleString()}</option>`).join("")}
+    </select></label>
+    <p role="status"></p>
+    <p class="hint">${calling ? "Temporary queue in this tab. You choose when to dial." : "Review recipients and materials in the composer before sending."}</p>
+    <div class="list-toolbar">
+      <button type="submit" class="ask-btn primary" disabled>${calling ? "Start call queue" : "Review email"}</button>
+      <button type="button" class="ask-btn ghost">Cancel</button>
+    </div></form>`;
+  const picker = host.querySelector("select");
+  const status = host.querySelector('[role="status"]');
+  const submit = host.querySelector('[type="submit"]');
+  const cancel = host.querySelector('[type="button"]');
+  let version = 0, prepared, starting = false;
+  async function preview(){
+    const check = ++version;
+    prepared = null;
+    submit.disabled = true;
+    const ids = groups[picker.value];
+    if (!ids.length || ids.length > Dial.MAX_QUEUE) {
+      status.textContent = scope === "US" && !ids.length ? "Choose a state or sales territory first."
+        : !ids.length ? "No contacts in this group." : `Narrow the group to ${Dial.MAX_QUEUE.toLocaleString()} contacts or fewer.`;
+      return;
+    }
+    status.textContent = "Checking contact details…";
+    try {
+      await dialReady;
+      if (calling && Dial.state.problem) throw new Error(Dial.state.problem);
+      const {items,currentAct} = await loadActionContacts(ids);
+      if (!host.open || check !== version) return;
+      prepared = calling ? items.filter(callableContact) : prepareListEmail({items}, null, currentAct);
+      const excluded = ids.length - prepared.length;
+      status.textContent = `${prepared.length.toLocaleString()} of ${ids.length.toLocaleString()} ${calling ? "available to call" : "available for email review"}.`
+        + (excluded ? ` ${excluded.toLocaleString()} excluded by contact or eligibility checks.` : "");
+      submit.disabled = !prepared.length;
+    } catch (error) {
+      if (check === version) status.textContent = error.message || "Unable to check contacts.";
+    }
+  }
+  picker.onchange = preview;
+  cancel.onclick = () => host.close();
+  host.onclose = () => host.remove();
+  host.oncancel = event => { if (starting) event.preventDefault(); };
+  host.onsubmit = async event => {
+    event.preventDefault();
+    if (starting || submit.disabled || !prepared?.length) return;
+    starting = true;
+    submit.disabled = picker.disabled = cancel.disabled = true;
+    try {
+      if (listWorkspace?.owner) throw new Error("Return to your own lists first.");
+      if (calling) {
+        if (!await Dial.confirmCallSwitch(undefined, {resumeCurrent:true})) { host.close(); return; }
+        if (!prepared.every(callableContact)) { await preview(); return; }
+        const name = `${origin} · ${picker.selectedOptions[0].text.split(" · ")[0]} · Temporary ${Dial.temporaryLists().length + 1}`;
+        if (!quickTarget && quickList()) quickTarget = {id:Dial.state.listId, members:new Set(Dial.state.items.map(item=>String(item.crd)))};
+        if (!await Dial.startTemporaryQueue(prepared, name)) throw new Error("No callable contacts remain.");
+        closeListManager(false);
+        renderDialer();
+        host.close();
+      } else {
+        host.close();
+        await openPreparedEmail(prepared);
+      }
+    } catch (error) {
+      if (host.open) status.textContent = error.message || "Unable to start outreach.";
+      else showNotice(error.message || "Unable to open the composer.");
+    } finally {
+      starting = picker.disabled = cancel.disabled = false;
+      submit.disabled = !prepared?.length;
+    }
+  };
+  document.body.append(host);
+  host.showModal();
+  await preview();
+}
+
 async function openMapListAction(sourceList){
   const fixedSelection = !!sourceList;
   await dialReady;
@@ -2619,8 +2714,6 @@ async function openMapListAction(sourceList){
     <label id="mapListDescriptionLabel" hidden>Description (optional)<input class="ask-name" id="mapListDescription" maxlength="300"></label>
     <div class="list-toolbar">
       <button type="submit" class="ask-btn primary" id="mapListSave"></button>
-      ${owner || fixedSelection ? "" : `<button type="button" class="ask-btn" data-map-list-action="call"></button>
-        <button type="button" class="ask-btn" data-map-list-action="email"></button>`}
     </div><p id="mapListError" role="alert" hidden></p>
   </form>`;
   const mode = host.querySelector("#mapListMode");
@@ -2628,8 +2721,6 @@ async function openMapListAction(sourceList){
   const dest = host.querySelector("#mapListDestination");
   const nameInput = host.querySelector("#mapListName");
   const save = host.querySelector("#mapListSave");
-  const call = host.querySelector('[data-map-list-action="call"]');
-  const email = host.querySelector('[data-map-list-action="email"]');
   const errorBox = host.querySelector("#mapListError");
   const update = () => {
     choice = scopeSelect.value;
@@ -2653,28 +2744,22 @@ async function openMapListAction(sourceList){
     save.textContent = dynamic ? "Create dynamic list"
       : (existing ? "Add" : "Save") + (count ? ` ${count.toLocaleString()} ${noun}` : "");
     save.disabled = preparing || (dynamic ? !definition : !countAvailable || (existing && !dest.value));
-    if (call) {
-      call.hidden = email.hidden = dynamic;
-      call.disabled = email.disabled = preparing || !countAvailable;
-      call.textContent = count ? `Call these ${count.toLocaleString()}` : "Start calling";
-      email.textContent = count ? `Prepare email for ${count.toLocaleString()}` : "Prepare email";
-    }
     const issue = dynamic ? dynamicProblem : count > Dial.MAX_QUEUE
       ? `Choose a group of at most ${Dial.MAX_QUEUE.toLocaleString()} contacts.`
       : scope === "US" && !groups.selected.length ? "Choose a state or sales territory to add contacts." : "";
     errorBox.hidden = !issue;
     errorBox.textContent = issue;
   };
-  const perform = async (action) => {
+  const perform = async () => {
     if (preparing) return;
-    const dynamic = action === "save" && mode.value === "dynamic";
+    const dynamic = mode.value === "dynamic";
     if (dynamic ? !definition : !groups[choice]?.length || groups[choice].length > Dial.MAX_QUEUE) return;
     const ids = dynamic ? [] : groups[choice].slice();
     const existing = mode.value === "existing";
     const destination = existing ? dest.value : "";
-    if (action === "save" && existing && !destination) return;
+    if (existing && !destination) return;
     const name = nameInput.value.trim();
-    if (action === "save" && !destination && !name) {
+    if (!destination && !name) {
       errorBox.hidden = false; errorBox.textContent = "Enter a name for the new list."; return;
     }
     preparing = true;
@@ -2689,18 +2774,8 @@ async function openMapListAction(sourceList){
         return;
       }
       await dialReady;
-      if (action !== "email" && Dial.state.problem) throw new Error(Dial.state.problem);
-      if (action === "call" && !await Dial.confirmCallSwitch()) return;
-      const { items, currentAct } = await loadActionContacts(ids, sourceList?.items);
-      if (action === "email") {
-        host.close();
-        return await emailSavedList({ items }, null, currentAct);
-      }
-      if (action === "call") {
-        const started = await startListFromContacts(items, `${origin} · ${ids.length} selected`);
-        if (started) host.close();
-        return;
-      }
+      if (Dial.state.problem) throw new Error(Dial.state.problem);
+      const { items } = await loadActionContacts(ids, sourceList?.items);
       const available = items.filter(item => !item.unconfirmed && !Dial.isDnc(item.crd));
       const skipped = items.length - available.length;
       if (!available.length) throw new Error("This group has no contacts that can be added.");
@@ -2737,11 +2812,10 @@ async function openMapListAction(sourceList){
     }
   };
   host.addEventListener("change", update);
-  host.addEventListener("submit", event => { event.preventDefault(); void perform("save"); });
+  host.addEventListener("submit", event => { event.preventDefault(); void perform(); });
   host.addEventListener("click", event => {
     const action = event.target.closest("[data-map-list-action]")?.dataset.mapListAction;
     if (action === "close" && !preparing) host.close();
-    if (action === "call" || action === "email") void perform(action);
   });
   host.addEventListener("cancel", event => { if (preparing) event.preventDefault(); });
   host.addEventListener("close", () => host.remove(), { once:true });
@@ -3325,6 +3399,10 @@ async function emailSavedList(saved, owner, currentAct){
     const actContacts = await ActAddresses.loadListContacts(saved.items);
     currentAct = new Map(actContacts.map(contact => [contact.contactKey, contact]));
   }
+  return openPreparedEmail(prepareListEmail(saved, owner, currentAct));
+}
+
+function prepareListEmail(saved, owner, currentAct){
   const recipients = [], excludedContacts = [];
   for (const item of saved.items || []) {
     const contact = currentAct.get(String(item.crd));
@@ -3345,6 +3423,10 @@ async function emailSavedList(saved, owner, currentAct){
     excluded:excludedContacts.length, excludedContacts };
   if (saved.id) recipients.sourceList = { id:saved.id, name:saved.name,
     ...(owner ? { ownerId:owner.id, ownerEmail:owner.email } : { size:saved.count ?? saved.items.length }) };
+  return recipients;
+}
+
+async function openPreparedEmail(recipients){
   const restoreLists=listsBack ? openListManager : null;
   closeListManager();
   await EmailComposer.open(recipients,{onClose:restoreLists});
@@ -4697,8 +4779,7 @@ function returnFromListMember(){
 
 async function startListFromContacts(contacts, name){
   if (Dial.state.problem) throw new Error(Dial.state.problem);
-  const items = contacts.filter(item => item.phone && !item.unconfirmed
-    && !Dial.isDnc(item.crd) && Dial.routeStatus(item).ok);
+  const items = contacts.filter(callableContact);
   if (!items.length || items.length > Dial.MAX_QUEUE)
     throw new Error(`This selection has ${items.length.toLocaleString()} callable contacts. A queue needs 1 to ${Dial.MAX_QUEUE}.`);
   if (items.length < contacts.length && !confirm(`Start a queue for ${items.length} of ${contacts.length} contacts? `
@@ -5949,7 +6030,13 @@ async function bulkQueue(ids, what){
 }
 
 document.addEventListener("click", async e => {
-  const add = e.target.closest("#addMapToList, #queueVisibleMobile, #saveListInView");
+  const outreach = e.target.closest("#callMapView, #emailMapView");
+  if (outreach) {
+    try { await openMapOutreach(outreach.id === "callMapView" ? "call" : "email"); }
+    catch (error) { showNotice(error.message || "Could not review contacts."); }
+    return;
+  }
+  const add = e.target.closest("#addMapToList, #queueVisibleMobile");
   if (add) {
     try { await openMapListAction(); }
     catch (error) { showNotice(error.message || "Could not open the map contact selection."); }
@@ -6040,7 +6127,7 @@ document.addEventListener("click", async e => {
   } else if (act === "email-group") {
     const state=Dial.state, items=dialGroups(state.items)[d.dataset.group];
     if (!items?.length || state.running) return;
-    const saved={id:state.listId,name:state.listName,count:state.items.length,items:[...items]};
+    const saved={id:Dial.isTemporaryQueue() ? null : state.listId,name:state.listName,count:state.items.length,items:[...items]};
     dialMenuOpen=false;
     renderDialer();
     try { await emailSavedList(saved,null); }
@@ -9992,7 +10079,6 @@ function refreshActiveFilters(){
   if (mapListFilter) add(scope === "US" ? `Map list: ${mapListFilter.name} (choose an area)`
     : `On map: ${mapListFilter.name}`, "list");
   refreshListUsageBadges();
-  document.getElementById("saveListInView").hidden = !mapListFilter || scope === "US";
   if (mapSelectedIds.size) add(`${mapSelectedIds.size} selected for a list`, "list-selected");
   document.getElementById("clearMapList").hidden = !mapListFilter;
   const listsButton = document.getElementById("listsBtn");
