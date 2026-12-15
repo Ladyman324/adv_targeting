@@ -77,17 +77,19 @@ const profile = { displayName: "Example Rep", mail: "rep@example.test", jobTitle
       assert.equal(designation, "");
       assert.ok(requests.every(patch => Object.keys(patch).every(key => key === "signatureDesignation")));
       const app = fs.readFileSync(path.join(root,"webapp/app.js"),"utf8").replace(/\r\n/g,"\n");
-      const rowStart = app.indexOf("function listRowActions(l){");
+      const rowStart = app.indexOf("function listAction(");
+      assert.ok(rowStart >= 0);
       const rowSource = app.slice(rowStart,app.indexOf("\n}",rowStart)+2);
-      const markup = new Function("Dial","esc","listWorkspace",rowSource + "\nreturn listRowActions({id:'rotation',name:'Clients and top prospects',count:25});")(
-        { state:{ listId:"other" } },value => String(value),null);
+      const action = new Function(rowSource + "\nreturn listAction;")();
+      const markup = ["Call","Email","Map","CSV"].map((label,i) =>
+        action(label,["call","email","filter-map","export"][i],'data-id="rotation"',"")).join("");
       await page.evaluate(markup => {
         const panel = document.createElement("div"); panel.className = "ask lists lists-workspace";
         panel.style.cssText = "margin:8px;max-width:calc(100vw - 16px);box-sizing:border-box";
-        panel.innerHTML = '<ul class="lists-ul">' + markup + '</ul>'; document.body.appendChild(panel);
+        panel.innerHTML = '<div class="list-toolbar list-member-actions">' + markup + '</div>'; document.body.appendChild(panel);
       },markup);
-      assert.equal(await page.getByRole("button", { name:"Filter Map", exact:true }).count(), 1);
-      const exportButton = page.getByRole("button",{name:"Export CSV",exact:true});
+      assert.equal(await page.getByRole("button", { name:"Map", exact:true }).count(), 1);
+      const exportButton = page.getByRole("button",{name:"CSV",exact:true});
       await exportButton.scrollIntoViewIfNeeded();
       const rect = await exportButton.boundingBox();
       assert.ok(rect.x >= 0 && rect.x + rect.width <= viewport.width,"list export is reachable without horizontal scrolling");

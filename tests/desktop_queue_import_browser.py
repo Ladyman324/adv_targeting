@@ -47,7 +47,7 @@ def main():
           const emailSavedList=async saved=>{emailScope=saved};
           const items=["1","2","3"].map(crd=>({crd,name:"Advisor "+crd,firm:"Example",phone:"5550100"}));
           const Dial={emailTierKey:()=>"test",state:{listName:"Sample list",listId:"x",cursor:2,cycle:1,lists:[{id:"x",name:"Sample list",count:3}],items,auto:{}},
-            current:()=>Dial.state.running?items[2]:null,progress:()=>({done:2,left:1}),queueInProgress:()=>true,
+            temporaryLists:()=>[],isTemporaryQueue:()=>false,current:()=>Dial.state.running?items[2]:null,progress:()=>({done:2,left:1}),queueInProgress:()=>true,
             lastOutcome:id=>({1:{disposition:"voicemail"},2:{disposition:"connected"}}[id]),
             start:()=>Dial.state.running=true,canBack:()=>false,isDnc:()=>false,routeStatus:()=>({ok:true}),
             outcomeLabel:s=>s,telHref:()=>"#",OUTCOMES:[],tierCanEmail:()=>true,confirmGrave:()=>true,

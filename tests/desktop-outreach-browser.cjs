@@ -368,7 +368,17 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.locator(".desk-building").click();
  await waitFor(()=>page.evaluate(()=>!detailsCurrent.roster.loading));
  if(await page.locator("[data-match-toggle]").isVisible()) await page.locator("[data-match-toggle]").click();
- assert.equal(await page.evaluate(()=>detailsCurrent.roster.shown.length),657);
+ // The count changes with each data refresh. Check membership against the office index.
+ const buildingCheck=await page.evaluate(()=>{
+   const site=ALL.find(f=>String(f.properties.id)==="2066775");
+   const expected=new Set([...BLDG.get(bldgKey(site)).ids].map(String));
+   const shown=detailsCurrent.roster.shown.map(r=>String(r.feature.properties.id));
+   return {expected:expected.size,count:shown.length,unique:new Set(shown).size,allPresent:shown.every(id=>expected.has(id))};
+ });
+ console.log("Building coverage",buildingCheck);
+ assert(buildingCheck.expected>100 && buildingCheck.allPresent);
+ assert.equal(buildingCheck.count,buildingCheck.expected);
+ assert.equal(buildingCheck.unique,buildingCheck.expected);
  assert.equal(await page.locator(".rrow").count(),100);
  await page.locator("[data-roster-search]").fill("Tolman");
  assert.equal(await page.locator(".rrow").count(),1);
@@ -380,6 +390,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  assert.equal(await page.locator(".desk-preview").count(),1);
  await page.locator("[data-roster-add]").click();
  assert.equal(await page.locator("#mapListScopeLabel").evaluate(n=>n.hidden),true);
+ await page.click('[data-map-list-action="close"]');
+ await page.waitForSelector('.map-list-action[open]',{state:'hidden'});
  assert.equal(await page.evaluate(()=>detailsCurrent.roster.shown.length),1);
  await page.evaluate(()=>{
    Dial.state.lists=[{id:"directory",name:"Test directory",count:2}];
