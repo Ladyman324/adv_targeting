@@ -41,7 +41,7 @@ def main():
         page.add_script_tag(path=str(WEB/"list_import.js"))
         page.add_script_tag(path=str(WEB/"dial.js"))
         page.add_script_tag(content="""
-          const esc=String,ROLE_META={},standingKindOf=()=>"",DIAL_NOTE_KEY="mock";let dialHistory={crd:"3",text:""};
+          const esc=String,ROLE_META={},standingKindOf=()=>"";let dialHistory={crd:"3",text:""};
           const dialKindLabel=()=>"office",personActionButton=()=>"",advisorSignals=()=>"",mailtoLink=()=>"";
           let dialPurpose="",showNotice=console.log,armAutoDial=()=>{},loadDialHistory=()=>{};
           let dialError="",lastSaved,emailScope;
@@ -61,7 +61,7 @@ def main():
             dialReady=true,loadContacts=()=>true,loadAdvisorIndex=()=>true,ensureAudienceIdentity=()=>true,DATA_VERSION="v";
           let listImport={name:"Test",target:{name:"Test",items:[{crd:"1"}]},created:new Set()},appended;
           const updateListDetail=d=>appended=d;
-        """ + section("let dialMenuOpen", "function dialSnapshot") + section("function renderDialer()", "// \"Has anyone")
+        """ + section("const dialReminders=", "function dialSnapshot") + section("function renderDialer()", "// \"Has anyone")
           + section("async function recordDialOutcome","/* ---- bulk add")
           + section("function mergeListContacts(", "function visibleAdvisorIds")
           + section("function listImportPlan()", "async function saveListImport")
@@ -78,9 +78,11 @@ def main():
         page.click('[data-dial=start]')
         assert not page.locator('[data-dial=email-options]').count()
         page.click('.dial-products button:text("ETF")')
+        page.select_option("#dialReminder", "0")
         page.fill("#dialNote","Asked for materials")
         page.click("[data-outcome=connected]")
         assert page.evaluate("lastSaved.note")=="Asked for materials"
+        assert page.evaluate("new Date(lastSaved.remindAt).toDateString() === new Date().toDateString()")
         assert page.evaluate("lastSaved.products")==["ETF"]
         page.set_input_files("#listImportFile",dict(name="Sample.xlsx",mimeType="application/octet-stream",buffer=spreadsheet()))
         assert page.input_value("#importColumn")=="2"
