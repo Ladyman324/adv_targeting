@@ -437,12 +437,6 @@ body.scope-pending #map{cursor:progress}
 .lasso-control button:hover{background:var(--panel-2);color:var(--accent)}
 .lasso-control button.on{background:var(--accent);color:var(--accent-ink)}
 .lasso-control button[hidden]{display:none}
-/* Keep map list actions available when the desktop summary is hidden. */
-.lasso-queue{display:none!important}
-@media (max-width:760px){
-  .lasso-queue{display:block!important; font-size:15px; letter-spacing:-.03em}
-}
-
 #panel footer{padding:12px 20px;border-top:1px solid var(--hair);font-size:10.5px;color:var(--muted);line-height:1.4}
 
 .rclose{font:inherit;font-size:20px;line-height:1;color:var(--muted);background:none;border:0;
@@ -2677,3 +2671,66 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .desk-act-contact .act-contact-actions{padding-bottom:12px;border-bottom:1px solid var(--hair)}
 .desk-act-contact>p>b{font-weight:500;color:var(--muted);margin-right:5px}
 .desk-act-contact .act-contact-actions{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+
+/* Phone Map keeps the map canvas the same size under filters and the directory. */
+#mobileMapTabs,#mobileMapTools,#mobileActions,#backToMap,#mobileDone{display:none}
+@media(max-width:760px){
+  :root{--map-tabs:calc(58px + env(safe-area-inset-bottom,0px));--map-tools:96px}
+  #app{height:100dvh;display:block;padding-bottom:var(--map-tabs)}
+  #app #map{height:calc(100% - var(--map-tools));min-height:0;top:var(--map-tools)}
+  #desktopNav :is(#fieldLink,#activityHistory,#listsBtn){display:none}
+  #desktopNav .nav-start{padding-left:16px;border:0}
+  #desktopNav h1{font-size:17px}
+  #desktopNav button{width:44px;height:44px;justify-content:center}
+  #app #panel{position:absolute;top:var(--desk-bar);left:0;right:0;z-index:1200;max-height:calc(100% - var(--desk-bar) - var(--map-tabs));height:auto;overflow:auto;scrollbar-gutter:auto;overscroll-behavior:contain}
+  #panel:not(.show-map-filters){height:var(--map-tools)}
+  #panel:not(.show-map-filters) :is(.area-choice,.scope-filters,#filterState,#filterPane,#firmPanel){display:none}
+  #panel header,#panel:has(#filterPane[open]) header{padding:4px 14px 6px;max-height:none;position:static;flex:none;overflow:visible;scrollbar-gutter:auto}
+  #panel .global-search-wrap{margin:0}
+  #panel.show-map-filters #mobileDone{display:block;position:sticky;bottom:0;flex:none;z-index:3;min-height:46px;background:var(--panel);border:0;border-top:1px solid var(--hair);font:600 14px system-ui;color:var(--accent)}
+  #panel.show-map-filters #firmPanel{flex:none}
+  #panel.show-map-filters #firmPanel .firms{max-height:34dvh}
+  #panel #scope,#panel #firmLookup,#panel #search,.map-directory .roster-search-sort input[type=search]{font-size:16px}
+  #globalSearch{height:42px;font-size:16px;margin:0}
+  #mobileMapTools{display:flex;align-items:center;justify-content:space-between;height:44px}
+  #mobileMapTools button,#backToMap{background:none;border:none;color:var(--accent);font:600 13px system-ui;padding:0 3px;min-height:44px}
+  #mobileFilters::after{content:" ▾"}
+  #mobileFilters[aria-expanded=true]::after{content:" ▴"}
+  #panel #notice{position:fixed;bottom:calc(var(--map-tabs) + 66px);left:12px;right:12px;z-index:2}
+  #mobileMapTabs{display:grid;grid-template-columns:repeat(4,1fr);height:var(--map-tabs);position:fixed;inset:auto 0 0;box-sizing:border-box;padding:3px 8px env(safe-area-inset-bottom);background:var(--panel);border-top:1px solid var(--hair);z-index:1350}
+  #mobileMapTabs>*{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:none;border:none;text-decoration:none;color:var(--muted);font:11px system-ui}
+  #mobileMapTabs button{color:var(--accent);font-weight:700}
+  #mobileMapTabs svg,#mapActionSheet svg{width:20px;height:20px}
+  #mobileActions{display:block;position:fixed;right:14px;bottom:calc(var(--map-tabs) + 24px);z-index:890;border:0;border-radius:12px;background:var(--accent);color:#091b1a;font:600 14px system-ui;padding:0 16px;min-height:44px;box-shadow:var(--shadow)}
+  #mapLists{right:auto;left:12px;bottom:calc(var(--map-tabs) + 24px)}
+  #mapActionSheet{box-sizing:border-box;margin:auto auto 0;width:min(100%,500px);max-width:100%;max-height:90dvh;background:var(--panel);color:var(--ink);padding:18px 18px calc(14px + env(safe-area-inset-bottom));border:1px solid var(--hair);border-radius:18px 18px 0 0}
+  #mapActionSheet::backdrop{background:#0008}
+  #mapActionHeading{font-size:16px;margin:0 0 10px}
+  #mapActionSheet button{display:flex;align-items:center;gap:12px;background:none;border:0;border-top:1px solid var(--hair);width:100%;height:50px;color:var(--ink);font:500 15px system-ui}
+  #mapActionSheet svg{fill:none;stroke:var(--accent);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  #mapActionSheet button:disabled{opacity:.55}
+  #mapActionSheet button:last-child{justify-content:center;color:var(--accent)}
+  #dialer.map-calling:not([hidden]){display:block;inset:auto 8px calc(var(--map-tabs) + 5px);width:auto;max-width:none;max-height:calc(100dvh - var(--map-tabs) - var(--desk-bar));z-index:1251}
+  #app #firmOverview{bottom:var(--map-tabs);max-height:calc(100dvh - var(--map-tabs) - var(--map-top-space))}
+  #app #firmOverview.map-directory{position:fixed;inset:var(--map-top-space) 0 var(--map-tabs);width:auto;height:auto;border-radius:0;box-sizing:border-box}
+  .map-directory :is(#detailsKind,#detailsBack,#firmOverviewClose,[data-freeze],[data-directory-only]){display:none}
+  .map-directory #backToMap{display:block;white-space:nowrap}
+  .map-directory .firm-overview-head{padding:10px 12px}
+  .map-directory #firmOverviewName{font-size:16px}
+  .map-directory [data-roster-search]{font-size:16px}
+  .map-directory .rrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px;padding:12px 2px}
+  .map-directory .rrow :is(.rrl,.roster-row-actions){display:contents}
+  .map-directory .rrow .rn{grid-column:1;grid-row:1}
+  .map-directory .rrow .rm{grid-column:1/-1;grid-row:2;font-size:13px}
+  .map-directory .rrow .roster-name{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:1;font-size:16px}
+  .map-directory .roster-name::after{content:"";width:8px;height:8px;flex:none;margin:0 7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+  .map-directory .roster-name[aria-expanded=true]::after{transform:rotate(225deg);border-color:var(--accent)}
+  .map-directory .roster-badges{grid-column:1;grid-row:3;white-space:normal}
+  .map-directory .roster-contact{grid-row:3}
+  .map-directory .rrow .roster-contact:first-child{grid-column:2}
+  .map-directory .rrow .roster-contact[data-contact=email]{grid-column:3}
+  .map-directory .rrow .quick-add{grid-column:2;grid-row:1}
+  .map-directory .rrow .person-quick{grid-column:3;grid-row:1}
+  #mapActionSheet [hidden]{display:none}
+  .map-directory .roster-row-actions :is(.roster-contact,.quick-add,.person-action-trigger){width:44px;height:44px;box-sizing:border-box}
+}

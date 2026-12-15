@@ -2338,6 +2338,7 @@ function renderDialer(){
   }
 
   const sess = document.getElementById("dialerSession");
+  dock.classList.toggle("map-calling",!!cur);
   sess.hidden = !cur;
   if (!cur) return;
 
@@ -6036,7 +6037,7 @@ document.addEventListener("click", async e => {
     catch (error) { showNotice(error.message || "Could not review contacts."); }
     return;
   }
-  const add = e.target.closest("#addMapToList, #queueVisibleMobile");
+  const add = e.target.closest("#addMapToList");
   if (add) {
     try { await openMapListAction(); }
     catch (error) { showNotice(error.message || "Could not open the map contact selection."); }
@@ -6784,6 +6785,7 @@ function beginDetails(entry, push=true){
   detailsDrawer.querySelector(":scope > .quick-bar")?.remove();
   detailsCurrent = entry;
   detailsDrawer.dataset.detailsType = entry.type;
+  detailsDrawer.classList.toggle("map-directory",!!entry.location?.view);
   /* A new subject starts at the top of the panel.
    *
    * The body keeps its scroll position across a re-render, which is right when
@@ -7943,8 +7945,7 @@ const lassoControl = L.control({ position:"topleft" });
 lassoControl.onAdd = () => {
   const div = L.DomUtil.create("div", "leaflet-bar lasso-control");
   div.innerHTML = `<button id="lassoBtn" type="button" title="Draw a geographic selection">Lasso</button>` +
-    `<button id="clearLasso" type="button" title="Clear geographic selection" hidden>Clear</button>` +
-    `<button id="queueVisibleMobile" type="button" class="lasso-queue" aria-haspopup="dialog">Add to List</button>`;
+    `<button id="clearLasso" type="button" title="Clear geographic selection" hidden>Clear</button>`;
   L.DomEvent.disableClickPropagation(div);
   L.DomEvent.disableScrollPropagation(div);
   return div;
@@ -8837,7 +8838,70 @@ async function populationSummary(){
   target.innerHTML=lines.map(([label,n])=>`<p>${label}<b>${n==null?"—":n.toLocaleString()}</b></p>`).join("")+
     "<small>Snapshot of this view. Recorded activity may be incomplete. Phone and email availability are checked again before outreach.</small>";
 }
+function installMobileMap(){
+  const el=id=>document.getElementById(id);
+  const mobile=matchMedia("(max-width:760px)");
+  const panel=el("panel"), filters=el("mobileFilters"), count=el("mobileCount"), sheet=el("mapActionSheet");
+  function toggle(open){
+    panel.classList.toggle("show-map-filters",open);
+    filters.setAttribute("aria-expanded",String(open));
+    panel.scrollTop=0;
+  }
+  filters.onclick=()=>toggle(!panel.classList.contains("show-map-filters"));
+  el("mobileDone").onclick=()=>{toggle(false);filters.focus({preventScroll:true});};
+  mobile.addEventListener("change",()=>{toggle(false);sheet.close();});
+  el("map").addEventListener("pointerdown",()=>{if(mobile.matches)toggle(false);});
+  document.addEventListener("keydown",e=>{
+    if (e.key==="Escape" && !document.querySelector("dialog[open]") && mobile.matches) toggle(false);
+  });
+  const refresh=()=>{
+    const n=el("kpiAdvisors").textContent;
+    count.firstElementChild.textContent=n;
+    el("mobileDone").textContent="Show map · "+n+(scope==="US"?" placements":n==="1"?" advisor":" advisors");
+    count.lastElementChild.textContent=scope==="US"?"placements":n==="1"?"advisor":"advisors";
+    count.title=scope==="US"?"Select a state or territory to see individual advisors":"Show advisors in map view";
+  };
+  new MutationObserver(refresh).observe(el("kpiAdvisors"),{childList:true});
+  refresh();
+  function ready(){
+    if (scope==="US"){
+      toggle(true);
+      showNotice("Choose a state or territory to see and contact individual advisors.");
+      el("scope").focus({preventScroll:true});
+      return false;
+    }
+    toggle(false);
+    return true;
+  }
+  count.onclick=()=>{if(ready())openVisibleDirectory();};
+  el("mobileActions").onclick=()=>{
+    if(!ready())return;
+    const n=viewFeatures().length;
+    el("mapActionHeading").textContent=n.toLocaleString()+(n===1?" advisor":" advisors")+" in view";
+    for (const b of sheet.querySelectorAll("button")) b.disabled=!n && b.value!=="cancel";
+    el("mapResumeQueue").hidden=!Dial.isTemporaryQueue() || !Dial.queueInProgress() || !!Dial.current();
+    if(!el("mapResumeQueue").hidden)el("mapResumeQueue").disabled=false;
+    sheet.showModal();
+  };
+  sheet.onclick=async e=>{
+    const action=e.target.closest("button")?.value;
+    if(!action)return;
+    sheet.close();
+    try{
+      if(action==="resume"){Dial.start();renderDialer();return;}
+      if(action==="show")openVisibleDirectory();
+      if(action==="add")await openMapListAction();
+      if(action==="email" || action==="call")await openMapOutreach(action);
+    }catch(error){showNotice(error.message);}
+  };
+  el("backToMap").onclick=()=>{closeDetails();count.focus({preventScroll:true});};
+  el("mobileMapTabs").querySelector("button").onclick=()=>{
+    toggle(false);
+    if(detailsCurrent)closeDetails();
+  };
+}
 function installMapControls(){
+  installMobileMap();
   function group(label,key,rows) {
     const box=document.createElement("details");
     box.className="filter-group";
@@ -10126,6 +10190,8 @@ function refreshActiveFilters(){
   }
   const visible=items.filter(i=>!["selects","crm","direct","ranked"].includes(i.key) && (i.key!=="assets"||assetProducts.size));
   const advanced=visible.filter(i=>!["advisor","lasso","list","list-selected","directory"].includes(i.key)).length;
+  const mobileActive=items.filter(i=>i.key!=="selects").length;
+  document.querySelector("#mobileFilters span").textContent=mobileActive?"("+mobileActive+")":"";
   document.getElementById("advancedCount").textContent=advanced?" ("+advanced+")":"";
   const wrap = document.getElementById("activeFilters");
   wrap.hidden=!visible.length;
@@ -11024,7 +11090,7 @@ function viewFeatures(){
 function openVisibleDirectory(){
   if (scope==="US") return populationSummary();
   const feats=viewFeatures();
-  openRoster({addr:"Advisors in view",view:true,feats});
+  openRoster({addr:matchMedia("(max-width:760px)").matches?"Advisors in map view":"Advisors in view",view:true,feats});
 }
 function updateViewDirectory(){
   const entry=detailsCurrent;

@@ -4043,6 +4043,10 @@ function setDeskLink(term){
   link.href = q ? `index.html#q=${encodeURIComponent(q)}` : "index.html";
 }
 
+// Preserve the Field search across a trip to Map without putting names in URLs.
+$("deskLink").addEventListener("click",()=>{
+  try {sessionStorage.setItem("field-map-search",$("q").value.trim());} catch {}
+});
 async function search(term){
   const q = term.trim().toLowerCase();
   ActAddresses.searchInto($("fieldActSearchResults"), q, undefined, (contact,button) => {
@@ -5012,13 +5016,22 @@ document.addEventListener("keydown", (e) => {
   console.info("[perf] list usable — run PERF.report() for the breakdown");
   await dialer;
   renderWhere();
+  const destination=location.hash.slice(1);
+  if (["advisors","lists","history"].includes(destination)){
+    history.replaceState(null,"",location.pathname+location.search);
+    let query="";
+    try {query=sessionStorage.getItem("field-map-search")||"";sessionStorage.removeItem("field-map-search");} catch {}
+    if(query){$("q").value=query;search(query).catch(()=>connectionStatus("Search unavailable."));}
+    if(destination==="lists")openLists();
+    if(destination==="history")openFieldHistory();
+  }
   TrainingVideo.maybePrompt();
 
   // A saved starting point makes the app useful on open rather than after a
   // tap. Only when nothing was resumed and nothing has been searched.
   const hLat = Number(Dial.setting("homeLat"));
   const hLon = Number(Dial.setting("homeLon"));
-  if (!resumed && !HERE && hLat && hLon) {
+  if (!resumed && !HERE && !$("q").value && hLat && hLon) {
     goToPlace({ lat: hLat, lon: hLon, label: Dial.setting("homeLabel") })
       .catch(() => {});
   }

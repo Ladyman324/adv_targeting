@@ -217,6 +217,37 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.getByText("Mapped advisors",{exact:false}).first().waitFor();
  await page.locator("#populationSummary button").click();
  await page.locator("#firmOverviewClose").click();
+ await page.setViewportSize({width:390,height:844});
+ await page.evaluate(()=>{map.invalidateSize({pan:false});refreshPanel()});
+ await page.click("#mobileFilters");
+ assert(await page.locator("#scope").isVisible());
+ await page.click("#mobileFilters");
+ const state=()=>page.evaluate(()=>[map.getCenter(),map.getZoom(),mapListScopes().inView]);
+ const before=await state();
+ assert(before[2].length>0);
+ for(const mode of ["count","show"]){
+   if(mode==="count") await page.click("#mobileCount");
+   else {
+     await page.click("#mobileActions");
+     assert.deepEqual(await page.locator("#mapActionSheet button:visible").allTextContents(),["Show advisors","Call advisors","Email advisors","Add to list","Cancel"]);
+     await page.click('#mapActionSheet [value=show]');
+   }
+   await page.waitForSelector(".map-directory .rrow");
+   assert.equal(await page.evaluate(()=>detailsCurrent.roster.shown.length),before[2].length);
+   await page.fill("[data-roster-search]","zzznonexistent");
+   assert.equal(await page.locator(".rrow").count(),0);
+   await page.click("#backToMap");
+   assert.deepEqual(await state(),before);
+ }
+ for(const action of ["add","call","email"]){
+   await page.click("#mobileActions");
+   await page.click("#mapActionSheet [value="+action+"]");
+   await page.waitForSelector(".map-list-action[open]");
+   await page.keyboard.press("Escape");
+ }
+ await page.setViewportSize({width:1440,height:980});
+ await page.evaluate(()=>map.invalidateSize());
+ console.log("Mobile Map directory, search isolation, return and actions verified");
  await page.evaluate(()=>{
    const items=[{crd:"1234567",name:"Sample Advisor",firm:"Example",city:"Atlanta",state:"GA"},{crd:"2234567",name:"Another Advisor",firm:"Sample Inc"}];
    mountListWorkspace();
@@ -470,11 +501,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  console.log("Map outreach scopes, review, exclusions, temporary queue and switching verified");
  for(const width of [320,390,760]){
    await page.setViewportSize({width,height:810});
-   const field=page.locator("#fieldLink");
-   assert.equal(await field.innerText(),"Field");
-   assert.equal(await field.getAttribute("href"),"field.html");
-   assert((await field.boundingBox()).height>=44);
-   assert((await field.boundingBox()).y>=10);
+   const tabs=page.locator("#mobileMapTabs");
+   assert.equal(await tabs.locator("a").count(),3);
+   assert.equal(await tabs.locator("[aria-current]").innerText(),"Map");
+   assert.equal(await tabs.evaluate(el=>el.getBoundingClientRect().bottom),810);
+   assert((await page.locator("#settingsBtn").boundingBox()).y>=10);
+   assert.equal(await page.locator("#fieldLink").isVisible(),false);
+   assert.equal(await page.locator("#firmPanel").isVisible(),false);
+   assert.equal(await page.locator("#statsBar").isVisible(),false);
+   assert.equal(await page.locator("#dialer").isVisible(),true);
    assert.equal(await page.locator("#desktopNav").evaluate(n=>n.offsetHeight===parseFloat(getComputedStyle(n.parentElement).paddingTop)),true);
    assert((await page.locator("#settingsBtn").boundingBox()).x+32<=width);
  }
