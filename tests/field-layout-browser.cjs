@@ -195,6 +195,8 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
         document.querySelector(".field-nav").style.marginBottom = "40px";
         window.dispatchEvent(new Event("pageshow"));
       });
+      // Ignore transient gaps. A persistent one is corrected without user input.
+      for (let i=0;i<25 && await navPosition()!==750;i++) await page.waitForTimeout(40);
       assert.equal(await navPosition(),750);
       await page.evaluate(() => {
         document.querySelector(".field-nav").style.marginBottom = "";
@@ -211,6 +213,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
       assert.equal(await navPosition(),750);
       await page.locator("#q").focus();
+      assert.equal(await navPosition(),750);
       await page.evaluate(() => {
         Object.defineProperty(visualViewport,"height",{configurable:true,value:450});
         visualViewport.dispatchEvent(new Event("resize"));

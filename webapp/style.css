@@ -2673,9 +2673,10 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .desk-act-contact .act-contact-actions{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
 
 /* Phone Map keeps the map canvas the same size under filters and the directory. */
-#mobileMapTabs,#mobileMapTools,#mobileActions,#backToMap,#mobileDone{display:none}
+.map-search-tools{display:contents}
+#mobileMapTools,#mobileActions,#backToMap,#mobileDone{display:none}
 @media(max-width:760px){
-  :root{--map-tabs:calc(58px + env(safe-area-inset-bottom,0px));--map-tools:96px}
+  :root{--map-tabs:var(--field-nav-top);--map-tools:96px}
   #app{height:100dvh;display:block;padding-bottom:var(--map-tabs)}
   #app #map{height:calc(100% - var(--map-tools));min-height:0;top:var(--map-tools)}
   #desktopNav :is(#fieldLink,#activityHistory,#listsBtn){display:none}
@@ -2685,11 +2686,23 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
   #app #panel{position:absolute;top:var(--desk-bar);left:0;right:0;z-index:1200;max-height:calc(100% - var(--desk-bar) - var(--map-tabs));height:auto;overflow:auto;scrollbar-gutter:auto;overscroll-behavior:contain}
   #panel:not(.show-map-filters){height:var(--map-tools)}
   #panel:not(.show-map-filters) :is(.area-choice,.scope-filters,#filterState,#filterPane,#firmPanel){display:none}
-  #panel header,#panel:has(#filterPane[open]) header{padding:4px 14px 6px;max-height:none;position:static;flex:none;overflow:visible;scrollbar-gutter:auto}
+  #app #panel{scroll-padding-block:var(--map-tools) 48px}
+  #panel header{display:contents}
+  #panel .map-search-tools{display:block;flex:none;position:sticky;top:0;z-index:5;background:var(--panel);
+    padding:4px 14px 5px;border-bottom:1px solid var(--hair)}
+  #panel :is(.area-choice,.scope-filters,#filterState){margin-inline:14px;flex:none}
+  #panel:has(#filterPane[open]) #filterPane>summary{position:static}
+  #panel #filterPane{flex:none}
+  #panel #firmChoices{height:auto;max-height:none;overflow:visible;scrollbar-gutter:auto}
+  #panel #firmChoices label{min-height:38px}
   #panel .global-search-wrap{margin:0}
   #panel.show-map-filters #mobileDone{display:block;position:sticky;bottom:0;flex:none;z-index:3;min-height:46px;background:var(--panel);border:0;border-top:1px solid var(--hair);font:600 14px system-ui;color:var(--accent)}
-  #panel.show-map-filters #firmPanel{flex:none}
-  #panel.show-map-filters #firmPanel .firms{max-height:34dvh}
+  #panel.show-map-filters #firmPanel{flex:none;min-height:0}
+  #panel.show-map-filters :is(.firm-panel-body,#firms){flex:none;overflow:visible;max-height:none;scrollbar-gutter:auto}
+  #panel.show-map-filters :is(#search,#firmLookup){position:sticky;top:var(--map-tools);z-index:2;background:var(--panel-2)}
+  @media(max-height:500px){
+    #panel.show-map-filters :is(#search,#firmLookup){position:static}
+  }
   #panel #scope,#panel #firmLookup,#panel #search,.map-directory .roster-search-sort input[type=search]{font-size:16px}
   #globalSearch{height:42px;font-size:16px;margin:0}
   #mobileMapTools{display:flex;align-items:center;justify-content:space-between;height:44px}
@@ -2697,10 +2710,7 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
   #mobileFilters::after{content:" ▾"}
   #mobileFilters[aria-expanded=true]::after{content:" ▴"}
   #panel #notice{position:fixed;bottom:calc(var(--map-tabs) + 66px);left:12px;right:12px;z-index:2}
-  #mobileMapTabs{display:grid;grid-template-columns:repeat(4,1fr);height:var(--map-tabs);position:fixed;inset:auto 0 0;box-sizing:border-box;padding:3px 8px env(safe-area-inset-bottom);background:var(--panel);border-top:1px solid var(--hair);z-index:1350}
-  #mobileMapTabs>*{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:none;border:none;text-decoration:none;color:var(--muted);font:11px system-ui}
-  #mobileMapTabs button{color:var(--accent);font-weight:700}
-  #mobileMapTabs svg,#mapActionSheet svg{width:20px;height:20px}
+  #mapActionSheet svg{width:20px;height:20px}
   #mobileActions{display:block;position:fixed;right:14px;bottom:calc(var(--map-tabs) + 24px);z-index:890;border:0;border-radius:12px;background:var(--accent);color:#091b1a;font:600 14px system-ui;padding:0 16px;min-height:44px;box-shadow:var(--shadow)}
   #mapLists{right:auto;left:12px;bottom:calc(var(--map-tabs) + 24px)}
   #mapActionSheet{box-sizing:border-box;margin:auto auto 0;width:min(100%,500px);max-width:100%;max-height:90dvh;background:var(--panel);color:var(--ink);padding:18px 18px calc(14px + env(safe-area-inset-bottom));border:1px solid var(--hair);border-radius:18px 18px 0 0}

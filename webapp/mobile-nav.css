@@ -1,0 +1,20 @@
+:root{
+  --field-nav-size:58px;
+  --field-nav-bottom:var(--field-viewport-bottom, 0px);
+  --field-nav-top:calc(var(--field-nav-bottom) + var(--field-nav-size) + env(safe-area-inset-bottom, 0px));
+}
+:is(.field-nav,#mobileMapTabs){position:fixed; box-sizing:border-box;
+  font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  -webkit-text-size-adjust:100%; inset:auto env(safe-area-inset-right) var(--field-nav-bottom) env(safe-area-inset-left);
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:3px 8px env(safe-area-inset-bottom);
+  min-height:calc(var(--field-nav-size) + env(safe-area-inset-bottom));
+  border-top:1px solid var(--hair); background:var(--panel)}
+:is(.field-nav,#mobileMapTabs) > :is(a,button){display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+  box-sizing:border-box; min-height:53px; padding:4px 2px; border:0; border-radius:8px; background:transparent;
+  color:var(--muted); font:inherit; font-size:11px; text-decoration:none; cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
+:is(.field-nav,#mobileMapTabs) > [aria-current="page"]{color:var(--accent); font-weight:700}
+:is(.field-nav,#mobileMapTabs) svg{width:20px; height:20px}
+.field-nav{z-index:8}
+#mobileMapTabs{z-index:1350}
+@media(min-width:761px){#mobileMapTabs{display:none}}

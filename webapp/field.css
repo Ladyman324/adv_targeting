@@ -30,9 +30,6 @@ body{
 }
 
 body.field-app{
-  --field-nav-size:58px;
-  --field-nav-bottom:var(--field-viewport-bottom, 0px);
-  --field-nav-top:calc(var(--field-nav-bottom) + var(--field-nav-size) + env(safe-area-inset-bottom));
   min-height:100vh; min-height:100dvh;
   padding-bottom:var(--field-nav-top)
 }
@@ -102,16 +99,6 @@ body.field-app:has(#fieldListDock:not([hidden])){
 .field-sort option{background:var(--panel); color:var(--ink)}
 .field-sort-arrow{font-size:10px; pointer-events:none}
 
-.field-nav{position:fixed; z-index:8; inset:auto env(safe-area-inset-right) var(--field-nav-bottom) env(safe-area-inset-left);
-  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:3px 8px env(safe-area-inset-bottom);
-  min-height:calc(var(--field-nav-size) + env(safe-area-inset-bottom));
-  border-top:1px solid var(--hair); background:var(--panel)}
-.field-nav > :is(a,button){display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
-  min-height:53px; padding:4px 2px; border:0; border-radius:8px; background:transparent;
-  color:var(--muted); font:inherit; font-size:11px; text-decoration:none; cursor:pointer;
-  -webkit-tap-highlight-color:transparent}
-.field-nav > [aria-current="page"]{color:var(--accent); font-weight:700}
-.field-nav svg{width:20px; height:20px}
 #q:focus-visible,#controls button:focus-visible,:is(#chips,.roster-chips) .chip:focus-visible,
 #fieldLocation summary:focus-visible,.field-location-options button:focus-visible,
 .field-sort select:focus-visible,.field-nav > :focus-visible{

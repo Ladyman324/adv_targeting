@@ -221,7 +221,17 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.evaluate(()=>{map.invalidateSize({pan:false});refreshPanel()});
  await page.click("#mobileFilters");
  assert(await page.locator("#scope").isVisible());
- await page.click("#mobileFilters");
+ await page.evaluate(()=>{ document.querySelector('#filterPane').open=false; });
+ await page.waitForSelector('#firms .firm-line');
+ const tools=page.locator('.map-search-tools');
+ const top=(await tools.boundingBox()).y;
+ await page.locator('#panel').evaluate(p=>{p.scrollTop=p.scrollHeight/2;});
+ assert.equal((await tools.boundingBox()).y,top);
+ assert(await page.locator('#panel').evaluate(p=>p.scrollTop>0));
+ assert(await page.locator('#firms').evaluate(n=>n.clientHeight>=n.scrollHeight-1));
+ assert(await page.locator('#mobileDone').evaluate(el=>el.getBoundingClientRect().bottom<=786));
+ await page.click("#mobileDone");
+ assert(await page.locator("#mobileMapTabs").evaluate(n=>n.getBoundingClientRect().bottom===844));
  const state=()=>page.evaluate(()=>[map.getCenter(),map.getZoom(),mapListScopes().inView]);
  const before=await state();
  assert(before[2].length>0);
