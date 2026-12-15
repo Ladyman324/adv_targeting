@@ -148,7 +148,7 @@ test("ACT! Meeting Held uses the live catalog result, preserves time, and verifi
   assert.equal(activities.find(c => c.method==="POST").body.isTimeless,true);
 });
 
-test("date-only meetings allow the last fourteen calendar days and reject older and future dates", () => {
+test("date-only calls and meetings allow the last fourteen calendar days and reject older and future dates", () => {
   const now = Date.parse("2026-11-02T04:30:00Z"); // November 1 in California after the DST change.
   const day = occurredOn => draft({ occurredOn, timeZone:"America/Los_Angeles" });
   const boundary = validate(user,day("2026-10-18"),now);
@@ -159,7 +159,11 @@ test("date-only meetings allow the last fourteen calendar days and reject older 
   assert.throws(() => validate(user,day("2026-11-02"),now), /on or before today/);
   assert.throws(() => validate(user,day("2026-02-30"),now), /valid activity date/);
   assert.throws(() => validate(user,draft({ occurredAt:"2026-10-17T18:00:00Z" }),now), /past 14 days/);
-  assert.equal(validate(user,{ ...day("2026-10-17"), activityType:"call",result:"connected" },now).occurredOn,"2026-10-17");
+  const call = fields => validate(user,{ ...fields, activityType:"call",result:"connected" },now);
+  assert.equal(call(day("2026-10-18")).occurredOn,"2026-10-18");
+  assert.throws(() => call(day("2026-10-17")), /past 14 days/);
+  assert.throws(() => call(day("2026-11-02")), /on or before today/);
+  assert.throws(() => call(draft({ occurredAt:"2026-10-17T18:00:00Z" })), /past 14 days/);
 });
 
 test("known EIC users use preferred staff names in the activity and history", () => {

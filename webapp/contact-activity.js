@@ -627,7 +627,7 @@
         </div>
         ${config.saveConnected ? "" : `<label class="ca-inline"><span class="ca-label">Date</span>
           <input type="date" data-ca-day value="${state.day || localDay()}" max="${localDay()}"
-            ${state.kind === "meeting" ? 'min="' + localDay(-14) + '"' : ""}></label>`}
+            min="${localDay(-14)}"></label>`}
         ${state.result==="do-not-call" ? "" : `<label class="ca-inline"><span class="ca-label">Follow up</span>
           <select data-ca-follow>${[["","None"],["0","Today"],["1","Tomorrow"],["7","In one week"],["14","In two weeks"],["30","In 30 days"],["date","Choose date"]].map(([v,t])=>`<option value="${v}" ${v===state.follow?"selected":""}>${t}</option>`).join("")}</select>
           ${state.follow==="date"?`<input type="date" aria-label="Reminder date" data-follow-day value="${state.followDay || localDay()}" min="${localDay()}" max="${localDay(365)}">`:""}</label>`}

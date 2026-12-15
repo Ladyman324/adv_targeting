@@ -22,7 +22,7 @@ const error = (message, statusCode = 400) => Object.assign(new Error(message), {
 const isInternal = value => /^[^@\s]+@eicatlanta\.com$/i.test(value);
 
 const DAY_MS = 86400000;
-const MEETING_LOOKBACK_DAYS = 14;
+const ACTIVITY_LOOKBACK_DAYS = 14;
 const ACTIVITY_TIME_ZONE = "America/New_York";
 
 function isoDay(at, timeZone) {
@@ -33,7 +33,7 @@ function isoDay(at, timeZone) {
   return value.year + "-" + value.month + "-" + value.day;
 }
 
-function occurrenceDate(body, kind, now) {
+function occurrenceDate(body, now) {
   if (body.occurredOn === undefined && body.occurredAt === undefined)
     return { at: new Date(now).toISOString(), automatic: true };
   if (body.occurredOn !== undefined) {
@@ -47,16 +47,16 @@ function occurrenceDate(body, kind, now) {
     try { today = isoDay(now, text(body.timeZone, 80) || ACTIVITY_TIME_ZONE); }
     catch { throw error("Enter a valid activity time zone."); }
     if (day > today) throw error("Choose a date on or before today.");
-    if (kind === "meeting" && Date.parse(today) - Date.parse(day) > MEETING_LOOKBACK_DAYS * DAY_MS)
-      throw error("Meetings can only be logged for the past 14 days.");
+    if (Date.parse(today) - Date.parse(day) > ACTIVITY_LOOKBACK_DAYS * DAY_MS)
+      throw error("Calls and meetings can only be logged for the past 14 days.");
     return { at: new Date(at).toISOString(), occurredOn: day };
   }
   const at = timestamp(body.occurredAt);
   if (!at || at > now + 60000) throw error("Enter a valid time for an activity that already happened.");
   // Older clients still submit a timestamp. Apply the same calendar limit in EIC's time zone.
-  if (kind === "meeting" && Date.parse(isoDay(now, ACTIVITY_TIME_ZONE)) -
-      Date.parse(isoDay(at, ACTIVITY_TIME_ZONE)) > MEETING_LOOKBACK_DAYS * DAY_MS)
-    throw error("Meetings can only be logged for the past 14 days.");
+  if (Date.parse(isoDay(now, ACTIVITY_TIME_ZONE)) -
+      Date.parse(isoDay(at, ACTIVITY_TIME_ZONE)) > ACTIVITY_LOOKBACK_DAYS * DAY_MS)
+    throw error("Calls and meetings can only be logged for the past 14 days.");
   return { at: new Date(at).toISOString() };
 }
 
@@ -67,7 +67,7 @@ function validate(who, body, now = Date.now()) {
   const result = text(body.result);
   if (!UUID.test(id) || !CONTACT.test(key) || !["call", "meeting"].includes(kind))
     throw error("Choose a contact and a call or meeting.");
-  const occurrence = occurrenceDate(body, kind, now);
+  const occurrence = occurrenceDate(body, now);
   if (kind === "meeting" ? result !== "" : !Object.hasOwn(RESULTS, result) || result === "attempted" || result === "gatekeeper")
     throw error("Choose a valid call result.");
   if (result === "do-not-call" && body.confirmedDoNotCall !== true)
