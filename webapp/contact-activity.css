@@ -516,3 +516,8 @@ button.ca-sync-chip { cursor:pointer; }
 .ca-sheet-heading h4:focus { outline:none; }
 
 .field-app .ca-inline-activity .ca-heading .ca-actions button[data-ca-open]{min-height:44px;min-width:88px}
+
+.ca-materials {display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+.ca-materials select,.ca-materials button,.ca-form input[data-ca-day] {color-scheme:dark;background:#152129;color:#dce8ee;border:1px solid #30434b;border-radius:8px;font:inherit;font-size:12px;min-height:32px;max-width:100%;min-width:0;padding:4px 8px}
+.ca-materials button {border-radius:16px;color:#76e5d1}
+@media(pointer:coarse){.ca-materials select,.ca-materials button,.ca-form input[data-ca-day]{min-height:44px;font-size:16px}}

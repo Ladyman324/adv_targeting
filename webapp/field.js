@@ -445,7 +445,7 @@ function contactRowHtml(r, i, depth = 0){
       ? `<span class="blocked" title="Do not call" aria-label="${name} &mdash; do not call">&#9940;</span>`
       : `<a class="call${isDirect(r) ? "" : " office"}" href="${esc(telUrl)}"
          data-call="${esc(r[COL.crd])}" aria-label="Call ${name}">${FIELD_PHONE_ICON}</a>`;
-  const controlledEmail = r.actContact ? r.actContact.emailApproved : r[COL.email]
+  const controlledEmail = r.actContact ? !!ActAddresses.emailRecipient(r.actContact) : r[COL.email]
     && Dial.tierCanEmail(r[COL.tier], r[COL.source] || "");
   const mail = !r[COL.email] || (r.actContact && !controlledEmail) ? "" : controlledEmail
     ? `<a class="mail" href="#" data-mail="${esc(r[COL.crd])}"
@@ -1312,7 +1312,7 @@ window.AdvisorEmailData = {
   recipientFor: async (crd) => {
     if (ActAddresses.isContactKey(crd)) {
       const contact = ActAddresses.current(crd);
-      return contact?.emailApproved ? ActAddresses.snapshot(contact) : null;
+      return ActAddresses.emailRecipient(contact);
     }
     const row = rowByCrd(String(crd));
     const greeting = (row && COL.sal != null && row[COL.sal]) || "";
@@ -1328,15 +1328,16 @@ window.AdvisorEmailData = {
   list: async (savedList = { id:Dial.state.listId, name:Dial.state.listName, items:Dial.state.items }) => {
     const actContacts = await ActAddresses.loadListContacts(savedList.items);
     const currentAct = new Map(actContacts.map(contact => [contact.contactKey, contact]));
-    const out = [], excludedContacts = [];
-    for (const saved of savedList.items) {
+    const out = [];
+    const {rows, excludedContacts} = ActAddresses.emailSelection(savedList.items, currentAct);
+    for (const saved of rows) {
       const contact = currentAct.get(saved.crd);
       const it = ActAddresses.isContactKey(saved.crd)
         ? contact ? ActAddresses.snapshot(contact) : { ...saved, emailConfirmed:false }
         : saved;
       if (it.emailConfirmed !== true) {
         excludedContacts.push({ crd: it.crd, name: it.name, email: it.email,
-          reasonCode: it.email ? "identity" : "email" });
+          reason:contact?.emailIssue, reasonCode: it.email ? "identity" : "email" });
         continue;
       }
       const row = rowByCrd(String(it.crd));

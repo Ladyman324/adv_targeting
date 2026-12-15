@@ -18,11 +18,41 @@
 
 const store = require("../shared/store");
 
+const directory = require("../shared/act-directory");
+function mergeRoles(entries, roles) {
+  const index = new Map(entries.map(entry => [entry.crd, entry]));
+  for (const [crd, {tags,name}] of Object.entries(roles)) {
+    const entry = index.get(crd) || {crd,name,firmCrd:"",key:false,dd:false,scheduler:false,
+      keyBy:[],ddBy:[],schedulerBy:[]};
+    for (const tag of tags) {
+      if (!entry[tag]) {
+        entry[tag] = true;
+        entry[tag + "By"] = ["ACT!"];
+      }
+    }
+    index.set(crd,entry);
+  }
+  return [...index.values()];
+}
+
+async function saveRole(who, entry, kind, on) {
+  const saved = await store.setFlag(who, entry.crd, kind, on, entry.name, entry.firmCrd);
+  if (kind !== "scheduler" && (on || saved.removedMine)) {
+    try {
+      saved.actSync = await require("../shared/act").syncRole(saved.crd, kind, saved[kind]);
+    } catch { saved.actSync = "unavailable"; }
+  }
+  const other = directory.roles()[saved.crd];
+  if (other) mergeRoles([saved], {[saved.crd]:{...other, tags:other.tags.filter(tag =>
+    tag !== kind || saved.actSync !== "verified")}});
+  return saved;
+}
+
 module.exports = async function (context, req) {
   try {
     const who = store.identity(req);
     if (req.method === "GET") {
-      const entries = await store.listFlags();
+      const entries = mergeRoles(await store.listFlags(), directory.roles());
       return store.ok(context, { entries, count: entries.length });
     }
     const body = req.body || {};
@@ -44,21 +74,23 @@ module.exports = async function (context, req) {
         throw err;
       }
       const failed = [];
-      let updated = 0;
+      let updated = 0, syncIssues = 0;
       // Bounded concurrency keeps a 200-person import responsive without
       // flooding Table Storage. setFlag joins this rep's membership and is
       // idempotent, so a partial result can be retried safely.
       for (let i = 0; i < entries.length; i += 8) {
         const chunk = entries.slice(i, i + 8);
         const results = await Promise.allSettled(chunk.map(entry =>
-          store.setFlag(who, entry.crd, body.kind, true,
-                        entry.name, entry.firmCrd)));
+          saveRole(who, entry, body.kind, true)));
         results.forEach((result, n) => {
-          if (result.status === "fulfilled") updated++;
+          if (result.status === "fulfilled") {
+            updated++;
+            if (["review","unavailable"].includes(result.value.actSync)) syncIssues++;
+          }
           else failed.push(String(chunk[n].crd));
         });
       }
-      return store.ok(context, { updated, failed });
+      return store.ok(context, { updated, failed, syncIssues });
     }
     const crd = String(body.crd || "").trim();
     if (!crd) {
@@ -66,8 +98,9 @@ module.exports = async function (context, req) {
       err.statusCode = 400;
       throw err;
     }
-    const saved = await store.setFlag(who, crd, body.kind, body.on === true,
-                                      body.name, body.firmCrd);
+    if (!/^\d{1,32}$/.test(crd) && !directory.isContactKey(crd))
+      throw Object.assign(new Error("Invalid advisor key."), {statusCode:400});
+    const saved = await saveRole(who, {...body, crd}, body.kind, body.on === true);
     return store.ok(context, { saved });
   } catch (err) {
     return store.fail(context, err);

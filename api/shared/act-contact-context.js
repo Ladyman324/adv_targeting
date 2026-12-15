@@ -12,7 +12,7 @@ const mailCodes = require("./email-suppress");
 const ACT_EMAIL_ONLY = "2";
 const phoneDigits = (value) => String(value || "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
 const verifiedFields = {
-  department: "Team", jobTitle: "Title", website: "Website", salutation: "Salutation",
+  middleName: "Middle name", company: "Company", department: "Team", jobTitle: "Title", website: "Website", salutation: "Salutation",
   businessPhone: "Office phone", businessExtension: "Extension", mobilePhone: "Mobile phone",
 };
 async function defaultMailCode(crd, email) {
@@ -87,10 +87,12 @@ function createService({ lookup, addressService, resolve, act, journal, mailCode
     if (!lastName || lastAt < 1 || !/^(?:$|[\s,])/.test(suffix)
         || !core.validEmail(emailAddress) || !core.isExternal(emailAddress) || !words[0]) return null;
     const firstName = words[0];
+    const middle = fullName.slice(firstName.length, lastAt).trim();
     const candidate = lookup.contact_create_profiles?.[crd];
     const profile = candidate?.emailHash === hash(emailAddress) ? candidate : {};
     const draft = { firstName, lastName, fullName, emailAddress, company: text(approved.firm),
       customFields: { crd }, isPrivate: false };
+    if (/^[A-Za-z][A-Za-z'.-]{0,39}$/.test(middle)) draft.middleName = middle;
     for (const key of ["department", "jobTitle", "businessExtension"]) {
       if (profile[key]) draft[key] = text(profile[key]);
     }

@@ -216,6 +216,44 @@
     };
   }
 
+  // Email only. The list, dial route and ACT! contact key stay unchanged.
+  function emailRecipient(contact) {
+    if (!contact) return null;
+    if (contact.emailApproved) return snapshot(contact);
+    if (!contact.emailAdvisor || !contact.email) return null;
+    return emailSelection([snapshot(contact)], new Map([[contact.contactKey, contact]])).rows[0] || null;
+  }
+
+  function emailSelection(items, contacts) {
+    const selected = new Set(items.map(item => String(item.crd)));
+    const rows = [], excludedContacts = [];
+    for (const item of items) {
+      const contact = contacts.get(String(item.crd));
+      const candidate = contact?.emailAdvisor;
+      if (!candidate) {
+        rows.push(item);
+        continue;
+      }
+      const id = String(candidate.crd);
+      const prior = String(item.email || "").trim().toLowerCase();
+      let reason = "";
+      if (!contact.email || (prior && prior !== contact.email))
+        reason = "Email changed. Verify the primary address before sending.";
+      else if (selected.has(id))
+        reason = "Duplicate selection. The advisor record is checked separately.";
+      else if (!root.Dial.tierCanEmail(candidate.contactTier, candidate.contactSource))
+        reason = "The matching advisor's email source needs review.";
+      if (reason) {
+        excludedContacts.push({crd:item.crd, name:item.name, email:contact.email, reason});
+        continue;
+      }
+      selected.add(id);
+      rows.push({...candidate, email:contact.email, emailConfirmed:true, emailEligibilityKnown:true,
+        identityApproved:true, emailMatch:true, contactRouteVersion:root.Dial.state.contactRouteVersion});
+    }
+    return {rows, excludedContacts};
+  }
+
   async function buildingContacts(street,city,state) {
     const key=OfficeIndex.key(street,city,state);
     if (!key) return [];
@@ -266,10 +304,10 @@
       ${contact.title ? `<p>${esc(contact.title)}</p>` : ""}
       <p><b>Working office from ACT!</b> ${esc(address(contact.primary) || "Address unavailable")}</p>
       ${contact.phone ? `<p><b>Phone</b> ${esc(contact.phone)}${!tel && dial?.isDnc(key) ? " · Do not call" : ""}</p>` : ""}
-      ${contact.email ? `<p><b>Email</b> ${esc(contact.email)}${key && !contact.emailApproved ? " · Needs review" : ""}</p>` : ""}
+      ${contact.email ? `<p><b>Email</b> ${esc(contact.email)}${key && !emailRecipient(contact) ? " · Needs review" : ""}</p>` : ""}
       <div class="act-contact-actions">
         ${tel ? `<a class="ask-btn" href="${esc(tel)}" data-act-call>Call</a>` : ""}
-        ${key && contact.emailApproved ? '<button type="button" class="ask-btn" data-act-email>Email</button>' : ""}
+        ${key && emailRecipient(contact) ? '<button type="button" class="ask-btn" data-act-email>Email</button>' : ""}
         ${key && dial?.state.ready && !dial.isDnc(key) ? `<button type="button" class="ask-btn" data-act-queue>
           ${dial.inQueue(key) ? "On call list" : "+ Call list"}</button>` : ""}
         ${locate && contact.coordinates ? '<button type="button" class="ask-btn" data-act-pin>Show on map</button>' : ""}
@@ -297,7 +335,8 @@
     });
     body.querySelector("[data-act-email]")?.addEventListener("click", () => {
       close();
-      root.EmailComposer?.open([snapshot(contact)]);
+      const recipient = emailRecipient(contact);
+      if (recipient) root.EmailComposer?.open([recipient]);
     });
     const queue = body.querySelector("[data-act-queue]");
     queue?.addEventListener("click", async () => {
@@ -390,7 +429,7 @@
   }
   root.ActAddresses = { slot, officeSlot, badgeSlot, render, searchInto,
     searchContacts, setDesktopContact: callback => { desktopContact = callback; },
-    isContactKey, current, snapshot, buildingContacts, loadListContacts, openByKey, contactDetails,
+    isContactKey, current, snapshot, emailRecipient, emailSelection, buildingContacts, loadListContacts, openByKey, contactDetails,
     refreshAssetDisplay, setAssetBook: callback => { assetBook = callback; },
     setLocator: (callback, firmCallback) => { locate = callback; openFirm = firmCallback; } };
   if (root.document && root.MutationObserver) {

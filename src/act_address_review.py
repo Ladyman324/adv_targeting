@@ -109,6 +109,20 @@ def build_contact_create_profiles(mapping, contacts, roster_rows, employment):
         fields = {key: value for key, value in fields.items() if value}
         roster = by_route[(email, firm)]
         if len({text(item.get("name")).casefold() for item in roster}) == 1:
+            # Fill only unanimous details from the same email + current firm.
+            # Conflicting phone numbers and unrelated extensions must stay separate.
+            def agreed(key):
+                choices = {text(item.get(key)) for item in roster if text(item.get(key))}
+                return choices.pop() if len(choices) == 1 else ""
+            for field, key in (("department", "team"), ("jobTitle", "title"),
+                               ("mobilePhone", "mobile"), ("website", "profile_url"),
+                               ("website", "team_url")):
+                if not fields.get(field) and agreed(key):
+                    fields[field] = agreed(key)
+            if not fields.get("businessPhone") and agreed("phone"):
+                fields["businessPhone"] = agreed("phone")
+                if agreed("phone_ext"):
+                    fields["businessExtension"] = agreed("phone_ext")
             offices = {}
             for item in roster:
                 office = from_roster(item)
@@ -162,7 +176,14 @@ def build_crm_directory(mapping, rows, zips, advisors=None, *, only_ids=None):
     from build_act_mail_codes import NO_EMAIL
     advisors = advisors or {}
     domains = _firm_domains(advisors)
-    advisor_emails = {normalize_email(row.get("e")) for row in advisors.values()}
+    from identity_normalize import name_token, parse_full_name, strict_nickname_pair
+    advisor_emails = defaultdict(list)
+    for advisor_id, advisor in advisors.items():
+        address_key = normalize_email(advisor.get("e"))
+        if address_key:
+            advisor_emails[address_key].append(str(advisor_id))
+    asserted = {normalize_crd(c.get("crd") or c.get("sec_crd"))
+                for c in (r.get("customFields") or {} for r in rows)}
     email_owners = defaultdict(set)
     for i, row in enumerate(rows):
         for field in ("emailAddress", "altEmailAddress", "personalEmailAddress"):
@@ -210,7 +231,44 @@ def build_crm_directory(mapping, rows, zips, advisors=None, *, only_ids=None):
                         and len(email_owners[primary]) == 1
                         and primary not in advisor_emails and greeting
                         and text(custom.get("email__y_n")).upper() not in NO_EMAIL)
-        contacts.append({"contactKey": crm_contact_key(key),
+        # A candidate for the normal CRD email checks only. Never authorize
+        # the ACT key or change ownership, assets, or the CRM write-back ID.
+        route = {}
+        code = text(custom.get("email__y_n")).upper()
+        candidates = advisor_emails.get(primary, [])
+        if code in NO_EMAIL:
+            route["emailIssue"] = {"U": "Unsubscribed in ACT!", "NC": "Do not email in ACT!",
+                                   "BB": "Bounced address in ACT!", "N": "Unreachable address in ACT!"}[code]
+        elif not primary:
+            route["emailIssue"] = "Missing or invalid primary email in ACT!"
+        elif is_generic_email(primary):
+            route["emailIssue"] = "Shared mailbox needs review"
+        elif len(email_owners[primary]) != 1 or len(candidates) > 1:
+            route["emailIssue"] = "Multiple contacts share this email address"
+        elif candidates:
+            target = candidates[0]
+            advisor = advisors[target]
+            person = parse_full_name(advisor.get("n"))
+            first = name_token(row.get("firstName"))
+            last = name_token(row.get("lastName"))
+            middle = name_token(row.get("middleName"))
+            if (not crd and not text(custom.get("crd") or custom.get("sec_crd")) and target.isdigit() and target not in mapping and target not in asserted
+                    and not advisor.get("aid") and len(first) > 1 and last and last == name_token(person.last)
+                    and (first == name_token(person.first) or strict_nickname_pair(person.first, first))
+                    and (not middle or not person.middle or middle[0] == name_token(person.middle)[:1])
+                    and (not row.get("nameSuffix") or not person.suffix
+                         or name_token(row["nameSuffix"]) == name_token(person.suffix))
+                    and advisor.get("t") in ("confirmed", "high")):
+                route["emailAdvisor"] = {"crd": target, "name": advisor["n"], "firm": advisor.get("cn", ""),
+                                         "contactTier": advisor["t"], "contactSource": advisor.get("src", ""),
+                                         "firstName": advisor.get("sal", ""), "lastName": advisor.get("ln", "")}
+            else:
+                route["emailIssue"] = "Email associated with another advisor record. Verify the name and CRD."
+        elif crd:
+            route["emailIssue"] = "ACT! advisor link needs review. Verify the CRD and primary email."
+        elif not greeting:
+            route["emailIssue"] = "Missing usable first name or salutation in ACT!"
+        contacts.append({**route, "contactKey": crm_contact_key(key),
                          "name": name, "email": primary, "company": text(row.get("company")),
                          "firmCrd": firm_id, "firm": firm_name, "title": text(row.get("jobTitle")),
                          "phone": number + (",," + extension if number and extension else ""),

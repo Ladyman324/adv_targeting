@@ -234,14 +234,18 @@ async function mailboxIntervalFor(userId, cfg, st = store) {
 }
 
 function capacityEntries(messages, cfg) {
+  const exempt = require("./act-directory").assetAddresses();
+
   return core.interleaveByDomain(messages).map((message) => {
     // The individualized To address and explicitly selected advisor teammates
     // are the external audience governed by this allowance. Internal colleague
     // and compliance copies remain policy routing, not additional sales sends.
-    const addresses = [...new Set([message.recipientEmail, ...(message.teammateCc || [])]
-      .map((value) => String(value || "").trim().toLowerCase()).filter(Boolean))];
+    const ids = [message.contactId, ...(message.teammateCcCrds || [])];
+    const addresses = [message.recipientEmail, ...(message.teammateCc || [])]
+      .map(value => String(value || "").trim().toLowerCase());
     return { key: message.id,
-      units: addresses.filter((address) => core.isExternal(address, cfg)).length };
+      units: new Set(addresses.filter((address, index) => address && core.isExternal(address, cfg)
+        && exempt[ids[index]] !== require("node:crypto").createHash("sha256").update(address).digest("hex"))).size };
   });
 }
 
@@ -984,6 +988,11 @@ async function checkRecipients(who, input) {
   await recipientRegistry.load();
   const decisions = await mapMessagesBounded(rows, async (raw) => {
     try {
+      const code = suppress.floorCodeFor(raw);
+      if (code) return {crd:raw.contactId,email:raw.email,name:raw.name,reasonCode:"act_mail_code",
+        reason:({U:"Unsubscribed in ACT!",NC:"Do not email in ACT!",N:"Unreachable address in ACT!",
+          BB:"Previously bounced in ACT!"})[code] || "Email blocked in ACT!",
+        nextStep:"Leave this person out of the batch. Verify the mail code in ACT!."};
       const resolved=await canonicalRecipient(raw, connection, false);
       if (input.requireSameAddress && resolved.email.toLowerCase()!==raw.email)
         return {crd:raw.contactId,email:raw.email,name:raw.name,reason:"Email changed. Review the contact again."};
@@ -999,7 +1008,7 @@ async function checkRecipients(who, input) {
         approved_email_not_unique: ["This email is linked to more than one advisor.", "Verify each person's own primary email in ACT!; a shared or assistant address needs review."],
         missing_or_invalid_email: ["No valid email is available for this advisor.", "Check the person's primary email in ACT! or the firm roster. Correct ACT! data is picked up by the next published refresh."],
         contact_identity_not_approved: ["The contact has not passed identity matching.", "Verify the ACT! CRD, full name and current firm against this person. Send the Map team the contact and code for review."],
-        act_identity_not_approved: ["The ACT! contact is not linked to an approved advisor identity.", "Verify the ACT! CRD, full name and current firm. Client or prospect status alone does not establish an advisor identity."],
+        act_identity_not_approved: ["No approved ACT! primary email matches this advisor.", "Verify the ACT! CRD, full name and current firm. Client or prospect status alone does not establish an advisor identity."],
         act_email_does_not_match_approved_identity: ["The ACT! email differs from the approved identity's email.", "Verify the exact person's primary email and CRD in ACT!, then ask the Map team to review the link."],
         high_match_evidence_missing: ["The contact match is missing required evidence.", "Ask the Map team to review the source record; changing an ACT! relationship label will not supply this evidence."],
         roster_firm_evidence_missing: ["The roster does not establish the advisor's firm.", "Ask the Map team to verify the roster profile and current firm."],

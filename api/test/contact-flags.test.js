@@ -165,3 +165,24 @@ test("a row survives until key, analyst, and scheduler are all empty", async () 
   await store.setFlag(REP_A, "666", "scheduler", false, "Calendar", "");
   assert.equal(t.rows.size, 0);
 });
+
+test("ACT tags import without overwriting salesperson attribution and last removal syncs", async t => {
+  const store = require("../shared/store");
+  const directory = require("../shared/act-directory");
+  const act = require("../shared/act");
+  const handler = require("../flags/index");
+  const writes = [];
+  t.mock.method(store,"identity",()=>({id:"me",name:"test@example.org"}));
+  t.mock.method(store,"ok",(_,response)=>response);
+  t.mock.method(directory,"roles",()=>({"123":{name:"Demo",tags:["key","dd"]}}));
+  t.mock.method(store,"listFlags",async()=>[{crd:"123",key:true,keyBy:["rep"]}]);
+  t.mock.method(act,"syncRole",async(...args)=>{writes.push(args);return "verified";});
+  const {entries} = await handler({}, {method:"GET"});
+  assert.deepEqual(entries[0].keyBy,["rep"]);
+  assert.deepEqual(entries[0].ddBy,["ACT!"]);
+  assert.deepEqual(writes,[]);
+  t.mock.method(store,"setFlag",async()=>({crd:"123",key:false,removedMine:true}));
+  const {saved}=await handler({}, {method:"PUT",body:{crd:"123",kind:"key",on:false}});
+  assert.equal(saved.key,false);
+  assert.deepEqual(writes,[["123","key",false]]);
+});

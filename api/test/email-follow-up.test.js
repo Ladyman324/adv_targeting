@@ -133,11 +133,13 @@ function desktopEmailListFixture() {
     CONTACTS_READY: false,
     loadContacts: () => new Promise((resolve) => { finishLoad = resolve; }),
     reconcileDesktopDialRoutes: () => new Promise((resolve) => { finishReconcile = resolve; }),
-    Dial: { state: { items: [{ crd: "1", email: "one@example.com" }], listId: "L", listName: "Leaders" },
+    Dial: { currentRoute: (_, current) => current, state: { items: [{ crd: "1", email: "one@example.com" }], listId: "L", listName: "Leaders" },
       emailRouteStatus: () => ({ ok: ctx.CONTACTS_READY }), identityTierLabel: () => "Approved" },
-    ActAddresses: { current: () => null },
+    ActAddresses: { current: () => null, emailSelection: rows => ({rows, excludedContacts:[]}) },
+    contactFor: () => true, dialSnapshot: () => ctx.Dial.state.items[0],
     greetingFor: () => "One", materialStrategiesFor: () => [], teammateEmails: () => [], teammatesOf: () => [],
   });
+  vm.runInContext(source.slice(source.indexOf("function prepareListEmail("), source.indexOf("async function openPreparedEmail(")), ctx);
   vm.runInContext("async function list() {" + source.slice(start + "  list: async () => {".length, end) + "\n}", ctx);
   return { ctx, run: () => vm.runInContext("list()", ctx),
     loaded: () => finishLoad(), reconciled: () => finishReconcile() };
@@ -964,4 +966,27 @@ test("recipient precheck explains exact review codes while keeping the same excl
     assert.ok(result.excluded[0].nextStep.length > 30);
     assert.equal(result.excluded[0].crd, "123");
   }
+});
+
+test("ACT! opt-out explains exclusion before identity resolution", async () => {
+  const svc = load({
+    "email-auth":{status:async()=>({connected:true,profile:{}})},
+    "email-suppress":{floorCodeFor:()=>"U"},
+    "recipient-registry":{load:async()=>{},resolve:async()=>assert.fail("opted out")},
+  });
+  const report = await svc.checkRecipients(WHO,{recipients:[{crd:"999",email:"test@example.org"}]});
+  assert.equal(report.eligibleCount,0);
+  assert.match(report.excluded[0].reason,/Unsubscribed/);
+});
+
+test("ACT-only selection uses a verified advisor once and leaves the list untouched", () => {
+  const context = {Dial:{tierCanEmail:()=>true,state:{contactRouteVersion:"v"}}};
+  require("node:vm").runInNewContext(fs.readFileSync(path.join(__dirname,"../../webapp/act-addresses.js"),"utf8"),context);
+  const item = {crd:"act-"+"a".repeat(26),email:"sam@firm.test"};
+  const contacts = new Map([[item.crd,{email:item.email,emailAdvisor:{crd:"123",contactTier:"high"}}]]);
+  const choose = items => context.ActAddresses.emailSelection(items,contacts);
+  assert.equal(choose([item]).rows[0].crd,"123");
+  assert.equal(choose([item,{crd:"123"}]).rows.length,1);
+  assert.equal(choose([{...item,email:"different@firm.test"}]).rows.length,0);
+  assert.match(item.crd,/^act-/);
 });

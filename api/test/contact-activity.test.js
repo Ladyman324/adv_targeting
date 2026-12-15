@@ -373,3 +373,10 @@ test("a requested history range includes older calls beyond the Field default ca
   assert.equal(rows.length,129);
   assert.equal(Date.parse(rows.at(-1).at),+since);
 });
+
+test("materials are optional, distinct from products and restricted to compact labels", () => {
+  const entry = validate(user, draft({materials:["ACV-PD","U&P","U&P"]}));
+  assert.deepEqual(entry.materials,["ACV-PD","U&P"]);
+  assert.deepEqual(entry.products,["ACV","EICIX"]);
+  assert.throws(() => validate(user,draft({materials:["<script>"]})),/material tags/);
+});

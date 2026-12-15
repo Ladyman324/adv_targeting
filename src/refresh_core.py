@@ -398,7 +398,7 @@ def build_steps(mode, act_file="", rankings=()):
     steps += [step("field_tiles", ["src/build_field_tiles.py"], ["assets", "advisor_history"] + previous, ["webapp/data/tiles", "webapp/data/tile_index.json", "webapp/data/field_directory.json"]),
               step("field_search", ["src/build_name_index.py"], ["field_tiles"], ["webapp/data/names", "webapp/data/name_index.json"]),
               step("desktop_search", ["src/build_advisor_search.py"], ["display_names", "contacts"], ["webapp/data/search", "webapp/data/advisor_search.json"]),
-              step("act_lookup", ["src/build_act_lookup.py"], ["identity", "contacts"], ["api/shared/act_contacts.json"]),
+              step("act_lookup", ["src/build_act_lookup.py"], ["identity", "contacts", "assets"], ["api/shared/act_contacts.json"]),
               step("mail_codes", ["src/build_act_mail_codes.py", act_file], ["act_lookup"], ["api/shared/act_mail_codes.json"]),
               step("recipients", ["src/export_approved_recipients.py"], ["mail_codes", "contacts"], ["api/shared/approved-recipient-release.json", "data/identity/approved_recipients_manifest.json", "data/identity/approved_recipients.json.gz"]),
               step("activity_emails", ["src/export_advisor_emails.py"], ["contacts"], ["data/output/advisor_emails.json.gz"])]

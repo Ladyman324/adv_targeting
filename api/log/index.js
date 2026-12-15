@@ -64,6 +64,11 @@ module.exports = async function (context, req) {
     const who = store.identity(req);
 
     if (req.method === "GET") {
+      if (req.query?.discussionMaterials === "1") {
+        const docs = await require("../shared/email-store").listDocuments();
+        const names = [...new Set(docs.map(d => String(d.familyName || d.name || "").trim()).filter(Boolean))];
+        return store.ok(context, { names: names.sort() });
+      }
       if (req.query?.relationships === "1") {
         const { relationshipSummary } = require("../shared/relationship-summary");
         const { odata } = require("@azure/data-tables");

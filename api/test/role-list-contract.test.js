@@ -78,7 +78,7 @@ test("the active derived role is explicitly selected and an empty active role is
 });
 
 test("both views refresh role flags when resuming after work on another device", () => {
-  assert.match(desk, /visibilitychange[\s\S]*await Dial\.fetchFlags\(\)[\s\S]*renderDialer\(\)/);
+  assert.match(desk, /visibilitychange[\s\S]*await Promise\.allSettled\(\[Dial\.fetchFlags\(\), Dial\.loadLists\(\)\]\);\s*renderDialer\(\)/);
   assert.match(field, /visibilitychange[\s\S]*await Dial\.fetchFlags\(\)[\s\S]*await Dial\.refreshQueue\(\)/);
 });
 

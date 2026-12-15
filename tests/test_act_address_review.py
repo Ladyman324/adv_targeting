@@ -141,6 +141,22 @@ class ActAddressReviewTests(unittest.TestCase):
             self.assertFalse(found[email]["emailApproved"])
         self.assertEqual(found[""]["phone"], "+14045550102")
 
+    def test_email_candidate_requires_unique_address_and_matching_person(self):
+        row = dict(id="act-test", firstName="Sam", lastName="Green", emailAddress="SAM@firm.example")
+        person = dict(n="Sam Green", e="sam@firm.example", t="high", src="roster")
+        def projected(record=row, advisors=None, extra=None):
+            result = build_crm_directory({}, [record] + (extra or []), {}, advisors or {"123":person})
+            return next(x for x in result["contacts"] if x["email"] == person["e"])
+        self.assertEqual(projected()["emailAdvisor"]["crd"], "123")
+        self.assertFalse(projected()["emailApproved"])
+        for blocked in (projected(dict(row,lastName="Smith")),
+                        projected(dict(row,customFields={"crd":"999"})),
+                        projected(dict(row,customFields={"email__y_n":"U"})),
+                        projected(advisors={"123":person,"345":person}),
+                        projected(extra=[dict(id="other",altEmailAddress=person["e"])])):
+            self.assertNotIn("emailAdvisor",blocked)
+            self.assertTrue(blocked["emailIssue"])
+
     def test_creation_fields_and_address_require_the_same_firm_and_email(self):
         row = self.contacts["2066775"]
         row.pop("aid")

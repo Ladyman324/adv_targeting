@@ -24,7 +24,7 @@ const DEFAULTS = {
   passcodeOver: 10,
   // Campaign health. A batch that is bouncing this hard is working a bad list,
   // and every further send damages the firm's sending reputation.
-  bouncePausePercent: 3,
+  bouncePausePercent: 15,
   bounceMinSample: 25,
 };
 

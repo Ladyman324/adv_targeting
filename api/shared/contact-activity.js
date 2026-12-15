@@ -74,6 +74,10 @@ function validate(who, body, now = Date.now()) {
     throw error("Confirm Do not call before saving.");
   if (!Array.isArray(body.products) || body.products.some(value => !PRODUCTS.includes(value)))
     throw error("Choose valid products.");
+  const materials = body.materials ?? [];
+  if (!Array.isArray(materials) || materials.length > 12 ||
+      materials.some(label => typeof label !== "string" || !/^[A-Z0-9&.-]{1,20}$/.test(label)))
+    throw error("Choose up to 12 material tags.");
   if (!Array.isArray(body.attendees) || body.attendees.length > 24) throw error("Choose up to 24 attendees.");
   const omissions = body.omitDefaultAttendees ?? [];
   if (!Array.isArray(omissions) || omissions.length > 2 || omissions.some(value => value !== "contact" && value !== "self"))
@@ -108,7 +112,7 @@ function validate(who, body, now = Date.now()) {
   const owner = email(body.reviewOwner);
   const reviewOwner = isInternal(owner) ? owner : me;
   return { id, key, kind, result, reviewOwner, ...occurrence,
-    products: [...new Set(body.products)], attendees: [...attendees.values()],
+    products: [...new Set(body.products)], ...(materials.length ? {materials:[...new Set(materials)]} : {}), attendees: [...attendees.values()],
     ...(omitPrimary ? { primaryContact } : {}), note: text(body.note, 4000), phone,
     source: body.source === "dialer_prompt" && kind === "call" ? "dialer_prompt" : "manual" };
 }
@@ -190,7 +194,7 @@ function cardRow(activity, contactKey) {
   return { id: "activity:" + activity.id, kind: activity.kind, at: activity.at,
     occurredOn: activity.occurredOn, by: act.activityStaffName(activity.by),
     label: activity.kind === "meeting" ? "Meeting held" : RESULTS[activity.result],
-    note: activity.note, products: activity.products, source: "Map", status: activity.syncStatus, syncReason: SYNC_REASONS[activity.syncReason] || "",
+    note: activity.note, products: activity.products, materials:activity.materials || [], source: "Map", status: activity.syncStatus, syncReason: SYNC_REASONS[activity.syncReason] || "",
     attendees: activity.attendees.map(({ id, kind, name }) => ({
       id, kind, name: kind === "internal_user" ? act.activityStaffName(id, name) : name,
     })),

@@ -646,6 +646,8 @@
       const d = await call(API.flags, { method: "PUT",
         body: JSON.stringify({ crd: id, kind, on: !!on, name, firmCrd }) });
       const saved = d.saved || {};
+      if (["review","unavailable"].includes(saved.actSync))
+        globalThis.alert?.("Saved in Advisor Map. ACT! could not confirm the tag. Check the contact in ACT!.");
       if (saved.key || saved.dd || saved.scheduler) state.flags.set(id, saved); else state.flags.delete(id);
     } catch (e) {
       if (before) state.flags.set(id, before); else state.flags.delete(id);

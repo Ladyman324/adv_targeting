@@ -2121,7 +2121,10 @@ const materialStrategiesFor = (crd) => {
 
 window.AdvisorEmailData = {
   recipientFor: (id) => {
-    const snap = dialSnapshot(id);
+    const contact = ActAddresses.current(id);
+    const snap = contact ? ActAddresses.emailRecipient(contact) : dialSnapshot(id);
+    if (!snap) return null;
+    id = snap.crd;
     return !snap.emailConfirmed ? null : { ...snap, firstName: snap.firstName || greetingFor(id),
       materialStrategies: materialStrategiesFor(id),
       teammates: teammateEmails(id), teammatesFull: teammatesOf(id) };
@@ -2140,18 +2143,9 @@ window.AdvisorEmailData = {
     catch {
       throw new Error("The saved list could not be refreshed. Please click Email list again to retry. No recipients have been excluded.");
     }
-    const routes = Dial.state.items.map((item) => ({ item, status: Dial.emailRouteStatus(item) }));
-    const out = routes.filter(({ status }) => status.ok)
-      .map(({ item: it }) => ({ ...it, firstName: ActAddresses.current(it.crd)?.greeting || greetingFor(it.crd),
-        materialStrategies: materialStrategiesFor(it.crd),
-        identityLabel: Dial.identityTierLabel(it.contactTier, it.contactSource),
-        teammates: teammateEmails(it.crd), teammatesFull: teammatesOf(it.crd) }));
-    out.eligibilitySummary = { selected: Dial.state.items.length, included: out.length,
-      excluded: Dial.state.items.length - out.length,
-      excludedContacts: routes.filter(({ status }) => !status.ok).map(({ item, status }) =>
-        ({ crd: item.crd, name: item.name, email: item.email, reasonCode: status.reason })) };
-    out.sourceList = { id: Dial.state.listId, name: Dial.state.listName, size: Dial.state.items.length };
-    return out;
+    const items = Dial.state.items;
+    const currentAct = new Map(items.map(item => [String(item.crd), ActAddresses.current(item.crd)]));
+    return prepareListEmail({items, id:Dial.state.listId, name:Dial.state.listName}, null, currentAct);
   },
 };
 
@@ -3449,14 +3443,15 @@ async function emailSavedList(saved, owner, currentAct){
 }
 
 function prepareListEmail(saved, owner, currentAct){
-  const recipients = [], excludedContacts = [];
-  for (const item of saved.items || []) {
+  const recipients = [];
+  const {rows, excludedContacts} = ActAddresses.emailSelection(saved.items || [], currentAct);
+  for (const item of rows) {
     const contact = currentAct.get(String(item.crd));
     const current = contact ? ActAddresses.snapshot(contact) : contactFor(item.crd) ? dialSnapshot(item.crd) : null;
     const snap = Dial.currentRoute(item, current);
-    const status = Dial.emailRouteStatus(snap);
+    const status = Dial.emailRouteStatus(snap, item.emailMatch ? item.email : undefined);
     if (!status.ok) {
-      excludedContacts.push({ crd:item.crd, name:item.name, email:item.email, reasonCode:status.reason });
+      excludedContacts.push({ crd:item.crd, name:item.name, email:snap.email, reasonCode:status.reason, reason:contact?.emailIssue });
       continue;
     }
     recipients.push({ ...snap, firstName:contact?.greeting || greetingFor(item.crd),
@@ -11361,7 +11356,7 @@ function rosterContactActions(id,name,c){
   const act=ActAddresses.isContactKey(id) ? ActAddresses.current(id) : null;
   const phone=act ? act.phone : c.t==="review" ? "" : c.w ? c.w+(c.wx ? ","+c.wx : "") : c.c;
   const href=Dial.telHref(id,phone);
-  const email=act ? act.emailApproved===true && act.email : c.e && Dial.tierCanEmail(c.t,c.src) && c.e;
+  const email=act ? ActAddresses.emailRecipient(act)?.email : c.e && Dial.tierCanEmail(c.t,c.src) && c.e;
   const label=act ? "Office" : c.w ? (PHONE_KIND[c.wk]||PHONE_KIND._).label : "Mobile";
   return (href ? `<a class="roster-contact" data-contact="${act || c.w?"work":"cell"}" data-advisor="${esc(id)}" href="${esc(href)}" aria-label="Call ${esc(name)}" title="${esc(label)} · ${esc(phone)}">${deskIcon("call")}</a>` : "")+
     (email ? `<button type="button" class="roster-contact" data-contact="email" data-advisor="${esc(id)}" aria-label="Email ${esc(name)}" title="Compose in Advisor Map · ${esc(email)}">${deskIcon("email")}</button>` : "");

@@ -13,7 +13,7 @@ function indexDirectory(directory) {
 function keys() {
   if (!snapshot) {
     const payload = JSON.parse(fs.readFileSync(path.join(__dirname, "act_contacts.json"), "utf8"));
-    snapshot = { contacts: indexDirectory(payload.crm_directory),
+    snapshot = { roles:payload.act_roles || {}, assetHashes:payload.asset_email_hashes || {}, contacts: indexDirectory(payload.crm_directory),
       ids: payload.crm_contact_ids || {}, email: payload.crm_contact_emails || {} };
   }
   return snapshot;
@@ -38,4 +38,14 @@ function observedAddress(address) {
   } catch { return null; }
 }
 
-module.exports = { isContactKey, indexDirectory, get, idFor, observedAddress };
+function assetAddresses() {
+  try { return keys().assetHashes; }
+  catch { return {}; } // Missing proof always consumes capacity.
+}
+
+function roles() {
+  try { return keys().roles; }
+  catch { return {}; }
+}
+
+module.exports = { roles, assetAddresses, isContactKey, indexDirectory, get, idFor, observedAddress };

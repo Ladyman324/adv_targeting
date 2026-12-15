@@ -135,6 +135,21 @@ def crm_activity_routes(directory, rows, advisors):
     return ids, addresses
 
 
+def asset_email_hashes(assets, contacts, directory):
+    """Bind the daily allowance exemption to the published person AND address."""
+    import hashlib
+    crm = {row["contactKey"]: row for row in directory["contacts"]}
+    output = {}
+    for group, people, key in (("advisors", contacts, "e"), ("act_contacts", crm, "email")):
+        for crd, book in assets.get(group, {}).items():
+            if sum(float(book.get(k) or 0) for k in ("acv", "lcv", "mf", "midcap")) <= 0:
+                continue
+            address = normalize_email(people.get(crd, {}).get(key))
+            if address:
+                output[crd] = hashlib.sha256(address.encode()).hexdigest()
+    return output
+
+
 def main() -> None:
     mapping, manifest = approved_pairs()
     from act_address_review import build_address_reviews, build_contact_create_profiles, build_crm_directory
@@ -170,6 +185,21 @@ def main() -> None:
         "act_source_sha256": (manifest.get("actSource") or {}).get("sha256", ""),
         "contacts": mapping,
     }
+    assets = json.loads((web / "act_assets.json").read_text(encoding="utf-8"))
+    # Only an approved ACT! identity or the ACT! record itself can carry roles.
+    role_ids = {str(v).lower(): k for k, v in {**mapping, **crm_ids}.items()}
+    roles = {}
+    for row in rows:
+        key = role_ids.get(str(row.get("id") or "").lower())
+        if not key or row.get("isUser") or row.get("isPrivate") or row.get("isActive") is False:
+            continue
+        custom = row.get("customFields") or {}
+        tags = [tag for tag, field in (("key", "key_contact"), ("dd", "analyst"))
+                if custom.get(field) is True]
+        if tags:
+            roles[key] = {"tags": tags, "name": row.get("fullName") or ""}
+    payload["act_roles"] = roles
+    payload["asset_email_hashes"] = asset_email_hashes(assets, contacts, directory)
     payload.update(address_review=reviews, crm_directory=directory, activity_contacts=activity,
                    contact_create_profiles=create_profiles, crm_contact_ids=crm_ids,
                    crm_contact_emails=crm_emails)

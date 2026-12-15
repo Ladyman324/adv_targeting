@@ -548,6 +548,7 @@ async function logContactActivity(who, entry, deps = {
   const marker = "AdvisorMapActivity:" + entry.id;
   const details = [resultInfo.result.note, entry.note,
     entry.products.length && "Products discussed: " + entry.products.join(", "),
+    entry.materials?.length && "Materials discussed: " + entry.materials.join(", "),
     entry.attendees.length && "Attendees: " + entry.attendees.map(person => person.name).join(", "),
     entry.phone && !meeting && "Number dialed: " + entry.phone,
     marker].filter(Boolean).join("\n");
@@ -1156,6 +1157,31 @@ async function findContactDuplicates(crd, draft) {
   return rows.length > 0;
 }
 
+// Set only established boolean fields. Never use an email-only activity match.
+async function syncRole(key, kind, on) {
+  const field = {key:"key_contact", dd:"analyst"}[kind];
+  if (!field) return "map-only";
+  const id = directory.isContactKey(key) ? directory.idFor(key) : contacts()[key];
+  if (!id) return "unlinked";
+  if (directory.isContactKey(key) && activityIdFor(id) !== key) return "review";
+  if (!configured() || (ONLY.size && !ONLY.has(key))) return "unavailable";
+  return require("./address-change-store").lock(id, async () => {
+    const path = "api/contacts/" + encodeURIComponent(id);
+    const read = () => call("GET", path, undefined, 0, 15000);
+    const record = await read();
+    if (String(record?.id || "").toLowerCase() !== String(id).toLowerCase() ||
+        record.isPrivate || record.isUser || record.isActive === false ||
+        typeof record.customFields?.[field] !== "boolean" ||
+        (directory.isContactKey(key) ? !!record.customFields.crd : String(record.customFields.crd) !== key))
+      return "review";
+    if (record.customFields[field] !== on) {
+      await call("PUT", path, {...record, customFields:{...record.customFields,[field]:on}}, 0, 15000);
+      if ((await read())?.customFields?.[field] !== on) return "review";
+    }
+    return "verified";
+  });
+}
+
 async function addContact(crd, draft) {
   if (!configured() || (ONLY.size && !ONLY.has(String(crd))) || contacts()[String(crd)])
     throw new Error("ACT! contact creation is unavailable.");
@@ -1166,7 +1192,7 @@ async function addContact(crd, draft) {
   return call("GET", "api/contacts/" + encodeURIComponent(id), undefined, 0, 20000);
 }
 
-module.exports = { configured, logContactActivity, resolveLoggedContact, activityStaff, activityStaffName, logCall, logEmail, historyFor, diagnose, contactStatus,
+module.exports = { syncRole, configured, logContactActivity, resolveLoggedContact, activityStaff, activityStaffName, logCall, logEmail, historyFor, diagnose, contactStatus,
   markDoNotEmail, markHardBounce, actFields, actContact, setMailCode, MAIL_CODE_RANK,
   addressRecord, findContactDuplicates, addContact,
                    RESULTS, PURPOSES };

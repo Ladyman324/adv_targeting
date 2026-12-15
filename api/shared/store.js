@@ -813,12 +813,13 @@ async function setFlag(who, crd, kind, on, name, firmCrd) {
     };
     const target = String(kind);
     const without = members[target].filter((n) => n.toLowerCase() !== me.toLowerCase());
+    const removedMine = !on && members[target].length > without.length;
     members[target] = on ? [...without, me].slice(0, FLAG_MEMBER_CAP) : without;
 
     try {
       if (!members.key.length && !members.dd.length && !members.scheduler.length) {
         if (existing) await client.deleteEntity("flags", rowKey, { etag: existing.etag });
-        return { crd: rowKey, key: false, dd: false, scheduler: false,
+        return { crd: rowKey, removedMine, key: false, dd: false, scheduler: false,
                  keyBy: [], ddBy: [], schedulerBy: [], removed: true };
       }
       const at = new Date().toISOString();
@@ -834,7 +835,7 @@ async function setFlag(who, crd, kind, on, name, firmCrd) {
       };
       if (existing) await client.updateEntity(entity, "Replace", { etag: existing.etag });
       else await client.createEntity(entity);
-      return { crd: rowKey, key: members.key.length > 0, dd: members.dd.length > 0,
+      return { crd: rowKey, removedMine, key: members.key.length > 0, dd: members.dd.length > 0,
                scheduler: members.scheduler.length > 0,
                keyBy: members.key, ddBy: members.dd, schedulerBy: members.scheduler,
                name: entity.advisorName, firmCrd: entity.firmCrd, by: me, at };

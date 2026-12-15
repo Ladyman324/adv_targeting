@@ -285,7 +285,7 @@
         const messages = Number(day.messageCount) || 0, units = Number(day.units) || 0;
         return `<li><span>${esc(planDayLabel(day))}</span><i aria-hidden="true" style="--used:${Math.min(100,100*units/Math.max(1,capacityNumbers().limit))}%"></i><b>${messages} email${messages === 1 ? "" : "s"} · ${units} capacity</b></li>`;
       }).join("")}</ol>` : ""}
-      ${todayEmpty && firstDay ? `<p class="email-plan-note">No capacity remains today. This batch begins ${esc(planDayLabel(firstDay))}.</p>` : ""}
+      ${todayEmpty && units > 0 && firstDay ? `<p class="email-plan-note">No capacity remains today. This batch begins ${esc(planDayLabel(firstDay))}.</p>` : ""}
       ${weekend ? `<p class="email-plan-note">${esc(weekend)}</p>` : ""}
       <p class="email-plan-note">Weekends are skipped. Later delivery days begin at ${esc(
         plan.dailyStartTime || selectedDailyStartTime())} Eastern.</p>
@@ -347,7 +347,7 @@
           <div><dt>Recipients</dt><dd>${intent.recipientCount}</dd></div>
           ${intent.held?`<div class="warn"><dt>Held separately</dt><dd>${intent.held} awaiting materials. ${intent.mode==="send"?"After this batch completes, look for a Ready alert to review them.":"Drafts do not trigger automatic material reminders."}</dd></div>`:""}
           ${days.length&&dateFromPlanDay(days.at(-1))?`<div><dt>Last planned day</dt><dd>${esc(shortEasternDate(dateFromPlanDay(days.at(-1))))}</dd></div>`:""}
-          ${intent.mode === "send" ? `<div><dt>Daily capacity</dt><dd>${Number(plan.externalUnits) || 0} total</dd></div>` : ""}
+          ${intent.mode === "send" ? `<div><dt>Daily capacity</dt><dd>${Number(plan.externalUnits) || 0} counted. Verified EIC asset holders are exempt.</dd></div>` : ""}
           <div><dt>Attachments</dt><dd>${intent.attachments.length ? intent.attachments.map((a) =>
             `${esc(a.name)} (${bytes(a.size)})`).join("<br>") : "None"}</dd></div>
           ${intent.unopened ? `<div class="warn"><dt>Not opened by you</dt><dd>${intent.unopened}</dd></div>` : ""}
@@ -1412,7 +1412,7 @@
   }
 
   async function checkPreparation(inputs) {
-    const eligibility = await api("check_recipients", { recipients: inputs.recipients });
+    const eligibility = await api("check_recipients", { recipients: inputs.recipients, requireSameAddress:true });
     const blocked = eligibility.excluded || [];
     const ids = new Set(blocked.map((row) => String(row.crd)));
     const eligible = inputs.recipients.filter((row) => !ids.has(String(row.contactId || row.crd || "")));
@@ -2012,7 +2012,7 @@
     try {
       const data = await api("daily_caps", null, "GET");
       document.getElementById("emailBody").innerHTML = `<div class="email-health admin-limits">
-        <p class="email-next">Default limits · ${data.defaultLimit} external recipients per day · ${data.defaultIntervalSeconds} seconds between sends</p>
+        <p class="email-next">Default limits · ${data.defaultLimit} external recipients per day (verified EIC asset holders exempt) · ${data.defaultIntervalSeconds} seconds between sends</p>
         <p class="email-fine">Limits reset at midnight Eastern. Pacing applies across batches and individual sends. Review and suppression rules still apply.</p>
         ${data.reps.length ? data.reps.map((rep) => `<section class="email-health-rep" data-cap-user="${esc(rep.userId)}">
           <h3>${esc(rep.mailbox || rep.userId)}</h3>
@@ -4498,9 +4498,14 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     // Existing saved queues can predate the UI-level review guard. Refuse those
     // snapshots here; the server independently resolves every remaining CRD.
     const selectionSummary = selected && selected.eligibilitySummary;
+    const reasons = {identity:"Verify the advisor identity and primary email.",
+      email:"Missing email address.", stale:"Reopen the list to refresh contact details.",
+      "email-changed":"Email changed. Verify the primary address before sending."};
     savedListExclusions = [...(selectionSummary?.excludedContacts || []),
       ...(selected || []).filter((r) => r && r.unconfirmed).map((row) =>
-        ({ crd: row.contactId || row.crd, name: row.name, email: row.email, reasonCode: "identity" }))];
+        ({ crd: row.contactId || row.crd, name: row.name, email: row.email, reasonCode: "identity" }))]
+      .map(row => ({...row, reason:row.reason || (!row.email && row.reasonCode === "identity"
+        ? reasons.email : reasons[row.reasonCode])}));
     recipients = (selected || []).filter((r) => r && !r.unconfirmed).map((r) => ({ contactId: r.contactId || r.crd || "", name: r.name || "",
       email: r.email || "", firm: r.firm || r.companyName || "", firstName: r.firstName || "", lastName: r.lastName || "",
       unconfirmed: !!r.unconfirmed,

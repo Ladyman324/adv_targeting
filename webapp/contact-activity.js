@@ -108,6 +108,21 @@
     return data;
   }
 
+  let materialRequest;
+  function materialTag(name) {
+    const title = name.toUpperCase().replace(/\bEIC\b/g,"").replace(/ALL[- ]CAP VALUE/g,"ACV")
+      .replace(/LARGE[- ]CAP VALUE/g,"LCV").replace(/MID[- ]CAP VALUE/g,"MCV")
+      .replace(/\bAND\b/g,"&");
+    const words = title.match(/[A-Z0-9]+|&/g) || [];
+    const strategy = ["ACV","LCV","MCV","EICIX","ETF"].includes(words[0]) ? words.shift() : "";
+    const short = words.length === 1 ? words[0] : words.map(w => w[0]).join("");
+    return [strategy,short].filter(Boolean).join("-").slice(0,20);
+  }
+  function localDay(offset = 0) {
+    const date = new Date();
+    date.setDate(date.getDate() + offset);
+    return new Date(date.getTime() - date.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  }
   function loadStaff() {
     if (!staff) staff = request("/api/log?staff=1").then(data => {
       if (!Array.isArray(data.people)) staff = null;
@@ -215,7 +230,7 @@
         const result = callOutcome(label);
         type = result ? "Call · " + result : "Call";
       }
-      const tags = [...(row.products || []), row.legacyTag, row.phoneReview && "Number reported: " + row.phoneReview].filter(Boolean);
+      const tags = [...(row.products || []), ...(row.materials || []), row.legacyTag, row.phoneReview && "Number reported: " + row.phoneReview].filter(Boolean);
       const rawNote = row.source === "ACT!" ? plainText(row.note) : String(row.note || "");
       const subject = (row.source === "ACT!" ? plainText(row.subject) : String(row.subject || ""))
         || (captured ? rawNote : "");
@@ -473,7 +488,7 @@
         const shared = state?.mode === "form" && !dial ? state : null;
         state = { id: crypto.randomUUID(), kind, mode: !connected && (dial || (field && kind === "call")) ? "prompt" : "form",
           result: connected ? "connected" : "", products: shared?.products || new Set(), attendees: shared?.attendees || new Map(),
-          note: shared?.note || "", dialedAt: dial?.at,
+          materials:shared?.materials || new Set(), day:shared?.day || "", note: shared?.note || "", dialedAt: dial?.at,
           phone: dial?.phone || config.phone || "", source: dial ? "dialer_prompt" : "manual",
           omittedDefaults: shared?.omittedDefaults || new Set(), more: false };
         if (kind === "meeting") state.phone = "";
@@ -600,6 +615,15 @@
           }).join("")}
           </div>
         </div>
+        <div class="ca-inline"><span class="ca-label">Materials</span>
+          <div class="ca-materials">
+            ${[...state.materials].map(tag => `<button type="button" data-remove-material="${escape(tag)}">${escape(tag)} &times;</button>`).join("")}
+            <select data-ca-material aria-label="Add material"><option value="">+ Add material</option></select>
+          </div>
+        </div>
+        ${config.saveConnected ? "" : `<label class="ca-inline"><span class="ca-label">Date</span>
+          <input type="date" data-ca-day value="${state.day || localDay()}" max="${localDay()}"
+            ${state.kind === "meeting" ? 'min="' + localDay(-14) + '"' : ""}></label>`}
         <div class="ca-inline"><span class="ca-label">Attendees</span>
           <div class="ca-attendees">
             <span data-ca-defaults>${defaultAttendees()}</span>
@@ -614,6 +638,32 @@
         ${sheet ? `</div><p class="ca-dictate-hint" id="${formId}-dictate">To dictate, tap the note and use the microphone on your keyboard.</p></div>` : ""}
       </form>`;
       showSheet();
+      const pickerEl = region.querySelector("[data-ca-material]");
+      if (pickerEl) {
+        pickerEl.disabled = saving || state.materials.size >= 12;
+        materialRequest ||= request("/api/log?discussionMaterials=1");
+        materialRequest.then(({names}) => {
+          if (!pickerEl.isConnected || !state) return;
+          const used = new Set();
+          for (const name of names) {
+            const base = materialTag(name);
+            if (!base) continue;
+            let tag = base, i = 1;
+            while (used.has(tag)) tag = base.slice(0,15) + "-" + ++i;
+            used.add(tag);
+            if (!state.materials.has(tag)) pickerEl.add(new Option(tag + " - " + name, tag));
+          }
+          if (!used.size) pickerEl.options[0].text = "No materials available";
+        }).catch(() => { materialRequest = null; pickerEl.options[0].text = "Materials unavailable"; });
+        pickerEl.onchange = () => {
+          if (pickerEl.value) state.materials.add(pickerEl.value);
+          renderForm();
+        };
+        for (const button of region.querySelectorAll("[data-remove-material]"))
+          button.onclick = () => { state.materials.delete(button.dataset.removeMaterial); renderForm(); };
+      }
+      const day = region.querySelector("[data-ca-day]");
+      if (day) day.onchange = () => { state.day = day.value; };
       if (sheet && state.note) sizeNote(region.querySelector("[data-ca-note]"));
     }
 
@@ -848,9 +898,11 @@
     function summary() {
       if (!data && !savedPreview) return;
       const rows = data?.rows || [];
-      last.textContent = savedPreview ? "Last touch just now" : data.last
-        ? "Last touch " + ago(data.lastDay ? data.lastDay + "T00:00:00" : data.last) : "";
-      const visible = savedPreview ? [savedPreview, ...rows.filter(row => row.id !== savedPreview.id)] : rows;
+      const visible = savedPreview ? [savedPreview, ...rows.filter(row => row.id !== savedPreview.id)]
+        .sort((a,b) => Date.parse(b.at) - Date.parse(a.at)) : rows;
+      const latest = savedPreview ? visible[0] : {at:data.last, occurredOn:data.lastDay};
+      last.textContent = latest?.at ? "Last touch " +
+        ago(latest.occurredOn ? latest.occurredOn + "T00:00:00" : latest.at) : "";
       if (inline) {
         if (!field && !config.historyOnly) {
           const interaction=visible.find(row=>!row.automated && (
@@ -923,7 +975,7 @@
       try {
         if (config.saveConnected) {
           await config.saveConnected({
-            id:chosen.id, note:chosen.note, products:[...chosen.products],
+            id:chosen.id, note:[chosen.note, chosen.materials.size ? "Materials discussed: " + [...chosen.materials].join(", ") : ""].filter(Boolean).join("\n"), products:[...chosen.products],
             attendees:[
               ...(!chosen.omittedDefaults.has("contact") ? [card.name] : []),
               ...(!chosen.omittedDefaults.has("self") ? [selfName()] : []),
@@ -937,7 +989,9 @@
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ op: "contact_activity", id: chosen.id, crd, name: card.name,
             email: card.email, activityType: chosen.kind, result: chosen.result,
-            phone: chosen.phone,
+            phone: chosen.phone, materials:[...chosen.materials],
+            ...(chosen.day && chosen.day !== localDay() ? {occurredOn:chosen.day,
+              timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone} : {}),
             products: [...chosen.products], attendees: [...chosen.attendees.values()], note: chosen.note,
             ...(sheet && chosen.omittedDefaults.size ? { omitDefaultAttendees:[...chosen.omittedDefaults] } : {}),
             source: chosen.source, reviewOwner, confirmedDoNotCall }),
@@ -973,7 +1027,7 @@
           if (historyQuery && searchHistory) searchHistory.value = historyQuery = "";
           if (inline) historyExpanded = false;
           const name = chosen.omittedDefaults.has("contact") ? "" : shortName(card.name, config.usedName);
-          savedPreview = { id:"activity:" + activity.id, kind:chosen.kind, at:activity.at, by:selfName(),
+          savedPreview = { id:"activity:" + activity.id, kind:chosen.kind, at:activity.at, occurredOn:activity.occurredOn, materials:[...chosen.materials], by:selfName(),
             label:chosen.kind === "call" ? results[chosen.result] : "Meeting", note:chosen.note,
             products:discussionProducts.filter(([code]) => chosen.products.has(code)).map(([code]) => code), attendees, contactLabel:name, source:"Map", status:activity.syncStatus };
           const logged = chosen.kind === "call" ? "Call logged" : "Meeting logged";

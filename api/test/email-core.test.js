@@ -138,3 +138,10 @@ test("the sender's own name and title merge from the signature profile", () => {
   assert.deepEqual(core.renderTemplate("{{sender_name}}", recipient).missing,
     ["sender_name"]);
 });
+
+test("hard bounce pause requires over 15 percent and a sufficient sample", () => {
+  const {campaignHealth} = require("../shared/email-core");
+  assert.equal(campaignHealth(100,15).pause,false);
+  assert.equal(campaignHealth(100,16).pause,true);
+  assert.equal(campaignHealth(20,6).pause,false);
+});

@@ -225,3 +225,23 @@ test("Settings returns configured colleagues to a signed-in user without loading
     else process.env.EMAIL_INTERNAL_RECIPIENTS = saved;
   }
 });
+
+test("only a verified asset holder with the matching address is exempt from daily capacity", async t => {
+  const hash = email => require("node:crypto").createHash("sha256").update(email).digest("hex");
+  t.mock.method(require("../shared/act-directory"), "assetAddresses", () =>
+    ({"111":hash("client@ubs.com"), "222":hash("partner@ubs.com")}));
+  const messages = [
+    {id:"1", contactId:"111", recipientEmail:"Client@ubs.com", teammateCc:["partner@ubs.com"],teammateCcCrds:["222"]},
+    {id:"2", contactId:"111", recipientEmail:"other@ubs.com"},
+    {id:"3", contactId:"333", recipientEmail:"client@ubs.com"},
+  ];
+  const {deliveryPlan} = await service.capacityPlan({id:"u1"}, {batchId:"b1"}, {
+    store:{getBatch:async()=>({id:"b1",status:"editing"}), listMessages:async()=>messages},
+    core:{config:()=>({calendarCapacityEnabled:true,dailyExternalLimit:25,cancellationSeconds:20,
+      mailboxIntervalSeconds:10,internalDomains:new Set(["eicatlanta.com"])})},
+    limitGuard:{capacitySnapshot:async()=>({days:[]}),previewPlan:capacity.previewPlan},
+  });
+  assert.equal(deliveryPlan.recipientCount,3);
+  assert.equal(deliveryPlan.externalUnits,2);
+  assert.equal(deliveryPlan.assignments.find(row=>row.key==="1").units,0);
+});
