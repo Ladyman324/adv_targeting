@@ -129,6 +129,13 @@ async function getOptional(client, partition, row) {
 
 async function save(who, body, deps = { store, act }) {
   const activity = validate(who, body);
+  if (body.remindAt) {
+    const due = new Date(body.remindAt);
+    if (!Number.isFinite(due.getTime()) || due.getTime() > Date.now()+367*86400000 ||
+        due.getTime() < Date.now()-86400000 || activity.result === "do-not-call")
+      throw error("Choose a valid follow-up date within the next year.");
+    activity.remindAt = due.toISOString();
+  }
   const client = await deps.store.contactActivityTable();
   const record = { partitionKey: who.id, rowKey: "activity-" + activity.id,
     data: JSON.stringify(activity), by: who.name, loggedAt: new Date().toISOString(), syncStatus: "pending", syncDue: new Date().toISOString() };
@@ -144,6 +151,9 @@ async function save(who, body, deps = { store, act }) {
       reviewNumber: activity.phone, reviewName: a.name,
     } : {}),
   }));
+  if (activity.remindAt) refs.push({partitionKey:who.id, rowKey:"reminder-"+activity.id,
+    dueAt:activity.remindAt, advisorKey:activity.key, advisorName:text(body.name || activity.key),
+    activityKind:activity.kind, summary:activity.note?.slice(0,200) || ""});
   try {
     await client.submitTransaction([["create", record], ...refs.map(row => ["create", row])]);
   } catch (e) {

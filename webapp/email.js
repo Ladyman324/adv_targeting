@@ -700,7 +700,7 @@
   function hasUnfinishedEdits(){
     const back=document.getElementById("emailComposerBack");
     return !!back && !back.hidden && (templateBusy || (editing && back.querySelector("#tplSave") && templateFingerprint(collectTemplate()) !== templateBaseline) || saving || preparationWriting || commonDirty() ||
-      (dirty && !!back.querySelector("#emailOneBody")) || !!back.querySelector(".mail-compose[data-edited]"));
+      (dirty && !!back.querySelector("#emailOneBody")) || !!back.querySelector(".mail-compose[data-edited],.bounce-review [data-edited]"));
   }
 
   function shell() {
@@ -1404,6 +1404,7 @@
     const checked = (selector) => [...document.querySelectorAll(selector)].map((box) => box.value);
     return { fieldValues:Object.fromEntries([...document.querySelectorAll("[data-field]")].map(n=>[n.dataset.field,n.value])),
       shared:document.getElementById("sharedSubject") ? {subject:document.getElementById("sharedSubject").patternValue(),bodyText:value("sharedBody"),bodyRichHtml:richValue("sharedBody")} : undefined,
+      excludeCopies:[...(sourceList?.excludedIds || []),...recipients.filter(r=>excluded.has(String(r.email||"").toLowerCase())).map(r=>r.contactId)],
       recipients: keptRecipients(), sourceListId: sourceList?.id || "", sourceListName: sourceList?.name || "",
       sourceListSize: sourceList?.size || 0,
       templateId: value("emailTemplate"), attachmentIds: checked("#emailDocs input:checked"),
@@ -1574,7 +1575,10 @@
       const waiting=new Set(held.map(r=>r.email.toLowerCase()));
       const pending=review.eligible.filter(r=>waiting.has(r.email.toLowerCase()));
       const minimum=newerOnly ? review.preview?.newestPeriods : {};
-      detail = await api("create_batch", { ...inputs, recipients: ready, held:pending, minimum, waitForCurrent:newerOnly, expectedMaterialSignatures });
+      const sending=new Set(ready.map(r=>String(r.contactId || r.crd)));
+      const excludeCopies=[...(inputs.excludeCopies||[]),
+        ...[...inputs.recipients,...savedListExclusions].map(r=>String(r.contactId||r.crd||"")).filter(id=>id&&!sending.has(id))];
+      detail = await api("create_batch", { ...inputs, excludeCopies, recipients: ready, held:pending, minimum, waitForCurrent:newerOnly, expectedMaterialSignatures });
       sendTiming = "now"; scheduleDate = ""; scheduleTime = "07:30"; continuationTime = "07:30";
       deliveryPlan = null; deliveryPlanKey = ""; deliveryPlanError = "";
       fieldReviewId="";
@@ -1994,6 +1998,61 @@
 
       <div class="email-done-actions">
         <button type="button" class="ask-btn" data-email="docs-back">Back</button></div></div>`;
+  }
+
+  async function openBounceReport(request){
+    const {rows}=await api("bounce_report",null,"GET");
+    if(request!==viewRequest)return;
+    document.getElementById("emailTitle").textContent="Bounce review";
+    const host=document.getElementById("emailBody");
+    host.innerHTML=`<div class="bounce-review"><div><input type="search" placeholder="Search address, sender or code" aria-label="Search bounces">
+      <select aria-label="Review status"><option>Unresolved</option><option>Reviewed</option><option>All</option></select>
+      <button class="ask-btn ghost" data-email="docs-back">Back</button></div>
+      <p class="email-fine">Last 90 days · Reviewing a report does not change suppression or ACT! mail codes.</p>
+      <p role="status"></p><section></section></div>`;
+    const filter=host.querySelector("select"), search=host.querySelector("input"), section=host.querySelector("section");
+    rows.forEach((r,i)=>{
+      const el=document.createElement("details");
+      el.innerHTML=`<summary><strong>${esc(r.address)}</strong> ${esc(r.kind)} ${esc(r.code||"")} · ${esc(new Date(r.at).toLocaleDateString())} <b>${esc(r.status)}</b></summary>
+        <p>Sender · ${esc(r.sender)}</p>
+        ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in ACT! ↗</a>`:r.contactKey?'<button type="button" data-contact-review>View linked contact</button>':""}
+        <textarea rows="2" maxlength="500" aria-label="Review note" placeholder="Review note">${esc(r.note)}</textarea>
+        <select aria-label="Status for ${esc(r.address)}"><option>Open</option><option>Reviewing</option><option>Reviewed</option></select>
+        <button class="ask-btn">Save review</button><small role="status"></small>`;
+      const state=el.querySelector("select"), save=el.querySelector(".ask-btn"), status=el.querySelector("small");
+      const audit=()=>{status.textContent=r.by?r.by+" · "+new Date(r.when).toLocaleString():"";};
+      state.value=r.status;audit();
+      const noteBox=el.querySelector("textarea");
+      const mark=()=>el.toggleAttribute("data-edited",state.value!==r.status || noteBox.value!==r.note);
+      state.onchange=noteBox.oninput=mark;
+      const contact=el.querySelector("[data-contact-review]");
+      if(contact)contact.onclick=async()=>{
+        if(host.querySelector("[data-edited]")){status.textContent="Save your review before opening a contact.";return;}
+        try{await global.openReminderContact({crd:r.contactKey,advisorName:r.address});document.getElementById("emailComposerBack").hidden=true;}
+        catch{status.textContent="Search ACT! for "+r.address;}
+      };
+      save.onclick=async()=>{
+        save.disabled=state.disabled=noteBox.disabled=true;
+        const note=noteBox.value, next=state.value;
+        try{
+          const result=await api("bounce_review",{id:r.id,user:r.user,etag:r.etag,status:next,note});
+          Object.assign(r,result,{status:next,note});mark();audit();el.querySelector("b").textContent=next;
+          el.open=false;draw();
+        }catch(e){status.textContent=e.message;}
+        finally{save.disabled=state.disabled=noteBox.disabled=false;}
+      };
+      section.append(el);
+    });
+    function draw(){
+      let count=0;
+      rows.forEach((r,i)=>{
+        const show=(filter.value==="All"||(filter.value==="Reviewed")===(r.status==="Reviewed")) &&
+          [r.address,r.sender,r.code,r.kind].join(" ").toLowerCase().includes(search.value.toLowerCase().trim());
+        section.children[i].hidden=!show;if(show)count++;
+      });
+      host.querySelector('[role="status"]').textContent=count+" of "+rows.length+" delivery reports";
+    }
+    filter.onchange=search.oninput=draw;draw();
   }
 
   async function openHealth() {
@@ -3761,6 +3820,25 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     tools.innerHTML=`<input type="search" placeholder="Find a teammate" aria-label="Find a teammate" ${options.size<=5?"hidden":""}>
       <span role="status"></span><button type="button">Add all (${options.size})</button>`;
     const filter=tools.firstElementChild, all=tools.lastElementChild;
+    if (/^\d{3,12}$/.test(m.contactId) && !b.parentBatchId) {
+      const defaults=document.createElement("div");
+      defaults.className="mate-defaults";
+      defaults.innerHTML='<button type="button">Remember these Ccs</button><button type="button">Clear default</button><small role="status"></small>';
+      tools.after(defaults);
+      for (const btn of defaults.querySelectorAll("button")) btn.onclick=async()=>{
+        if (busy || saving) return;
+        const teammates=btn===defaults.firstElementChild?[...selected]:[];
+        const status=defaults.querySelector("small");
+        if (!teammates.length && btn===defaults.firstElementChild) {status.textContent="Choose teammates first.";return;}
+        if (!confirm(teammates.length?"Copy these teammates on your future new batches to "+m.recipientName+" when eligible? Their separate messages will be removed.":"Clear your default copies for this advisor? This batch stays unchanged.")) return;
+        for (const el of defaults.querySelectorAll("button")) el.disabled=true;
+        try {
+          const result=await api("update_message_cc",{batchId:b.id,messageId:m.id,teammates,saveDefault:true});
+          status.textContent=result.saved?"Saved for future new batches.":"Default cleared.";
+        } catch(err){status.textContent=err.message;}
+        finally{for (const el of defaults.querySelectorAll("button")) el.disabled=false;}
+      };
+    }
     list.insertAdjacentHTML("afterend",'<div class="email-fine" hidden>No matching teammates</div>');
     let busy=false;
     const paint=()=>{
@@ -5466,6 +5544,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     // batch behind them, so falling through to setupView() would show a
     // recipient list that does not exist -- go back where we came from instead.
     if (action === "docs-back" && !detail) {
+      if (document.querySelector(".bounce-review [data-edited]") && !confirm("Discard unsaved review changes?")) return;
       closeMaterialPreview(false);
       shell().hidden = true;
       if (adminReturn) { const back = adminReturn; adminReturn = null; back(); }
@@ -6216,6 +6295,7 @@ They stay on your call list and keep their history — this only takes them out 
         return;
       }
       detail = null; cursor = 0;
+      if (which === "bounces") return await openBounceReport(request);
       if (which === "health") return openHealth();
       if (which === "caps") return openDailyCaps();
       return which === "templates" ? templatesView() : docsView();
@@ -6445,9 +6525,9 @@ They stay on your call list and keep their history — this only takes them out 
         ${rows.map(x=>`<article data-id="${esc(x.id)}"><small class="${x.group}">${esc(x.reasonLabel||x.group)}</small>
           <strong>${esc(x.batchName||x.name||x.advisorName||x.advisorEmail||x.mailbox||x.label||"Review activity")}</strong>
           ${x.detail?`<p>${esc(x.detail)}</p>`:""}${x.dueAt?`<p>Due ${esc(new Date(x.dueAt).toLocaleDateString())}</p>`:""}
-          <div>${filter==="Later"?'<button data-inbox="restore">Restore</button>':`
-            <button data-inbox="review">${x.reason==="mailbox_reconnect"?"Reconnect Microsoft 365":x.reason==="mailbox_sync_failed"?"Check status":x.reason==="batch_delivery_warning"?"Review paused batch":x.group==="Ready"?"Prepare remaining":x.group==="Due"?"Review non-responders":"Review"}</button>
-            ${x.reason==="batch_delivery_warning"?"":'<button data-inbox="later">Tomorrow</button>'}${x.group==="Attention"?"":'<button data-inbox="dismiss">Dismiss</button>'}`}</div></article>`).join("")}</main>
+          <div>${filter==="Later"?(x.kind==="reminder" && Date.parse(x.dueAt)>Date.now()?'<button data-inbox="dismiss">Mark complete</button>':'<button data-inbox="restore">Restore</button>'):`
+            <button data-inbox="review">${x.kind==="reminder"?"Open advisor":x.reason==="mailbox_reconnect"?"Reconnect Microsoft 365":x.reason==="mailbox_sync_failed"?"Check status":x.reason==="batch_delivery_warning"?"Review paused batch":x.group==="Ready"?"Prepare remaining":x.group==="Due"?"Review non-responders":"Review"}</button>
+            ${x.reason==="batch_delivery_warning"?"":'<button data-inbox="later">Tomorrow</button>'}${x.group==="Attention"?"":x.kind==="reminder"?'<button data-inbox="dismiss">Mark complete</button>':'<button data-inbox="dismiss">Dismiss</button>'}`}</div></article>`).join("")}</main>
         <footer><button data-inbox="legacy">All work items</button><button data-inbox="refresh">Refresh</button></footer><p role="status"></p>`;
       panel.querySelector("main").scrollTop=top;
       if(failed)panel.querySelector('[role="status"]').textContent="Showing the last available items. Check your connection and refresh.";
@@ -6463,7 +6543,7 @@ They stay on your call list and keep their history — this only takes them out 
       if(existing)existing.textContent="Checking notifications…";
       try{
         const data=await api("notifications",null,"GET");
-        items=data.items.sort((a,b)=>groups.indexOf(a.group)-groups.indexOf(b.group));
+        items=data.items.sort((a,b)=>groups.indexOf(a.group)-groups.indexOf(b.group) || String(a.dueAt||"").localeCompare(String(b.dueAt||"")));
         failed=false;
       }catch{failed=true;}
       finally{busy=false;count();if(panel.open)render();}
@@ -6473,7 +6553,7 @@ They stay on your call list and keep their history — this only takes them out 
       try{if(localStorage.getItem(key))return;localStorage.setItem(key,"1");}catch{return;}
       const n=document.createElement("aside");
       n.className="mail-brief";n.setAttribute("role","status");
-      n.innerHTML=`<strong>${tasks.some(x=>x.reason==="batch_delivery_warning")?"Email sending paused":tasks.length===1?esc(tasks[0].reasonLabel):tasks.length+" email updates"}</strong><button>Review</button><button aria-label="Close">×</button>`;
+      n.innerHTML=`<strong>${tasks.some(x=>x.reason==="batch_delivery_warning")?"Email sending paused":tasks.length===1?esc(tasks[0].reasonLabel):tasks.length+" updates"}</strong><button>Review</button><button aria-label="Close">×</button>`;
       n.querySelector("button").onclick=show;n.lastChild.onclick=()=>n.remove();
       document.body.append(n);setTimeout(()=>n.remove(),15000);
     }
@@ -6502,6 +6582,11 @@ They stay on your call list and keep their history — this only takes them out 
         if(!failed)info.textContent=items.some(item=>item.id===x.id)?"Reply tracking still needs attention. Check your Microsoft connection in Settings → Email.":"This mailbox alert has cleared.";
         return;
       }
+      if(action==="review"&&x?.kind==="reminder"){
+        try{panel.close();await global.openReminderContact(x);}
+        catch {show();panel.querySelector('[role="status"]').textContent="Unable to open this contact. Search for them by name.";}
+        return;
+      }
       if(action==="legacy" || (action==="review"&&!x?.batchId)){
         panel.close();legacy=true;try{bell.click();}finally{legacy=false;}return;
       }
@@ -6527,6 +6612,7 @@ They stay on your call list and keep their history — this only takes them out 
       finally{busy=false;}
     };
     refreshBatchAlerts=()=>refresh();
+    global.addEventListener("reminders-changed",()=>busy?setTimeout(()=>refresh(),1000):refresh());
     global.addEventListener("online",()=>refresh());
     setTimeout(()=>refresh(true),2200);
     setInterval(()=>{if(!document.hidden&&!panel.open)refresh(true);},300000);

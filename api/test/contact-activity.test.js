@@ -380,3 +380,15 @@ test("materials are optional, distinct from products and restricted to compact l
   assert.deepEqual(entry.products,["ACV","EICIX"]);
   assert.throws(() => validate(user,draft({materials:["<script>"]})),/material tags/);
 });
+
+test("one optional follow-up in the same transaction survives a retried meeting", async()=>{
+  const table=fakeTable(),deps={store:{contactActivityTable:async()=>table}};
+  const body=draft({remindAt:new Date().toISOString()});
+  await save(user,body,deps);
+  await save(user,body,deps);
+  const tasks=[...table.data.values()].filter(row=>row.rowKey.startsWith("reminder-"));
+  assert.equal(tasks.length,1);
+  assert.equal(tasks[0].advisorKey,body.crd);
+  assert.equal(tasks[0].partitionKey,user.id);
+  await assert.rejects(save(user,draft({remindAt:"invalid"}),deps),/follow-up/);
+});

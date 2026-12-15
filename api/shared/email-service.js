@@ -1182,19 +1182,6 @@ async function createBatch(who, input, continuation, intent) {
    * has to be gone before any of that is counted. Doing it afterwards would
    * have the batch claim more recipients than it has messages.
    */
-  /* No teammate is copied at BATCH creation any more.
-   *
-   * There used to be a batch-level "copy the advisor's teammates" checkbox that
-   * pre-populated every message with every teammate. It was the wrong shape --
-   * all recipients, all teammates, decided before the rep had seen any of the
-   * individual emails -- and it has been replaced by a per-message picker in
-   * Step 2 (updateMessageCc).
-   *
-   * The map stays empty here, and dropCopiedRecipients() below still runs
-   * against it: a rep who later copies somebody who IS in this batch has them
-   * removed from the direct list at that moment instead, which is the same
-   * guarantee made at the point the decision is actually taken.
-   */
   const routedMaterials = new Map();
   for (const recipient of notBlocked) {
     if (!materialFamilyIds.length) { routedMaterials.set(recipient.email, { channel: "", documents: [] }); continue; }
@@ -1213,8 +1200,9 @@ async function createBatch(who, input, continuation, intent) {
           "material_review_changed");
     }
   }
-  const teamCc = new Map();
-  const { kept, removed: copiedInstead } = dropCopiedRecipients(notBlocked, teamCc);
+  const {teamCc,ids:copyIds,kept,removed:copiedInstead} =
+    await rememberedCopies(who,notBlocked,[...(input.held || []),
+      ...(Array.isArray(input.excludeCopies)?input.excludeCopies:[]).map(crd=>({crd}))],selfTest || !!continuation);
   if (!kept.length) throw httpError(400, dropped.length
     ? "Every recipient selected has asked not to receive email from us."
     : "Select at least one recipient.");
@@ -1260,12 +1248,12 @@ async function createBatch(who, input, continuation, intent) {
     suppressedCount: dropped.length,
     // Named, with the reason. "3 removed" teaches a rep nothing; "two asked to
     // unsubscribe, one is bouncing" tells them whether to chase it.
-    copiedInsteadNote: copiedInstead.length
+    copiedInsteadNote: (copyIds.size ? "Saved Cc preferences applied to "+copyIds.size+" messages. Review copies before approval. " : "") + (copiedInstead.length
       ? `${copiedInstead.length} recipient${copiedInstead.length === 1 ? " is" : "s are"} `
         + `copied on a teammate's message instead of receiving their own: `
         + `${copiedInstead.slice(0, 6).map((r) => r.name || r.email).join("; ")}`
         + `${copiedInstead.length > 6 ? `; and ${copiedInstead.length - 6} more` : ""}.`
-      : "",
+      : ""),
     suppressedNote: dropped.length
       ? `${dropped.length} recipient${dropped.length === 1 ? " was" : "s were"} removed: `
         + `${dropped.slice(0, 4).map((r) => `${r.name || r.email} (${blocked.get(r.email)})`).join("; ")}`
@@ -1314,7 +1302,7 @@ async function createBatch(who, input, continuation, intent) {
       // rep three screens into a batch should not need it reloaded to pick a
       // teammate. Suppression is re-checked on every actual copy.
       teammatesAvailableJson: JSON.stringify((r.teammatesFull || []).slice(0, 25)),
-      teammateCcCrdsJson: "[]",
+      teammateCcCrdsJson: JSON.stringify(copyIds.get(r.contactId) || []),
       subject: subject.rendered, ...core.renderBody(template.bodyText, template.bodyRichHtml, r, profile, template.images || []),
       inlineImages: [...(template.images || []), ...signature.images],
       // Per-recipient: the footer's preference link is signed for THIS address.
@@ -1484,6 +1472,37 @@ async function updateMessage(who, input) {
  * instruction, and the message it removes is named in the response so the
  * screen can say what happened rather than a number quietly changing.
  */
+async function rememberedCopies(who, recipients, held, skip) {
+  const teamCc=new Map(), ids=new Map(), prefs=new Map();
+  const result={teamCc,ids,kept:recipients,removed:[]};
+  if (skip || !recipients.some(r=>r.teammatesFull?.length)) return result;
+  const db=await store.table("campaigns");
+  const {odata}=require("@azure/data-tables");
+  const partition="copy-"+who.id;
+  for await (const pref of db.listEntities({queryOptions:{filter:odata`PartitionKey eq ${partition}`}})){
+    if(pref.people) prefs.set(pref.rowKey,JSON.parse(pref.people));
+  }
+  const excluded=new Set(held.map(r=>String(r.email||"").trim().toLowerCase()));
+  const heldIds=new Set(held.map(r=>String(r.contactId||r.crd||"")));
+  const copied=new Set(), primaries=new Set();
+  for(const r of recipients){
+    if(!prefs.has(r.contactId) || copied.has(r.email)) continue;
+    const requested=prefs.get(r.contactId);
+    const current=r.teammatesFull.filter(m=>requested.some(item=>item.crd===m.crd && item.email===m.email)
+      && !excluded.has(m.email) && !heldIds.has(m.crd) && !primaries.has(m.email) && !copied.has(m.email)
+      && m.email!==r.email && m.email.split("@")[1]===r.email.split("@")[1]).slice(0,MAX_TEAMMATE_CC);
+    if(!current.length)continue;
+    const blocked=await suppress.blockedAmong(current.map(m=>({contactId:m.crd,email:m.email})));
+    const approved=current.filter(m=>!blocked.has(m.email));
+    if(!approved.length)continue;
+    primaries.add(r.email);
+    teamCc.set(r.contactId,approved.map(m=>m.email));
+    ids.set(r.contactId,approved.map(m=>m.crd));
+    for(const mate of approved)copied.add(mate.email);
+  }
+  return {...result,kept:recipients.filter(r=>!copied.has(r.email)),removed:recipients.filter(r=>copied.has(r.email))};
+}
+
 async function updateMessageCc(who, input) {
   const batch = await store.getBatch(who.id, input.batchId);
   const message = batch && await store.getMessage(who.id, batch.id, input.messageId);
@@ -1512,6 +1531,16 @@ async function updateMessageCc(who, input) {
     ? await suppress.blockedAmong(approved.map((mate) => ({ email: mate.email, contactId: mate.crd }))) : new Map();
   const selected = approved.filter((mate) => !blocked.has(mate.email));
   const cc = selected.map((mate) => mate.email);
+  if (input.saveDefault === true) {
+    if (!message.contactId || !/^\d{3,12}$/.test(message.contactId) || selected.length!==wanted.length)
+      throw httpError(409,"Recheck the selected teammates before saving a default.");
+    if (selected.some(m=>m.email.split("@")[1]!==message.recipientEmail.split("@")[1]))
+      throw httpError(409,"Only teammates at the same email domain can be copied automatically.");
+    if (cc.some(a=>!message.teammateCc.includes(a))) throw httpError(409,"Finish saving your selections first.");
+    await (await store.table("campaigns")).upsertEntity({partitionKey:"copy-"+who.id,rowKey:message.contactId,
+      people:JSON.stringify(selected.map(({crd,email})=>({crd,email})))}, "Replace");
+    return {saved:cc.length};
+  }
 
   await store.patchMessage(who.id, batch.id, message.id,
     { teammateCcJson: JSON.stringify(cc),
@@ -2158,7 +2187,7 @@ async function control(who, input) {
 const attachmentLimit = () => core.config().maxAttachmentBytes;
 
 module.exports = {
-  checkRecipients, previewMaterials,
+  checkRecipients, previewMaterials, rememberedCopies,
   listBatchSummaries,
   senderHealth, catalog, capacityPlan, createTemplateTest, createBatch, updateCommon, updateMessage, updateMessageCc,
   validateBatch, removeRecipient,

@@ -116,3 +116,31 @@ test("the original id is found in any of the places servers put it", () => {
       "----- Original message -----", "Message-ID: <orig-123@eicatlanta.com>"].join("\n") } }), sent);
   assert.equal(r.act, true, "should match via the quoted original");
 });
+
+test("admin review updates only one delivery report and preserves suppression",async t=>{
+  const db=require("../shared/email-store");
+  let change;
+  t.mock.method(db,"table",async name=>{
+    assert.equal(name,"delivery");
+    return {updateEntity:(row,mode,opts)=>{change=row;assert.equal(mode,"Merge");assert.equal(opts.etag,"v1");return {etag:"v2"};}};
+  });
+  const input={id:"event1",user:"rep",status:"Reviewed",etag:"v1",note:"Resolved"};
+  const result=await bounce.review({name:"Admin"},input);
+  assert.equal(change.reviewBy,"Admin");
+  assert.equal(change.rowKey,"event1");
+  assert.equal(result.etag,"v2");
+  await assert.rejects(bounce.review({name:"Admin"},{...input,etag:"*"}));
+});
+
+test("admin report links verified ACT! UUIDs on the US host and leaves unknown addresses unlinked",async t=>{
+  const store=require("../shared/email-store"), directory=require("../shared/act-directory");
+  const id="11111111-2222-4333-8444-555555555555";
+  t.mock.method(directory,"bounceContact",address=>address==="known@example.test"?{id,crd:"111"}:null);
+  t.mock.method(store,"listConnections",async()=>[]);
+  t.mock.method(store,"table",async()=>({listEntities:()=>["known","unknown"].map(s=>({
+    partitionKey:"u",rowKey:s,address:s+"@example.test",atUtc:new Date(0).toISOString()
+  }))}));
+  const {rows}=await bounce.report();
+  assert.equal(rows[0].url,"https://appus.act.com/US/Contacts/ContactDetail.aspx?id="+id);
+  assert.equal(rows[1].url,undefined);
+});

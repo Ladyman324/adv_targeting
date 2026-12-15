@@ -218,6 +218,10 @@ module.exports = async function (context, req) {
       }
       // Sender health. Admin-only: it names every rep and how their sending is
       // going, which is a management view rather than a rep's own screen.
+      if (op === "bounce_report") {
+        if (!isAdmin(who)) throw service.httpError(403,"EmailAdministrator role is required.");
+        return ok(context,await require("../shared/email-bounce").report());
+      }
       if (op === "sender_health") {
         if (!isAdmin(who)) throw service.httpError(403, "EmailAdministrator role is required.");
         return ok(context, await service.senderHealth(Number(req.query.days) || 90));
@@ -376,6 +380,10 @@ module.exports = async function (context, req) {
     if (op === "capacity_plan") return ok(context, await service.capacityPlan(who, body));
     if (op === "check_recipients") return ok(context, await service.checkRecipients(who, body));
     if (op === "preview_materials") return ok(context, await service.previewMaterials(who, body));
+    if (op === "bounce_review") {
+      if (!isAdmin(who)) throw service.httpError(403,"EmailAdministrator role is required.");
+      return ok(context,await require("../shared/email-bounce").review(who,body));
+    }
     if (op === "notification_preference") return ok(context,await require("../shared/email-campaign").preference(who.id,body));
     if (op === "prepare_remaining") return ok(context,await require("../shared/email-campaign").resume(who,body));
     if (op === "test_template") {

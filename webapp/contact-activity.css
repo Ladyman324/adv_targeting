@@ -521,3 +521,26 @@ button.ca-sync-chip { cursor:pointer; }
 .ca-materials select,.ca-materials button,.ca-form input[data-ca-day] {color-scheme:dark;background:#152129;color:#dce8ee;border:1px solid #30434b;border-radius:8px;font:inherit;font-size:12px;min-height:32px;max-width:100%;min-width:0;padding:4px 8px}
 .ca-materials button {border-radius:16px;color:#76e5d1}
 @media(pointer:coarse){.ca-materials select,.ca-materials button,.ca-form input[data-ca-day]{min-height:44px;font-size:16px}}
+
+/* Shared team and building selection */
+dialog.outreach-picker{box-sizing:border-box;width:min(420px,96vw);max-height:88dvh;padding:16px;background:#151d25;color:#e6eff2;border:1px solid #35434c;border-radius:16px;font:14px system-ui}
+.outreach-picker::backdrop{background:#02080caa}
+.outreach-picker [hidden]{display:none!important}
+.outreach-picker header,.outreach-picker section>div:first-child,.roster-action-line,.roster-outreach{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.outreach-picker [data-actions],.outreach-picker section{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.outreach-picker :is(button,select,input:not([type=checkbox])),.roster-action-line button,.roster-outreach button{background:#1b2630;color:#5fd3c0;border:1px solid #304750;border-radius:9px;padding:8px 10px;font:inherit;min-height:42px;cursor:pointer}
+.outreach-picker :is(input:not([type=checkbox]),select){color:#eef6fc;font-size:16px;width:100%;box-sizing:border-box}
+.outreach-picker [data-people]{overflow:auto;max-height:35dvh;overscroll-behavior:contain}
+.outreach-picker label{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;border-bottom:1px solid #273640}
+.outreach-picker input[type=checkbox]{accent-color:#50d4bc;width:18px;height:18px}
+.outreach-picker [data-go]{background:#50d4bc;color:#0c151b;font-weight:600}
+.outreach-picker button:disabled,.roster-action-line button:disabled{opacity:.55}
+.roster-outreach{flex-wrap:wrap}
+.roster-outreach button{display:inline-flex;align-items:center;gap:5px;min-height:32px;white-space:nowrap;font-size:13px}
+.roster-outreach svg{width:14px;height:14px}
+@media(max-width:760px){dialog.outreach-picker{margin:auto auto 0;width:100%;max-width:none;border-radius:16px 16px 0 0;padding-bottom:calc(14px + env(safe-area-inset-bottom))}}
+
+.queue-reminder{display:flex;gap:8px;align-items:center;margin:6px 0;color:#a4b5bf;font-size:12px}
+.queue-reminder select,[data-ca-follow]{min-width:0;max-width:100%;border:1px solid #324552;border-radius:7px;padding:5px;background:#17222b;color:#e2ebf0;font:inherit}
+.ca-inline:has([data-ca-follow]){display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ca-inline [data-follow-day]{min-width:120px;max-width:147px}

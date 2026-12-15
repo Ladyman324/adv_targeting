@@ -417,6 +417,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  console.log("Advisor details, copy, queue, flags and activity selection verified");
  await page.locator("[data-open-team]").first().click();
  assert.equal(await page.locator(".rrow").count(),12);
+ await page.click(".roster-outreach [data-roster-action=email]");
+ const groupPicker=page.locator(".outreach-picker");
+ await groupPicker.locator("[type=search]").fill("tolman");
+ await groupPicker.locator("[data-people] input").first().uncheck();
+ await groupPicker.locator("[type=search]").fill("");
+ assert.equal(await groupPicker.locator("[data-people] input:checked").count(),11);
+ await page.keyboard.press("Escape");
+ await groupPicker.waitFor({state:"hidden"});
+ assert.equal(await page.locator(".rrow").count(),12);
  const checkProfileAction=async()=>{
    const button=page.locator(".desk-preview .roster-open");
    assert.equal(await button.innerText(),"Open advisor ›");
@@ -484,6 +493,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  assert.equal(buildingCheck.count,buildingCheck.expected);
  assert.equal(buildingCheck.unique,buildingCheck.expected);
  assert.equal(await page.locator(".rrow").count(),100);
+ await page.locator("[data-roster-add]").click();
+ assert.equal(await groupPicker.locator("[data-people] input:checked").count(),buildingCheck.expected);
+ await groupPicker.locator("[data-cancel]").click();
  await page.locator("[data-roster-search]").fill("Tolman");
  assert.equal(await page.locator(".rrow").count(),1);
  await page.locator(".roster-name").first().click();

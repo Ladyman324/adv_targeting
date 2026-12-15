@@ -230,3 +230,26 @@ test("only applied copies replace separate messages, and clearing Cc does not re
   assert.deepEqual(result.messages.map(m => m.id), ["a","c"]);
   assert.deepEqual((await update([])).messages.map(m => m.id), ["a","c"]);
 });
+
+test("saved copies bind sender, primary, teammate id and address across list orderings",async t=>{
+  const db=require("../shared/email-store"),suppress=require("../shared/email-suppress");
+  const mate={crd:"222",email:"mate@example.test"};
+  const r={contactId:"111",email:"rep@example.test",teammatesFull:[mate]};
+  const other={contactId:mate.crd,email:mate.email,teammatesFull:[]};
+  const pref={rowKey:r.contactId,people:JSON.stringify([mate])};
+  t.mock.method(db,"table",async()=>({listEntities:opts=>opts.queryOptions.filter.includes("'copy-rep'")?[pref]:[]}));
+  let blocked=false;
+  t.mock.method(suppress,"blockedAmong",async()=>new Map(blocked?[[mate.email,"blocked"]]:[]));
+  const run=(list,held=[],id="rep")=>service.rememberedCopies({id},list,held,false);
+  for(const rows of [[r,other],[other,r]]) {
+    const result=await run(rows);
+    assert.deepEqual(result.kept,[r]);
+    assert.deepEqual(result.ids.get("111"),["222"]);
+    assert.deepEqual(result.teamCc.get("111"),[mate.email]);
+  }
+  assert.equal((await run([r],[other])).teamCc.size,0);
+  assert.equal((await run([r],[],"other")).teamCc.size,0);
+  assert.equal((await run([{...r,teammatesFull:[{...mate,crd:"333"}]}])).teamCc.size,0);
+  blocked=true;
+  assert.equal((await run([r])).teamCc.size,0);
+});

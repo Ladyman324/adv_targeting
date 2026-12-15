@@ -1692,3 +1692,19 @@
   .email-health .email-health-rep .hz-row{grid-template-columns:repeat(2,minmax(0,1fr))}
   .template-library .email-small,.admin-tools select{min-height:40px}
 }
+
+.mate-defaults{display:flex;gap:8px;flex-wrap:wrap;padding:6px 10px}.mate-defaults button{color:#5fd3c0;font:500 12px system-ui;border:0;background:none;cursor:pointer}
+
+.bounce-review{max-width:900px;margin:auto;padding:16px;color:#d8e3eb}
+.bounce-review>div,.bounce-review summary{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.bounce-review details{padding:14px 0;border-bottom:1px solid #30414a}
+.bounce-review summary{cursor:pointer;overflow-wrap:anywhere;font-size:13px}
+.bounce-review summary b{color:#61d6c4;margin-left:auto}
+.bounce-review :is(input,select,textarea){background:#17212c;color:#eef5ff;border:1px solid #35454f;border-radius:8px;padding:9px}
+.bounce-review input{flex:1}
+.bounce-review textarea{display:block;width:100%;box-sizing:border-box;margin:12px 0}
+.bounce-review small,.bounce-review a{color:#69daca;margin-left:10px}
+
+.mail-paper .mate-defaults button{color:#135e57;padding:6px 4px}
+.field-mate-sheet .mate-defaults button{color:var(--accent);min-height:40px}
+.bounce-review details[data-edited] summary::after{content:"Unsaved";color:#f8c66b;font-size:12px}

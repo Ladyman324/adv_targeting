@@ -1234,13 +1234,18 @@
   }
 
   async function log(entry) {
+    const saved = await logEntry(entry);
+    if (entry.remindAt && entry.activityId) global.dispatchEvent(new Event("reminders-changed"));
+    return saved;
+  }
+  async function logEntry(entry) {
     if (!entry || !entry.crd) throw new Error("Nothing to log.");
     if (state.problem) throw new Error(state.problem);
     const saved = await call(API.log, {
       method: "POST",
       body: JSON.stringify({
         crd: String(entry.crd),
-        ...(entry.activityId ? { activityId:entry.activityId, products:entry.products ?? [] } : {}),
+        ...(entry.activityId ? { activityId:entry.activityId, products:entry.products ?? [], remindAt:entry.remindAt || undefined } : {}),
         email: entry.email || '',
         name: entry.name || "",
         firm: entry.firm || "",
@@ -1610,7 +1615,102 @@ A do-not-call is firm-wide and permanent, and cannot be added `
     global.location.href = `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/logout`;
   }
 
+  // Only light, disposable menus dismiss on outside input. Edit forms and
+  // decisions use their own explicit cancellation and unsaved-change guards.
+  if (global.document?.addEventListener) {
+  const menuSelector=".list-options[open],.field-list-options[open]";
+  document.addEventListener("pointerdown",event=>{
+    for(const menu of document.querySelectorAll(menuSelector)) if(!menu.contains(event.target)) menu.open=false;
+  },true);
+  document.addEventListener("keydown",event=>{
+    if(event.key!=="Escape" || event.defaultPrevented) return;
+    const menu=event.target.closest?.(menuSelector);
+    if(menu){event.preventDefault();event.stopPropagation();menu.open=false;menu.querySelector("summary")?.focus({preventScroll:true});}
+  },true);
+  document.addEventListener("click",event=>{
+    const dialog=event.target;
+    if(!dialog.matches?.("dialog.target-picker,dialog.campaign-inbox,dialog#activityDrawer"))return;
+    const b=dialog.getBoundingClientRect();
+    if(event.clientX<b.left || event.clientX>b.right || event.clientY<b.top || event.clientY>b.bottom)dialog.close();
+  });
+
+  }
+
+  // A snapshot for one action. Never edit saved membership or change the call queue here.
+  function chooseRoster(rows, name, action = "", destinations = null) {
+    const people = [...new Map(rows.map(row => [String(row.crd),row])).values()];
+    if (!people.length) return Promise.resolve(null);
+    const dialog = document.createElement("dialog");
+    dialog.className = "outreach-picker";
+    dialog.setAttribute("aria-label","Choose advisors");
+    dialog.innerHTML = '<header><strong></strong><button type="button" data-cancel>Cancel</button></header>' +
+      '<div data-actions></div><section hidden><div><span role="status"></span><button type="button" data-all></button></div>' +
+      '<input type="search" placeholder="Find someone to exclude" aria-label="Search within this selection">' +
+      '<div data-people></div><select hidden aria-label="Destination list"></select>' +
+      '<input hidden maxlength="70" placeholder="New list name" aria-label="New list name"><button type="button" data-go></button></section>';
+    const find = q => dialog.querySelector(q);
+    find("strong").textContent = name;
+    const selected = new Set(people);
+    const go = find("[data-go]"), search = find("[type=search]"), target = find("select"), title = find("[maxlength]");
+    const actions = find("[data-actions]"), all = find("[data-all]");
+    const labels = {call:"Call",email:"Email",list:"Add to list"};
+    function update(){
+      find("[role=status]").textContent = selected.size+" of "+people.length+" selected";
+      all.textContent = selected.size === people.length ? "Clear all" : "Select all";
+      go.textContent = ({call:"Review calls",email:"Review email",list:"Add to list"})[action]+" ("+selected.size+")";
+      go.disabled = !selected.size || (!title.hidden && !title.value.trim());
+    }
+    function draw(){
+      const fragment = document.createDocumentFragment();
+      const query = search.value.trim().toLowerCase();
+      for (const row of people) {
+        if (!String(row.name).toLowerCase().includes(query)) continue;
+        const label=document.createElement("label"), box=document.createElement("input");
+        box.type="checkbox";
+        box.checked=selected.has(row);
+        box.onchange=()=>{ if (box.checked) selected.add(row); else selected.delete(row); update(); };
+        label.append(box,document.createTextNode(row.name || String(row.crd)));
+        fragment.append(label);
+      }
+      find("[data-people]").replaceChildren(fragment.childNodes.length ? fragment : "No matching advisors");
+      update();
+    }
+    function begin(kind){
+      action=kind;
+      actions.hidden=true;
+      find("section").hidden=false;
+      if (kind==="list" && destinations) {
+        target.hidden=false;
+        target.add(new Option("Create a new list",""));
+        for (const dest of destinations) target.add(new Option(dest.name,dest.id));
+        target.onchange=()=>{title.hidden=!!target.value;update();};
+        title.hidden=false;
+        title.oninput=update;
+      }
+      draw();
+      all.focus({preventScroll:true});
+    }
+    let selection=null;
+    go.onclick=()=>{selection={action,rows:people.filter(row=>selected.has(row)),excludedIds:people.filter(row=>!selected.has(row)).map(r=>r.crd),listId:target.value,name:title.value.trim()};dialog.close();};
+    find("[data-cancel]").onclick=()=>dialog.close();
+    search.oninput=draw;
+    all.onclick=()=>{if(selected.size===people.length) selected.clear(); else people.forEach(row=>selected.add(row));draw();};
+    for (const [key,label] of Object.entries(labels)) {
+      const button=document.createElement("button");
+      button.textContent=label+" ("+people.length+")";
+      button.onclick=()=>begin(key);
+      actions.append(button);
+    }
+    document.body.append(dialog);
+    return new Promise(resolve=>{
+      dialog.onclose=()=>{dialog.remove();resolve(selection);};
+      dialog.showModal();
+      if (action) begin(action);
+    });
+  }
+
   global.Dial = {
+    chooseRoster,
     init, state, OUTCOMES, outcomeLabel, actNotice, PURPOSES, purposeLabel,
     onChange: (fn) => { listeners.push(fn); return () => {
       const i = listeners.indexOf(fn); if (i !== -1) listeners.splice(i, 1); }; },

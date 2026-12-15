@@ -513,6 +513,14 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await detail.getByRole("button", {name:/Harbour Team/}).tap();
       const roster = page.getByRole("dialog", {name:"Harbour Team"});
       await roster.getByText("Alex Advisor", {exact:true}).waitFor();
+      await roster.locator("[data-outreach]").tap();
+      const outreachMenu = page.locator(".outreach-picker");
+      await outreachMenu.locator("[data-actions] button").nth(1).tap();
+      await outreachMenu.locator("[data-people] input").first().uncheck();
+      assert.equal(await outreachMenu.locator("[data-go]").innerText(),"Review email (1)");
+      assert(await outreachMenu.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await outreachMenu.locator("[data-cancel]").tap();
+      assert(await roster.isVisible());
       assert.deepEqual(await roster.locator(".nm").allTextContents(),["Alex Advisor",advisor[1]]);
       assert.match(await roster.locator("[data-team-book]").innerText(),/\$3\.5M/);
       assert.equal(await roster.locator(".call").first().getAttribute("href"),"tel:4045550199");
@@ -869,6 +877,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await queueForm.getByRole("button",{name:/All-Cap Value/}).tap();
       assert.equal(await queueForm.locator("[data-ca-dictate]").count(),0);
       await queueForm.getByText(/microphone on your keyboard/).waitFor();
+      await queueForm.locator("[data-ca-follow]").selectOption("0");
       await queueForm.getByRole("textbox",{name:"Note on call"}).fill("Sample dictation");
       await queueForm.getByRole("button",{name:"Save call"}).tap();
       await queuePanel.getByRole("heading",{name:remote[1],exact:true}).waitFor();

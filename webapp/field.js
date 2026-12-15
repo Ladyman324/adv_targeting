@@ -584,7 +584,7 @@ async function openRoster(trigger, row, neighbors = null, single = false) {
       <div data-team-book></div>
       <div class="field-search">${fieldSearchIcon}<input type="search" aria-label="Search this roster" placeholder="Search advisors or firms"></div>
       <div class="roster-chips" role="group" aria-label="Roster filters"></div>
-      <p role="status">Loading advisors…</p>
+      <div class="roster-action-line"><p role="status">Loading advisors…</p><button type="button" data-outreach disabled>Actions ▴</button></div>
     </div><ul class="roster-rows advisor-rows"></ul><div class="roster-missing"></div>`;
   document.body.append(pane);
   rosterStack.push(pane);
@@ -626,7 +626,69 @@ async function openRoster(trigger, row, neighbors = null, single = false) {
   }
   const rows = [], missing = [];
   const depth = rosterStack.length;
-  let loading = true;
+  const outreach = pane.querySelector("[data-outreach]");
+  let loading = true, busy = false;
+  outreach.onclick = async () => {
+    if (loading || busy || !list._shown.length) return;
+    busy = outreach.disabled = true;
+    try {
+      const name = team ? title : fieldWorkingAddress(row) || title;
+      const destinations = (Dial.state.lists || []).filter(l => !standingKindOf(l.id));
+      const selection = await Dial.chooseRoster(list._shown.map(person => ({
+        crd:String(person[COL.crd]),name:person[COL.name],person
+      })),name,"",destinations);
+      if (!selection || !pane.isConnected) return;
+      const items = await Promise.all(selection.rows.map(r => snapshotForQueue(r.person)));
+      if (pane !== rosterStack.at(-1)) return;
+      if (selection.action === "email") {
+        const recipients = await AdvisorEmailData.list({items});
+        if (pane !== rosterStack.at(-1)) return;
+        recipients.sourceList = {name,size:items.length,excludedIds:selection.excludedIds};
+        closeRoster();
+        return await EmailComposer.open(recipients);
+      }
+      if (!Dial.state.ready || Dial.state.problem || Dial.state.saving) throw Error(Dial.state.problem || "Wait for the call queue to finish loading or saving.");
+      if (selection.action === "call") {
+        const callable = items.filter(it => it.phone && !it.unconfirmed && !Dial.isDnc(it.crd) && Dial.routeStatus(it).ok);
+        if (!callable.length || callable.length > Dial.MAX_QUEUE) throw Error("Choose 1 to "+Dial.MAX_QUEUE+" contacts with verified phone numbers.");
+        if (!confirm("Start a temporary queue for "+callable.length+" of "+items.length+" selected advisors?")) return;
+        if (!await Dial.confirmCallSwitch(undefined,{resumeCurrent:true})) return;
+        Dial.cancelAuto();
+        await Dial.startTemporaryQueue(callable,name);
+        closeRoster();
+        sessCollapsed = false;
+        selectFieldSection("advisors");
+        renderDial();
+        return;
+      }
+      const saved = selection.listId ? await Dial.readList(selection.listId) : null;
+      const prior = saved?.items || [];
+      const seen = new Set(prior.map(it => String(it.crd)));
+      const additions = items.filter(it => !seen.has(String(it.crd)) && !it.unconfirmed && !Dial.isDnc(it.crd));
+      if (!additions.length) throw Error("All selected advisors are already listed or unavailable.");
+      if (prior.length + additions.length > Dial.MAX_QUEUE) throw Error("Choose fewer advisors. List limit is "+Dial.MAX_QUEUE+".");
+      if (saved) await Dial.updateSavedList(saved,{items:prior.concat(additions)});
+      else {
+        const created=await Dial.saveNewList(selection.name,additions);
+        closeRoster();
+        await openLists();
+        await selectFieldList(created.id);
+        if (!Dial.state.saving && await Dial.confirmCallSwitch(created.id)) {
+          await Dial.openList(created.id,{resume:false});
+          renderDial();
+          renderListEdit();
+        }
+        return;
+      }
+      status.textContent = "Added "+additions.length+" of "+items.length+" to "+(saved?.name || selection.name);
+    } catch (err) {
+      if (pane.isConnected) status.textContent = err.message;
+      else alert(err.message);
+    } finally {
+      busy = false;
+      outreach.disabled = loading || !list._shown.length;
+    }
+  };
   function draw() {
     const terms = search.value.toLowerCase().trim().split(/\s+/);
     const matches = text => terms.every(term => text.toLowerCase().includes(term));
@@ -636,6 +698,7 @@ async function openRoster(trigger, row, neighbors = null, single = false) {
     const n = shown.length + unplaced.length;
     status.textContent = loading ? "Loading advisors…" : n ? n + (n === 1 ? " advisor" : " advisors") : "No matching advisors";
     list._shown = shown;
+    outreach.disabled = loading || busy || !shown.length;
     list.innerHTML = shown.map((person,i) => `<li>${contactRowHtml(person,i,depth)}</li>`).join("");
     pane.querySelector(".roster-missing").innerHTML = unplaced.map(name =>
       `<p>${esc(name)}<br><small>Contact details unavailable</small></p>`).join("");
@@ -1462,6 +1525,11 @@ const fieldBookmarkIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="
 const fieldFilterIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></svg>';
 
 // Older history responses omit contact IDs. Never open a record on name alone.
+window.openReminderContact = async x => {
+  const row=await resolveFieldRow({crd:x.crd,name:x.advisorName});
+  if (!row) throw Error();
+  openRoster($("workBtn"),row,null,true);
+};
 async function openHistoryAdvisor(button) {
   const event = fieldHistoryEvents[Number(button.dataset.historyAdvisor)];
   if (!event) return;
@@ -2605,7 +2673,15 @@ async function handleFieldListAction(button){
     if (action === "activate" && list) return await activateFieldList(list.smart || list.id, !!list.smart);
     if (action === "new") {
       const name = prompt("Name for the new list", defaultListName())?.trim();
-      if (name) await selectFieldList((await Dial.saveNewList(name, [])).id);
+      if (name) {
+        const saved=await Dial.saveNewList(name, []);
+        await selectFieldList(saved.id);
+        if (!Dial.state.saving && await Dial.confirmCallSwitch(saved.id)) {
+          await Dial.openList(saved.id,{resume:false});
+          renderDial();
+          renderListEdit();
+        }
+      }
       return;
     }
     if (action === "smart") {
@@ -3283,7 +3359,7 @@ function renderActiveListPicker(){
   const S = Dial.state;
   const standing = standingKindOf(S.listId);
   const selected = standing ? "__" + standing : S.listId;
-  const options = S.lists.filter(list => !standingKindOf(list.id));
+  const options = [...Dial.temporaryLists(),...S.lists.filter(list => !standingKindOf(list.id))];
   if (!standing && !options.some(list => list.id === S.listId))
     options.unshift({ id:S.listId, name:S.listName || "Call list", count:S.items.length });
   for (const [kind, meta] of Object.entries(FIELD_ROLE_META)) {
@@ -3581,7 +3657,7 @@ function openQueueConnected() {
   ContactActivityView.mount(activity, {
     crd:cur.crd, name:cur.name, phone:cur.phone, inline:true,
     usedName:row?.[COL.sal],
-    saveConnected: async ({id, note, products, attendees}) => {
+    saveConnected: async ({id, note, products, attendees, remindAt}) => {
       if (Dial.state.listId !== listId || Dial.current()?.crd !== cur.crd)
         throw new Error("The call queue changed. Return to the queue before saving.");
       const details = [
@@ -3589,7 +3665,7 @@ function openQueueConnected() {
         note.trim(),
       ].filter(Boolean).join("\n");
       if (details.length > 4000) throw new Error("Shorten the note to allow room for attendees.");
-      await recordOutcome("connected", details, true, id, products);
+      await recordOutcome("connected", details, true, id, products, remindAt);
     },
   });
   host.querySelector(".ca-sheet").addEventListener("close", () => {
@@ -3606,7 +3682,7 @@ function openQueueConnected() {
 }
 
 let queueActivityAttempt;
-async function recordOutcome(disposition, note = "", keepForm = false, activityId = "", products = []) {
+async function recordOutcome(disposition, note = "", keepForm = false, activityId = "", products = [], remindAt = "") {
   const cur = Dial.current();
   if(navigator.onLine===false){
     const reason="Offline. Reconnect to save this outcome.";
@@ -3619,10 +3695,10 @@ async function recordOutcome(disposition, note = "", keepForm = false, activityI
   renderDial();
   let saved = false;
   try {
-    const attemptKey = JSON.stringify([Dial.state.listId, cur.crd, disposition, note, products]);
+    const attemptKey = JSON.stringify([Dial.state.listId, cur.crd, disposition, note, products, remindAt]);
     if (queueActivityAttempt?.key !== attemptKey)
       queueActivityAttempt = { key:attemptKey, id:activityId || crypto.randomUUID() };
-    const res = await Dial.log({ ...cur, disposition, note, products,
+    const res = await Dial.log({ ...cur, disposition, note, products, remindAt,
       activityId: disposition === "skipped" ? "" : queueActivityAttempt.id,
       kind:"outcome", listRun:Dial.currentListRun() });
     queueActivityAttempt = null;
@@ -4376,9 +4452,14 @@ document.addEventListener("click", (e) => {
   if (fieldTab) {
     e.preventDefault();
     const section = fieldTab.dataset.fieldTab;
+    if (section === "lists") {
+      ++fieldListRequest;
+      fieldList=null;
+      fieldListsError="";
+      return openLists();
+    }
     if (section === fieldSection) return;
-    if (section === "lists") openLists();
-    else if (section === "history") openFieldHistory();
+    if (section === "history") openFieldHistory();
     else selectFieldSection("advisors");
     return;
   }

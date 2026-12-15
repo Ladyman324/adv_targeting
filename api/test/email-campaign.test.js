@@ -42,6 +42,7 @@ test("material reminders exclude sent, copied, changed, blocked and old editions
       Object.assign(row,x,{etag:"v2"});return {etag:"v2"};
     }
   };
+  t.mock.method(require("../shared/store"),"contactActivityTable",async()=>({listEntities:()=>[]}));
   t.mock.method(db,"table",async()=>table);
   t.mock.method(db,"getOptional",async(_,user,k)=>records.find(x=>x.partitionKey===user&&x.rowKey===k));
   t.mock.method(db,"getBatch",async()=>parent);
@@ -103,4 +104,20 @@ test("resume acknowledges only seen bounces and queues only untouched remaining 
   assert.deepEqual(jobs.map(j=>j.messageId),["remaining"]);
   await assert.rejects(resume(5),/not paused/);
   assert.equal(jobs.length,1);
+});
+
+test("today follow-up is due immediately, completion does not clear a later reminder",async t=>{
+  const prefs=[],who={id:"user"};
+  t.mock.method(db,"table",async()=>({listEntities:()=>prefs,upsertEntity:x=>prefs.push(x)}));
+  const records=[0,1].map(i=>({rowKey:"reminder-"+i,advisorKey:"123",activityKind:"meeting",
+    dueAt:new Date(Date.now()+i*86400000-5000).toISOString()}));
+  t.mock.method(require("../shared/store"),"contactActivityTable",async()=>({listEntities:({queryOptions})=>{
+    assert.match(queryOptions.filter,/PartitionKey eq 'user'/);return records;
+  }}));
+  const [today,later]=await campaign.notifications(who,[]);
+  assert.ok(today.hiddenUntil<=Date.now());
+  assert.ok(later.hiddenUntil>Date.now());
+  await campaign.preference(who.id,{id:today.id,action:"dismiss"});
+  assert.deepEqual(await campaign.notifications(who,[]),[later]);
+  assert.equal(records.length,2);
 });

@@ -87,6 +87,14 @@ async function notifications(who,entries) {
   const all=await rows(who.id), prefs=new Map(all.map(r=>[r.rowKey,Number(r.until)]));
   const items=entries.map(e=>({...e,id:key([e.kind,e.reason,e.batchId,e.advisorCrd||e.crd||e.contactId||e.id,e.dueAt,e.lastActivityAt,e.mailbox]),
     group:e.reason==="batch_followup_due"?"Due":"Attention"}));
+  const activity = await require("./store").contactActivityTable();
+  const filter = odata`PartitionKey eq ${who.id} and RowKey ge ${"reminder-"} and RowKey lt ${"reminder."}`;
+  for await (const r of activity.listEntities({queryOptions:{filter}})) {
+    const id = key(r.rowKey);
+    if (prefs.get("pref-"+id) === 8640000000000000) continue;
+    items.push({id,kind:"reminder",group:"Due",reasonLabel:"Follow up after "+r.activityKind,
+      advisorName:r.advisorName,crd:r.advisorKey,detail:r.summary,dueAt:r.dueAt});
+  }
   for(const m of all.filter(x=>x.rowKey.startsWith("hold-")&&!x.claim)){
     try {
       const r=await inspect(who,m,require("./email-service"));
@@ -94,6 +102,6 @@ async function notifications(who,entries) {
         reasonLabel:r.recipients.length+" ready for approved materials",detail:r.held.length+" still waiting"});
     } catch { items.push({id:key(m.rowKey),group:"Attention",batchId:m.rowKey.slice(5),reasonLabel:"Could not check material availability"}); }
   }
-  return items.map(x=>({...x,hiddenUntil:x.reason==="batch_delivery_warning"?0:prefs.get("pref-"+x.id)||0}));
+  return items.map(x=>({...x,hiddenUntil:x.reason==="batch_delivery_warning"?0:Math.max(x.kind==="reminder"?Date.parse(x.dueAt):0,prefs.get("pref-"+x.id)||0)}));
 }
 module.exports={notifications,preference,hold,resume,inspect};

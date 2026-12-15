@@ -150,3 +150,53 @@ function assess(message, sentByInternetId) {
 
 module.exports = { looksLikeNdr, classify, assess, referencedMessageIds,
                    failedRecipient, bodyText, headerMap, NOT_THE_ADDRESSES_FAULT };
+
+
+// Review state belongs to a single delivery event. A new bounce always needs its own review.
+module.exports.report = async function report() {
+  const store=require("./email-store"), registry=require("./recipient-registry");
+  const directory=require("./act-directory"), db=await store.table("delivery");
+  const mailboxes=new Map((await store.listConnections()).map(c=>[c.userId,c.mailbox]));
+  const rows=[], since=new Date(Date.now()-90*86400000).toISOString();
+  for await(const event of db.listEntities({queryOptions:{filter:"atUtc ge '"+since+"'"}})) {
+    if (!event.address) continue;
+    rows.push({user:event.partitionKey,id:event.rowKey,at:event.atUtc,address:event.address,
+      sender:mailboxes.get(event.partitionKey)||"Former mailbox",kind:event.kind,code:event.code,
+      batch:event.batchId,message:event.messageId,status:event.reviewStatus||"Open",
+      note:event.reviewNote||"",by:event.reviewBy||"",when:event.reviewAt||"",etag:event.etag});
+  }
+  const contacts=new Map();
+  for(const row of rows.sort((a,b)=>b.at.localeCompare(a.at))) {
+    const link=directory.bounceContact(row.address);
+    let key=link?.crd,id=link?.id;
+    if (!id && row.batch && row.message) {
+      const cacheKey=[row.user,row.batch,row.message,row.address].join("|");
+      if (!contacts.has(cacheKey)) {
+        const m=await store.getMessage(row.user,row.batch,row.message);
+        let match=null;
+        if(m?.contactId && m.recipientEmail===row.address) {
+          try {match=await registry.verifyActPair(m.contactId,row.address);} catch { /* Never guess an ACT! record. */ }
+        }
+        contacts.set(cacheKey,match);
+      }
+      const match=contacts.get(cacheKey);
+      key=match?.crd;id=match?.actContactId;
+    }
+    if(id) {
+      row.contactKey=key;
+      if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))
+        row.url="https://appus.act.com/US/Contacts/ContactDetail.aspx?id="+encodeURIComponent(id);
+    }
+    delete row.batch; delete row.message;
+  }
+  return {rows};
+};
+module.exports.review = async function review(who,body){
+  const db=await require("./email-store").table("delivery");
+  if (!body.user || !body.id || !body.etag || body.etag==="*" || !["Open","Reviewing","Reviewed"].includes(body.status))
+    throw Object.assign(Error("Refresh the report and try again."),{statusCode:400});
+  const change={partitionKey:String(body.user),rowKey:String(body.id),reviewStatus:body.status,
+    reviewBy:who.name,reviewAt:new Date().toISOString(),reviewNote:String(body.note||"").trim().slice(0,500)};
+  const response=await db.updateEntity(change,"Merge",{etag:body.etag});
+  return {etag:response.etag,by:change.reviewBy,when:change.reviewAt};
+};

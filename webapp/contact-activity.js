@@ -488,7 +488,7 @@
         const shared = state?.mode === "form" && !dial ? state : null;
         state = { id: crypto.randomUUID(), kind, mode: !connected && (dial || (field && kind === "call")) ? "prompt" : "form",
           result: connected ? "connected" : "", products: shared?.products || new Set(), attendees: shared?.attendees || new Map(),
-          materials:shared?.materials || new Set(), day:shared?.day || "", note: shared?.note || "", dialedAt: dial?.at,
+          follow:shared?.follow || "", followDay:shared?.followDay || "", materials:shared?.materials || new Set(), day:shared?.day || "", note: shared?.note || "", dialedAt: dial?.at,
           phone: dial?.phone || config.phone || "", source: dial ? "dialer_prompt" : "manual",
           omittedDefaults: shared?.omittedDefaults || new Set(), more: false };
         if (kind === "meeting") state.phone = "";
@@ -506,6 +506,10 @@
       if (sheet?.open) document.getElementById(formId + "-title")?.focus({ preventScroll:true });
     }
 
+    function canDismiss() {
+      return !(state?.note?.trim() || state?.materials?.size || state?.products?.size ||
+        state?.attendees?.size || state?.follow) || confirm("Discard the unsaved activity?");
+    }
     function closeForm() {
       drafts.delete(crd);
       state = null;
@@ -624,6 +628,9 @@
         ${config.saveConnected ? "" : `<label class="ca-inline"><span class="ca-label">Date</span>
           <input type="date" data-ca-day value="${state.day || localDay()}" max="${localDay()}"
             ${state.kind === "meeting" ? 'min="' + localDay(-14) + '"' : ""}></label>`}
+        ${state.result==="do-not-call" ? "" : `<label class="ca-inline"><span class="ca-label">Follow up</span>
+          <select data-ca-follow>${[["","None"],["0","Today"],["1","Tomorrow"],["7","In one week"],["14","In two weeks"],["30","In 30 days"],["date","Choose date"]].map(([v,t])=>`<option value="${v}" ${v===state.follow?"selected":""}>${t}</option>`).join("")}</select>
+          ${state.follow==="date"?`<input type="date" aria-label="Reminder date" data-follow-day value="${state.followDay || localDay()}" min="${localDay()}" max="${localDay(365)}">`:""}</label>`}
         <div class="ca-inline"><span class="ca-label">Attendees</span>
           <div class="ca-attendees">
             <span data-ca-defaults>${defaultAttendees()}</span>
@@ -662,6 +669,10 @@
         for (const button of region.querySelectorAll("[data-remove-material]"))
           button.onclick = () => { state.materials.delete(button.dataset.removeMaterial); renderForm(); };
       }
+      const follow = region.querySelector("[data-ca-follow]");
+      if (follow) follow.onchange=()=>{ state.follow=follow.value; renderForm(); };
+      const date = region.querySelector("[data-follow-day]");
+      if (date) date.onchange=()=>{state.followDay=date.value;};
       const day = region.querySelector("[data-ca-day]");
       if (day) day.onchange = () => { state.day = day.value; };
       if (sheet && state.note) sizeNote(region.querySelector("[data-ca-note]"));
@@ -973,8 +984,10 @@
       region.querySelectorAll("button").forEach(button => { button.disabled = true; });
       showStatus("Saving " + chosen.kind + "…");
       try {
+        const remindAt = chosen.follow && chosen.result!=="do-not-call" ?
+          new Date((chosen.follow==="date" ? chosen.followDay || localDay() : localDay(Number(chosen.follow)))+"T00:00:00").toISOString() : "";
         if (config.saveConnected) {
-          await config.saveConnected({
+          await config.saveConnected({remindAt,
             id:chosen.id, note:[chosen.note, chosen.materials.size ? "Materials discussed: " + [...chosen.materials].join(", ") : ""].filter(Boolean).join("\n"), products:[...chosen.products],
             attendees:[
               ...(!chosen.omittedDefaults.has("contact") ? [card.name] : []),
@@ -987,7 +1000,7 @@
         }
         const result = await request("/api/log", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ op: "contact_activity", id: chosen.id, crd, name: card.name,
+          body: JSON.stringify({ op: "contact_activity", remindAt, id: chosen.id, crd, name: card.name,
             email: card.email, activityType: chosen.kind, result: chosen.result,
             phone: chosen.phone, materials:[...chosen.materials],
             ...(chosen.day && chosen.day !== localDay() ? {occurredOn:chosen.day,
@@ -996,6 +1009,7 @@
             ...(sheet && chosen.omittedDefaults.size ? { omitDefaultAttendees:[...chosen.omittedDefaults] } : {}),
             source: chosen.source, reviewOwner, confirmedDoNotCall }),
         });
+        if (remindAt) root.dispatchEvent(new Event("reminders-changed"));
         if (result.dnc && root.Dial) {
           root.Dial.state.dnc.set(crd, result.dnc);
           const cardHost = host.closest(".contact-panel, #sheetInner, .act-dialog-body, .advisor-rows > li");
@@ -1152,7 +1166,7 @@
       if (saving) return;
       if (d.caOpen) { begin(d.caOpen); return; }
       if (!state) return;
-      if ("caCancel" in d) { closeForm(); showStatus(""); return; }
+      if ("caCancel" in d) { if(!canDismiss())return; closeForm(); showStatus(""); return; }
       if ("caChange" in d) {
         state.mode = "prompt";
         renderForm();
@@ -1199,7 +1213,7 @@
     });
 
     cancelButton.addEventListener("click", () => {
-      if (saving) return;
+      if (saving || !canDismiss()) return;
       const kind = state?.kind;
       closeForm();
       showStatus("");
@@ -1208,7 +1222,7 @@
     sheet?.addEventListener("cancel", event => {
       if (event.target !== sheet) return;
       event.preventDefault();
-      if (!saving) { closeForm(); showStatus(""); }
+      if (!saving && canDismiss()) { closeForm(); showStatus(""); }
     });
     picker.addEventListener("close", () => {
       if (positionOpenPicker === positionPicker) positionOpenPicker = null;

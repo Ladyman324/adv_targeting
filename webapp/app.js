@@ -1964,6 +1964,10 @@ document.addEventListener("click", e => {
  * the phone: the browser is never told whether a call connected, so any such
  * display would be invented.
  * ========================================================================= */
+const dialReminders=new Map();
+document.addEventListener("change",e=>{
+  if(e.target.id==="dialReminder" && Dial.current())dialReminders.set(Dial.current().crd,e.target.value);
+});
 const DIAL_NOTE_KEY = "advisorMap.dialNote.v1";
 let dialMenuOpen = false;
 let dialSaving=false,dialAttempt=null;
@@ -2383,6 +2387,9 @@ function renderDialer(){
     <div class="dial-products" role="group" aria-label="Products discussed"><span>Products</span>
       ${dialProducts.map(([code,title])=>`<button type="button" data-dial="product" title="${title}" aria-pressed="${selectedDialProducts(cur).includes(code)}">${code}</button>`).join("")}
     </div>
+    <label class="queue-reminder">Follow up <select id="dialReminder">
+      ${[["","None"],["0","Today"],["1","Tomorrow"],["7","In one week"],["14","In two weeks"],["30","In 30 days"]].map(([days,label])=>`<option value="${days}" ${dialReminders.get(cur.crd)===days?"selected":""}>${label}</option>`).join("")}
+    </select></label>
     <textarea id="dialNote" data-advisor="${esc(cur.crd)}" aria-label="Call note" class="dial-note" rows="2" maxlength="4000"
       placeholder="Notes — saved with the outcome">${esc(note)}</textarea>
     <div class="dial-outcomes">
@@ -2478,17 +2485,22 @@ async function recordDialOutcome(disposition){
   const products=selectedDialProducts(cur);
   const note = noteEl?.value.trim() || "";
   const listId=Dial.state.listId;
-  const key=JSON.stringify([listId,cur.crd,disposition,note,products,dialPurpose]);
+  const offset=dialReminders.get(cur.crd);
+  const day=new Date();
+  if (offset) {day.setDate(day.getDate()+Number(offset));day.setHours(0,0,0,0);}
+  const remindAt=offset && !["do-not-call","skipped"].includes(disposition)?day.toISOString():"";
+  const key=JSON.stringify([listId,cur.crd,disposition,note,products,dialPurpose,remindAt]);
   if(dialAttempt?.key!==key)dialAttempt={key,id:crypto.randomUUID()};
   let logged=false;
   dialSaving=true;
   if(Dial.state.pending)Dial.cancelAuto();
   renderDialer();
   try {
-    const res = await Dial.log({ ...cur, disposition, note, products, purpose: dialPurpose,
+    const res = await Dial.log({ ...cur, disposition, note, products, remindAt, purpose: dialPurpose,
                                  kind: "outcome", listRun: Dial.currentListRun(),
                                  activityId:disposition==="skipped"?"":dialAttempt.id });
     logged=true;
+    dialReminders.delete(cur.crd);
     dialAttempt=null;
     // Not an error -- the outcome IS saved -- but the rep must not be left
     // believing the CRM has it when it does not. Empty in the ordinary case.
@@ -2788,6 +2800,12 @@ async function openMapListAction(sourceList){
       if (owner) await refreshDelegatedLists(listWorkspace);
       if (listsBack && !listDetail) paintListDirectoryRows();
       host.close();
+      if (!target && saved) {
+        try {
+          if (!listsBack) await openListManager();
+          if ((listWorkspace?.owner?.id || "") === (owner?.id || "")) await selectSavedList(saved.id);
+        } catch {return showNotice("List saved. Reopen Lists to see it.");}
+      }
       showNotice(`${added.toLocaleString()} added to ${result.destination}`
         + (destination ? ` · ${duplicates.toLocaleString()} already on the list` : "")
         + (skipped ? ` · ${skipped.toLocaleString()} excluded` : ""));
@@ -2883,7 +2901,10 @@ async function saveListSelection(name, selected, target=null, ownerId=null, revi
       if (!saved || p.target) saved=row;
       completed.push(p.name);
     }
-    if (!ownerId && writes.some(p=>!p.target)) await Dial.loadLists();
+    if (!ownerId && writes.some(p=>!p.target)) {
+      await Dial.loadLists();
+      if (!target) useCreatedList(saved);
+    }
   } catch(error) {
     if (completed.length) throw Error("Stopped after saving "+completed.join(", ")+". Check those lists before retrying. "+error.message);
     throw error;
@@ -3524,6 +3545,7 @@ function mountListWorkspace(){
 
 async function openListManager(){
   if (listsBack) return;
+  if (detailsCurrent) { listMemberReturn=null; closeDetails(); }
   const panel = mountListWorkspace();
   listRuns={};
   loadDelegateDirectory().then(()=>{
@@ -4690,6 +4712,7 @@ document.addEventListener("click", async e => {
       if (!name) return;
       const items = act === "new" ? [] : (await Dial.readList(id, owner?.id)).items;
       const saved = await Dial.saveNewList(name, items, owner?.id);
+      if (!owner) useCreatedList(saved);
       if (owner && listWorkspace) await refreshDelegatedLists(listWorkspace);
       return await selectSavedList(saved.id);
     }
@@ -4778,6 +4801,7 @@ document.addEventListener("click", async e => {
         return await selectSavedList(result.saved.id);
       }
       const saved = await Dial.saveNewList(name, eligible);
+      useCreatedList(saved);
       if (channel === "email") return await emailSavedList(saved);
       showNotice(`Saved ${saved.count.toLocaleString()} contacts to "${saved.name}".`);
       return await selectSavedList(saved.id);
@@ -5857,6 +5881,7 @@ function paintSettings(){
     + settingsTool("docs","Manage approved documents","Review materials, versions and platform approvals.")
     + `</div>`
     + (ADMIN ? `<div class="set-row set-block"><h4>Email delivery</h4>`
+      + settingsTool("bounces","Bounce review","Review delivery failures, ACT! contacts and resolution notes.")
       + settingsTool("health","Sender health","Check mailbox connections, reply tracking and sending activity.")
       + settingsTool("caps","Email sending limits","Adjust daily limits and pacing for each sender.")
       + `</div><div class="set-row set-block"><h4>Map data</h4>`
@@ -6025,7 +6050,7 @@ document.addEventListener("click", async e => {
   if (e.target.closest('[data-set="freshness"]')) { closeSettings(); if(!setBack)openDataFreshness(); return; }
   // Confirmed, because this signs out of Microsoft in this browser, not just the
   // app -- a mis-click costs a sign-in everywhere, and that is worth one question.
-  const adm = e.target.closest('[data-set="templates"], [data-set="docs"], [data-set="health"], [data-set="caps"]');
+  const adm = e.target.closest('[data-set="templates"], [data-set="docs"], [data-set="health"], [data-set="bounces"], [data-set="caps"]');
   // Back from an admin list returns to Settings, the panel it was opened from,
   // rather than closing outright -- otherwise Back and Close do the same thing.
   if (adm) { const which = adm.dataset.set; closeSettings(); if(setBack)return;
@@ -7249,6 +7274,11 @@ let recentLists=[];
 function rememberList(id){
   recentLists=[id,...recentLists.filter(x=>x!==id)].slice(0,8);
 }
+function useCreatedList(saved){
+  if (!saved || listWorkspace?.owner) return;
+  quickTarget={id:saved.id,members:new Set(saved.items.map(item=>String(item.crd)))};
+  syncQuickButtons();
+}
 function quickLists(){
   return (Dial.state.lists||[]).filter(l=>!standingKindOf(l.id)).sort((a,b)=>
     (recentLists.indexOf(a.id)+1||100)-(recentLists.indexOf(b.id)+1||100));
@@ -7735,6 +7765,9 @@ function revealAdvisor(feature, label){
   return cleared;
 }
 
+window.openReminderContact = async x => {
+  if (!await openAdvisorAnywhere(x.crd,contactFor(x.crd)?.cs)) throw Error();
+};
 async function openAdvisorAnywhere(crd, state){
   if (ActAddresses.isContactKey(crd)) {
     await ActAddresses.openByKey(crd);
@@ -10379,8 +10412,16 @@ function resetAllFilters(){
 document.getElementById("resetAll").addEventListener("click", resetAllFilters);
 document.getElementById("clearMapList").addEventListener("click", () => { mapListFilter = null; redraw(); });
 document.getElementById("listsBtn").addEventListener("click", () => {
-  if (listsBack) return closeListManager();
-  if (listMemberReturn) return returnFromListMember();
+  if (listsBack && !listDetail && !audiencePreview) return closeListManager();
+  ++listSelectionRequest;
+  listDetail=null;
+  audiencePreview=null;
+  listMemberReturn=null;
+  if (detailsCurrent) closeDetails();
+  if (listsBack) {
+    paintListManager();
+    return focusListDialog("#listDirectorySearch");
+  }
   openListManager().catch(error => showNotice(error.message || "Lists could not be opened."));
 });
 document.getElementById("activeFilters").addEventListener("click", e => {
@@ -11460,8 +11501,10 @@ function refreshLocationRoster(){
   body.querySelector("[data-filter-label]").textContent=count?"Filters ("+count+")":"Filters";
   body.querySelector("[data-roster-local=days]").hidden=!local.email && !local.call;
   const add=body.querySelector("[data-roster-add]");
-  add.textContent="Add "+shown.length.toLocaleString()+" to List";
+  if (body.querySelector(".roster-outreach")) add.innerHTML=deskIcon("add")+" Add to list";
+  else add.textContent="Add "+shown.length.toLocaleString()+" to List";
   add.disabled=!shown.length || !!roster.loading || !!roster.error && !!local.act;
+  for (const button of body.querySelectorAll("[data-roster-action]")) button.disabled=add.disabled;
   const only=body.querySelector("[data-directory-only]");
   if (only){
     only.textContent=directoryIds ? "Clear map limit" : "Show only these "+shown.length.toLocaleString();
@@ -11568,7 +11611,11 @@ function openRoster(a, detailPush=true, onlyFirm=null, saved=null){
       <select aria-label="Sort advisors" data-directory-order>${directorySortOptions(roster.sort)}</select>
       <button type="button" data-match-toggle hidden></button>
       ${a.view?`<button type="button" data-freeze aria-pressed="${!!roster.frozen}">${roster.frozen?"Resume map":"Freeze"}</button><button type="button" data-directory-only></button>`:""}
+      ${a.view?"":`<div class="roster-outreach">
+        <button type="button" data-roster-action="call">${deskIcon("call")} Call</button>
+        <button type="button" data-roster-action="email">${deskIcon("email")} Email</button>`}
       <button type="button" class="ask-btn" data-roster-add></button>
+      ${a.view?"":"</div>"}
     </div>
     <div class="directory-options" hidden>
       <div class="roster-options">
@@ -11671,6 +11718,35 @@ locationBody.addEventListener("change", event => {
 locationBody.addEventListener("click", event => {
   const team=event.target.closest("[data-open-team]");
   if (team) return openTeamRoster(team.dataset.openTeam);
+  if (event.target.closest(".roster-outreach button") && detailsCurrent?.roster) {
+    const entry=detailsCurrent;
+    const action=event.target.closest("button").dataset.rosterAction || "list";
+    const name=entry.location.addr || "Building";
+    const rows=entry.roster.shown.map(({feature:f,name})=>f.actContact
+      ? ActAddresses.snapshot(f.actContact) : {crd:String(f.properties.id),name});
+    if (action==="list" && rows.length===1) return openMapListAction({name,items:rows});
+    return Dial.chooseRoster(rows,name,action).then(async selection=>{
+      if (!selection || entry!==detailsCurrent) return;
+      if (action==="list") return openMapListAction({name,items:selection.rows});
+      if (listWorkspace?.owner) return showNotice("Return to your own lists to start outreach.");
+      await dialReady;
+      const {items,currentAct}=await loadActionContacts(selection.rows.map(r=>r.crd));
+      if (entry!==detailsCurrent) return;
+      if (action==="email") {
+        const recipients=prepareListEmail({items},null,currentAct);
+        recipients.sourceList={name,size:items.length,excludedIds:selection.excludedIds};
+        return openPreparedEmail(recipients);
+      }
+      const callable=items.filter(callableContact);
+      if (!callable.length || callable.length>Dial.MAX_QUEUE) return showNotice("Choose 1 to "+Dial.MAX_QUEUE+" callable contacts.");
+      if (dialSaving || Dial.state.saving) return showNotice("Finish saving the current call first.");
+      if (!confirm("Start a temporary queue for "+callable.length+" of "+items.length+" selected advisors?")) return;
+      if (!await Dial.confirmCallSwitch(undefined,{resumeCurrent:true})) return;
+      Dial.cancelAuto();
+      await Dial.startTemporaryQueue(callable,name);
+      renderDialer();
+    }).catch(error=>showNotice(error.message));
+  }
   if (event.target.closest("[data-roster-add]") && detailsCurrent?.roster){
     const items=detailsCurrent.roster.shown.map(({feature:f,name})=>f.actContact
       ? ActAddresses.snapshot(f.actContact) : {crd:String(f.properties.id),name});
@@ -12163,7 +12239,12 @@ window.addEventListener("hashchange", openFirmFromHash);
 // Arriving from the field view a second time only changes the hash -- no
 // reload, so boot never runs again. Safe to bind: runSearch does not touch it.
 window.addEventListener("hashchange", searchFromHash);
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !detailsDrawer.hidden) closeDetails(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || e.defaultPrevented || detailsDrawer.hidden ||
+      document.querySelector("dialog[open],#emailComposerBack:not([hidden])") ||
+      e.target.closest("textarea,input,select,[contenteditable=true]")) return;
+  if (!returnFromListMember()) closeDetails();
+});
 
 // ---- CSV export ----
 // The interim path to a CRM: everything a rep researched here leaves as a file
@@ -12496,6 +12577,9 @@ function syncQuickFilters(){
 
 /* Use the same personal activity feed as Field. Batch actions stay in EmailComposer. */
 document.getElementById("activityHistory").onclick=async event=>{
+  if(document.getElementById("activityDrawer")?.open)return;
+  closeListManager(false);
+  if(detailsCurrent){listMemberReturn=null;closeDetails();}
   const opener=event.currentTarget, dialog=document.createElement("dialog");
   dialog.id="activityDrawer";dialog.setAttribute("aria-labelledby","activityTitle");
   dialog.innerHTML=`<div class="history-heading"><h2 id="activityTitle">History</h2>

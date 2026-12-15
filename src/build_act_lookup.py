@@ -135,7 +135,7 @@ def crm_activity_routes(directory, rows, advisors):
     return ids, addresses
 
 
-def asset_email_hashes(assets, contacts, directory):
+def asset_email_hashes(assets, contacts, directory, groups=None):
     """Bind the daily allowance exemption to the published person AND address."""
     import hashlib
     crm = {row["contactKey"]: row for row in directory["contacts"]}
@@ -147,6 +147,19 @@ def asset_email_hashes(assets, contacts, directory):
             address = normalize_email(people.get(crd, {}).get(key))
             if address:
                 output[crd] = hashlib.sha256(address.encode()).hexdigest()
+    # A shared firm, address or name is insufficient. Require reciprocal
+    # membership in an explicit group, and never inherit eligibility transitively.
+    for group_id, group in (groups or {}).items():
+        members = {str(m[0]) for m in group.get("m", []) if m}
+        members = {i for i in members if (contacts.get(i, {}).get("pk") or
+                   contacts.get(i, {}).get("tm")) == group_id}
+        if not any(sum(float(assets.get("advisors", {}).get(i, {}).get(k) or 0)
+                       for k in ("acv", "lcv", "mf", "midcap")) > 0 for i in members):
+            continue
+        for i in members:
+            address = normalize_email(contacts[i].get("e"))
+            if address:
+                output[i] = hashlib.sha256(address.encode()).hexdigest()
     return output
 
 
@@ -156,7 +169,9 @@ def main() -> None:
     from build_contacts import load_rosters, owner_by_contact_id
     rows = source_rows(manifest)
     web = ROOT / 'webapp/data'
-    contacts = json.loads((web / 'contacts.json').read_text(encoding='utf-8'))['advisors']
+    book = json.loads((web / 'contacts.json').read_text(encoding='utf-8'))
+    contacts = book['advisors']
+    groups = {**(book.get('teams') or {}), **(book.get('practices') or {})}
     employment = pd.read_parquet(ROOT / 'data/output/advisor_employments.parquet',
                                  columns=['advisor_crd', 'firm_crd']).fillna('')
     pairs = set(zip(employment['advisor_crd'].astype(str), employment['firm_crd'].astype(str)))
@@ -199,7 +214,7 @@ def main() -> None:
         if tags:
             roles[key] = {"tags": tags, "name": row.get("fullName") or ""}
     payload["act_roles"] = roles
-    payload["asset_email_hashes"] = asset_email_hashes(assets, contacts, directory)
+    payload["asset_email_hashes"] = asset_email_hashes(assets, contacts, directory, groups)
     payload.update(address_review=reviews, crm_directory=directory, activity_contacts=activity,
                    contact_create_profiles=create_profiles, crm_contact_ids=crm_ids,
                    crm_contact_emails=crm_emails)
