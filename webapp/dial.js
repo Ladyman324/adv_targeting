@@ -876,6 +876,10 @@
     return parts;
   }
 
+  function storageFull(error) {
+    return error.status===413 && /list exceeds its storage budget/i.test(error.message);
+  }
+
   async function continueFullList(id, item, ownerId) {
     const original = await readList(id,ownerId);
     if (original.items.some(row=>String(row.crd)===String(item.crd))) return {...original,added:false};
@@ -897,7 +901,13 @@
 
   async function add(item) {
     if (!item || !item.crd) return { added: 0, blocked: 0 };
-    const result = await addMany([item]);
+    const id=state.listId;
+    let result;
+    try { result = await addMany([item]); }
+    catch (error) {
+      if (id!==state.listId || !storageFull(error)) throw error;
+      return continueFullList(id,item);
+    }
     if (!result.overflow) return result;
     if (temporaryQueues.has(state.listId)) return {...result,message:"Temporary queue full. Choose a saved list."};
     return continueFullList(state.listId,item);
@@ -938,8 +948,13 @@
     const overflow = Math.max(0, fresh.length - room);
     const taken = fresh.slice(0, room);
     if (taken.length) {
-      state.items = state.items.concat(taken);
-      await save();
+      const prior = state.items;
+      const pending = state.items = prior.concat(taken);
+      try { await save(); }
+      catch (error) {
+        if (error.status===413 && state.items===pending) { state.items=prior; emit(); }
+        throw error;
+      }
     } else {
       emit();
     }
@@ -1036,7 +1051,7 @@
     try {
       return await mutateListMember(listId, "add", item, ownerId);
     } catch (error) {
-      if (error.status!==409 || !/list can hold at most/i.test(error.message)) throw error;
+      if (!storageFull(error) && (error.status!==409 || !/list can hold at most/i.test(error.message))) throw error;
       return continueFullList(listId,item,ownerId);
     }
   }

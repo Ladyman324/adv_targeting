@@ -188,12 +188,6 @@ body.scope-pending #map{cursor:progress}
 .hint{margin:0;font-size:11px;color:var(--muted);line-height:1.4}
 .mini-note{font-size:10px;color:var(--muted);opacity:.8}
 .data-info,.advanced-panel{padding:11px 20px;border-bottom:1px solid var(--hair);font-size:11px;color:var(--muted)}
-.advanced-panel>summary{cursor:pointer;color:var(--accent);font-weight:650;list-style:none;
-  font-size:11.5px;letter-spacing:.02em}
-.advanced-panel>summary::after{content:" +";float:right;color:var(--muted)}
-.advanced-panel[open]>summary::after{content:" −"}
-.advanced-panel>summary::-webkit-details-marker{display:none}
-.advanced-panel[open]>summary{margin-bottom:4px}
 .advanced-panel .aum-bands{margin-bottom:2px}
 .advanced-panel .filter-row:first-of-type{padding-top:2px}
 .data-info>summary{cursor:pointer;color:var(--accent);font-weight:650;list-style:none}
@@ -2456,36 +2450,48 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 #quickFilters button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--panel));box-shadow:inset 0 -2px var(--accent)}
 #quickFilters[hidden],#activeFilters[hidden],#activeFilters button[hidden],#firmSort[hidden]{display:none}
 #activeFilters:not([hidden]){margin-top:7px}
-#filterPane{padding:0 16px}
-#filterPane>summary{font-size:13px;line-height:20px;padding-block:10px}
-#filterPane>summary::after{line-height:20px}
-#filterPane>summary:after{content:"›";font-size:16px}
-#filterPane[open]>summary:after{content:"⌄"}
+#filterPane{padding:0 16px;flex:none}
 #filterPane .filter-group>summary{padding:10px 0;font-size:13px}
 #filterPane .filter-row{flex-wrap:wrap;gap:6px}
 #filterPane .filter-group[open]{padding-bottom:12px}
 #filterPane .filter-select,#filterPane .seg{max-width:100%;min-width:0}
 #filterPane .product-seg button{padding-inline:4px}
-#firmMode{display:flex;margin-bottom:8px}
-#firmMode button{flex:1}
-#firmChoices{max-height:180px;overflow:auto;font-size:12px;margin:6px 0}
-#firmChoices label{display:flex;gap:6px;align-items:center;padding:5px 0;cursor:pointer;overflow-wrap:anywhere}
-#firmChoices input{accent-color:var(--accent)}
 #savedRules{display:grid;justify-items:start;gap:8px;font-size:12px;margin-bottom:10px}
-#firmLookup,#firmOrder,#activityDrawer :is(select,input[type=search]){font:inherit;font-size:13px;background:var(--panel-2);color:var(--ink);border:1px solid var(--hair);border-radius:8px;padding:8px}
-#firmLookup,#activityDrawer input[type=search]{width:100%;box-sizing:border-box}
+#firmOrder,#activityDrawer :is(select,input[type=search]){font:inherit;font-size:13px;background:var(--panel-2);color:var(--ink);border:1px solid var(--hair);border-radius:8px;padding:8px}
+#activityDrawer input[type=search]{width:100%;box-sizing:border-box}
 #firmOrder{padding:4px;font-size:12px;max-width:116px}
-#firmPanel .firm-head-actions{gap:6px}
-#firmPanel .block-head{flex-wrap:wrap}
-#firms .firm-line{display:flex;align-items:center;border-bottom:1px solid var(--hair);gap:5px}
-#firms .firm-line:has(details[open]){flex-wrap:wrap}
-#firms .firm-line .frow{flex:1;min-width:0;grid-template-columns:minmax(0,1fr) auto;padding:10px 6px;gap:4px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
+#firmPanel .block-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:0 0 6px}
+#firmPanel #search{width:100%;min-width:0;box-sizing:border-box;margin:0;height:34px}
+#firmPanel #firmOrder{width:106px;height:34px;box-sizing:border-box;font-size:12px}
+#firmPanel .firm-panel-body,#firmPanel #firms{overflow:visible;max-height:none;flex:none;gap:0}
+#firmPanel #firms{margin:0;padding:0}
+#firmPanel .firm-reset{display:flex;justify-content:center}
+#firmPanel #clearFirms{font-size:12px;padding:5px}
+#firmPanel .excluded-firms{padding:6px 0}
+#firmPanel .excl-pill{max-width:100%;padding:5px 8px;font-size:12px;display:flex;align-items:center;gap:5px}
+#firmPanel .excl-pill span{overflow:hidden;text-overflow:ellipsis}
+#firmPanel .excl-pill b{color:var(--accent);font-weight:500}
+#firmPanel .excl-pill:after{content:none}
+#firmPanel .firm-outside{color:var(--muted);font-size:12px;font-weight:600;padding:12px 4px 4px}
+#firmPanel #showMoreFirms{width:100%;padding:9px;font-size:12px;color:var(--accent)}
+#firms .firm-line{display:flex;align-items:center;border-bottom:1px solid var(--hair);gap:2px}
+#firms :is(.firm-exclude,.firm-details){flex:none;width:28px;height:32px;padding:0;border:0;
+  color:var(--muted);background:none;cursor:pointer;font:400 20px/1 system-ui;border-radius:6px}
+#firms .firm-exclude{color:color-mix(in srgb,#ed6565 68%,var(--muted));font-size:17px}
+#firms .firm-exclude:is(:hover,:focus-visible){color:#f98787;background:#b5333326}
+#firms .firm-details:is(:hover,:focus-visible){color:var(--accent);background:var(--panel)}
+@media(pointer:coarse),(max-width:760px){
+  #firms :is(.firm-exclude,.firm-details){width:40px;height:44px}
+  #firmPanel :is(.excl-pill,#showMoreFirms,#clearFirms){min-height:40px}
+}
+@media(max-width:760px){#firmPanel #firmOrder{width:92px}}
+
+#firms .firm-line .frow{flex:1;min-width:0;grid-template-columns:minmax(0,1fr) auto;padding:6px 4px;gap:2px 5px;color:var(--ink);text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
 #firms .frow:not(.active):not(:hover){background:none}
 #firms .fn,#firms .fn+ b+small{text-align:left}
 #firms small{font-size:12px;color:var(--muted)}
-#firms summary{cursor:pointer;list-style:none;padding:8px;color:var(--muted)}
-#firms details[open]{display:flex}
-#firms details button{background:var(--panel-2);border:0;color:var(--accent);padding:6px;font-size:12px;cursor:pointer}
+#firms .fn{font-weight:500}
+#firms .frow.active .fn{color:var(--accent)}
 
 #activityDrawer{box-sizing:border-box;position:fixed;inset:calc(var(--desk-bar) + 8px) 12px auto auto;margin:0;width:min(450px,95vw);max-height:calc(100dvh - var(--desk-bar) - 20px);border:1px solid var(--hair);border-radius:12px;background:var(--panel);color:var(--ink);padding:16px;box-shadow:var(--shadow);font:inherit}
 #activityDrawer[open]{display:flex;flex-direction:column;gap:10px}
@@ -2506,7 +2512,7 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .activity-stream em{display:inline-block;font-style:normal;font-size:11px;padding:3px 6px;background:var(--panel-2);margin-top:6px;border-radius:6px}
 .activity-stream em,.activity-stream svg{color:var(--accent)}
 
-#resetAll[hidden],#firmPanel:not(.omit-mode) #endExclude,#filterPane .advisor-filter-head:has(#advisorFilterNote[hidden]){display:none}
+#resetAll[hidden],#filterPane .advisor-filter-head:has(#advisorFilterNote[hidden]){display:none}
 #filterPane .filter-group{margin:0;padding:0}
 #filterPane .filter-group>summary{display:flex;align-items:center;gap:6px;list-style:none;padding:13px 0}
 #filterPane .filter-group>summary::-webkit-details-marker{display:none}
@@ -2514,22 +2520,16 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 #filterPane .filter-group[open]>summary:after{transform:rotate(90deg);color:var(--accent)}
 #filterPane .filter-group[open]{padding-bottom:12px}
 #filterPane .filter-group>summary:hover{color:var(--accent)}
-#panel:has(#filterPane[open]) header{position:relative}
-#panel:has(#filterPane[open]) #firmPanel{display:none}
-#filterPane[open]{flex:1 0 auto}
-#panel:has(#filterPane[open]) #filterPane>summary{position:sticky;top:0;background:var(--panel);z-index:2}
 #firms .firm-line .frow{background:none}
 #firms .firm-line .frow.active{background:color-mix(in srgb,var(--accent) 12%,var(--panel));outline-color:var(--accent)}
 #firms .firm-line:hover{background:var(--panel-2)}
-#firms .firm-line details[open]{display:block}
-#firms .firm-line:has(details[open]) details{width:100%;display:flex;align-items:center}
 #activityDrawer em.attention{color:var(--m-fund,#f7ba69)}
 
 /* Keep filter targets stationary while counts and active criteria change. */
 #activityDrawer .history-range[hidden]{display:none}
 #activityDrawer .history-range button:disabled{opacity:.45;cursor:default}
-#panel,#panel header,#firms,#firmChoices{scrollbar-gutter:stable}
-#panel header{overflow-x:hidden}
+#panel{scrollbar-gutter:stable}
+#panel header{max-height:none;overflow:visible}
 #panel .filter-head{height:34px;gap:6px}
 #panel .filter-head-actions{flex:0 0 36px;justify-content:end}
 #panel #activeFilters{flex:1;min-width:0;margin:0;flex-wrap:nowrap;overflow-x:auto;align-items:center;scrollbar-width:thin}
@@ -2543,18 +2543,10 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 #filterPane .filter-group>summary:after{flex:none}
 #filterPane .filter-row{min-height:38px}
 #filterPane .filter-row>.label{font-size:12px}
-#firmChoices{height:192px}
-#firmChoices label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:28px;box-sizing:border-box}
-#firmChoices input{flex:none}
 #panel .firm-head-actions{gap:4px}
-#firmPanel .block-head{height:30px;flex-wrap:nowrap}
-#firmPanel .block-head .label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#firmPanel .firm-head-actions{flex:none}
-#firmPanel #firmOrder{width:106px}
 #panel #quickFilters button{min-width:0;font-size:11.5px}
 @media(min-width:761px){
   #panel #notice{position:fixed;z-index:1510;bottom:16px;left:calc(var(--panel-w) + 12px);max-width:min(420px,calc(100vw - var(--panel-w) - 36px));box-shadow:var(--shadow);background:var(--panel)}
-  #panel header{max-height:min(62vh,520px)}
   #panel .scope-filters{gap:6px}
   #panel .scope-filter .switch-lbl{font-size:11px}
   #panel .filter-switch-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -2658,8 +2650,6 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .freshness-view .freshness-table td{font-variant-numeric:tabular-nums}
 .freshness-view .freshness-status[data-state=current]{color:var(--accent)}
 
-#filterPane:not([open]) .filter-return-label,#filterPane[open] .filter-open-label{display:none}
-#filterPane[open]>summary:after{content:none}
 .filter-return-label{color:var(--accent)}
 .no-crd{display:inline-block;font-size:11px;font-weight:550;line-height:1.5;padding:1px 6px;border-radius:5px;background:var(--panel-2);color:var(--muted);border:1px solid var(--hair)}
 .desk-act-contact{font-size:13px;line-height:1.45;overflow-wrap:anywhere}
@@ -2691,19 +2681,14 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
   #panel .map-search-tools{display:block;flex:none;position:sticky;top:0;z-index:5;background:var(--panel);
     padding:4px 14px 5px;border-bottom:1px solid var(--hair)}
   #panel :is(.area-choice,.scope-filters,#filterState){margin-inline:14px;flex:none}
-  #panel:has(#filterPane[open]) #filterPane>summary{position:static}
   #panel #filterPane{flex:none}
-  #panel #firmChoices{height:auto;max-height:none;overflow:visible;scrollbar-gutter:auto}
-  #panel #firmChoices label{min-height:38px}
   #panel .global-search-wrap{margin:0}
   #panel.show-map-filters #mobileDone{display:block;position:sticky;bottom:0;flex:none;z-index:3;min-height:46px;background:var(--panel);border:0;border-top:1px solid var(--hair);font:600 14px system-ui;color:var(--accent)}
   #panel.show-map-filters #firmPanel{flex:none;min-height:0}
   #panel.show-map-filters :is(.firm-panel-body,#firms){flex:none;overflow:visible;max-height:none;scrollbar-gutter:auto}
-  #panel.show-map-filters :is(#search,#firmLookup){position:sticky;top:var(--map-tools);z-index:2;background:var(--panel-2)}
-  @media(max-height:500px){
-    #panel.show-map-filters :is(#search,#firmLookup){position:static}
-  }
-  #panel #scope,#panel #firmLookup,#panel #search,.map-directory .roster-search-sort input[type=search]{font-size:16px}
+
+
+  #panel #scope,#panel #panel #search,.map-directory .roster-search-sort input[type=search]{font-size:16px}
   #globalSearch{height:42px;font-size:16px;margin:0}
   #mobileMapTools{display:flex;align-items:center;justify-content:space-between;height:44px}
   #mobileMapTools button,#backToMap{background:none;border:none;color:var(--accent);font:600 13px system-ui;padding:0 3px;min-height:44px}

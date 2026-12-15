@@ -3051,7 +3051,6 @@ async function applyAudienceDefinition(audience){
   excludedFirms = new Set((f.excluded || []).map(String));
   setContinentalOnly(f.continentalOnly !== false, false);
   quickAct=!!f.quickAct;quickDirect=!!f.quickDirect;
-  document.getElementById("firmMode").dataset.omit="false";
   contactableOnly = !!f.contactableOnly; assetsOnly = needsAssets;
   refill(assetProducts, products);
   focusedAdvisorId = null; focusedAdvisorLabel = ""; clearLasso(false);
@@ -6975,6 +6974,8 @@ document.addEventListener("click", e => {
   if (!group) return;
   const [label, crds] = group;
   selectedFirms = crds.map(String);
+  for(const id of selectedFirms)excludedFirms.delete(id);
+  renderExcludedFirms();
   syncFirmColors();
   document.getElementById("clearFirms").hidden = false;
   redraw(true);
@@ -8440,6 +8441,7 @@ function firmDestinations(crd){
 }
 function setSelectedFirm(crd){
   crd = String(crd);
+  if(excludedFirms.delete(crd))renderExcludedFirms();
   selectedFirms = [crd]; syncFirmColors();
   document.getElementById("clearFirms").hidden = false;
 }
@@ -8989,7 +8991,7 @@ function installMapControls(){
   function group(label,key,rows) {
     const box=document.createElement("details");
     box.className="filter-group";
-    box.open=key==="sales";
+    box.open=key==="firm" && !matchMedia("(max-width:760px)").matches;
     box.innerHTML=`<summary>${label}<span data-filter-count="${key}"></span></summary>`;
     rows[0].before(box);
     box.append(...rows);
@@ -8997,8 +8999,11 @@ function installMapControls(){
   }
   const get=id=>document.getElementById(id);
   const row=id=>get(id).closest(".filter-row");
-  const firmsGroup=group("Firms","firm",[row("clearTargeting"),get("aumBands")]);
-  setupDesktopFilters(firmsGroup);
+  const aum=group("Firm AUM","aum",[row("clearTargeting"),get("aumBands")]);
+  const firmsGroup=group("Firms in view","firm",[get("firmPanel")]);
+  aum.before(firmsGroup);
+  const phone=matchMedia("(max-width:760px)");
+  phone.addEventListener("change",()=>{firmsGroup.open=!phone.matches;});
   group("Advisors and rankings","people",[get("rankedOnly").closest(".filter-switch-grid"),row("regToggle"),row("joinedFirm")]);
   group("EIC relationships","relationship",[row("roleToggle"),row("assetProductToggle"),get("assetFilterStatus")]);
   const sales=group("Sales activity","sales",[row("lastEmailed"),row("lastCalled")]);
@@ -9006,12 +9011,14 @@ function installMapControls(){
   sales.querySelector("summary").insertAdjacentHTML("afterend",'<div id="geoOutreach"></div>');
   sales.insertAdjacentHTML("afterend",'<div class="filter-row"><label class="label" for="mapColor">Map color</label><select id="mapColor" class="filter-select"><option value="standard">Standard</option><option value="assets">EIC assets</option><option value="opportunity">Opportunity</option><option value="touch">My latest interaction</option></select></div><div id="mapLegend"></div>');
   document.getElementById("geoOutreach").innerHTML=historyControls("geo");
+  setupDesktopFilters(sales);
   const sections=[
-    ["M6 3h12v18l-6-4-6 4z","Reuse or save a set of rules"],
-    ["M3 21h18M6 21V3h12v18M9 8h1m4 0h1M9 12h1m4 0h1","Include, exclude or filter by firm AUM"],
+    ["M3 21h18M6 21V3h12v18M9 8h1m4 0h1M9 12h1m4 0h1","Select firms or exclude with ×"],
+    ["M4 19h16M6 16v-4m6 4V8m6 8V4","Filter by total assets under management"],
     ["M5 21v-2a7 5 0 0 1 14 0v2M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0","Contact details, rankings and registration"],
     ["M3 21h18M6 17v-5M12 17V7M18 17V3","People and EIC products"],
-    ["M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2","Calls, emails and recent interactions"]
+    ["M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2","Calls, emails and recent interactions"],
+    ["M6 3h12v18l-6-4-6 4z","Reuse or save a set of rules"]
   ];
   document.querySelectorAll("#filterPane .filter-group > summary").forEach((summary,i)=>{
     const [path,hint]=sections[i];
@@ -9019,6 +9026,7 @@ function installMapControls(){
     label.append(...summary.childNodes);
     const sub=document.createElement("small");sub.textContent=hint;label.append(sub);
     summary.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+    if(i===0)sub.id="firmCountHint";
     summary.append(label);
   });
   const select=document.getElementById("mapColor");
@@ -9488,7 +9496,7 @@ function refreshPanel(){
     book:firmSort==="assets" && ACT_ASSETS ? teamBook([...a.ids])?.total||0 : null,
     relevantAum: relevantAumForFirm(a.crd, a.secCount||0),
   })));
-  renderFirms(document.getElementById("search").value.toLowerCase());
+  renderFirms(document.getElementById("search").value.trim().toLowerCase());
   refreshActiveFilters();
 }
 
@@ -9519,6 +9527,8 @@ function refreshPanelNational(){
     // Never leave the regional viewport's EIC book under a national map.
     renderEicNational();
     FIRMS = [];
+    document.getElementById("showMoreFirms").hidden=true;
+    document.getElementById("firmCountHint").textContent="National firm detail";
     document.getElementById("firmListMeta").textContent = NAT_DETAIL_ERROR
       ? "Firm list unavailable"
       : "Firm list loading";
@@ -9576,7 +9586,7 @@ function refreshPanelNational(){
     // national rows count placements, so allocate on the placement denominator
     relevantAum: relevantAumForFirm(a.crd, a.advisors, true),
   })));
-  renderFirms(document.getElementById("search").value.toLowerCase());
+  renderFirms(document.getElementById("search").value.trim().toLowerCase());
   refreshActiveFilters();
 }
 
@@ -9595,25 +9605,37 @@ function sortFirms(arr){
 }
 
 let FIRMS = [];
+let firmsExpanded=false, firmQuery="";
+function firmActions(f){
+  return `<button type="button" class="firm-details" data-firm-profile="${esc(f.crd)}"
+    aria-label="Details for ${esc(f.firm)}" title="Firm details">›</button>
+    <button type="button" class="firm-exclude" data-exclude-firm="${esc(f.crd)}"
+    aria-label="Exclude ${esc(f.firm)} from map" title="Exclude ${esc(f.firm)} from map">×</button>`;
+}
 function renderFirms(q){
   const box = document.getElementById("firms");
   const collisions=new Map();
   for(const f of FIRMS){const key=firmLabel(f.firm).toLowerCase();collisions.set(key,(collisions.get(key)||0)+1);}
   const list = q ? FIRMS.filter(f => firmLabel(f.firm).toLowerCase().includes(q) || f.firm.toLowerCase().includes(q) || String(f.crd).includes(q)) : FIRMS;
-  document.getElementById("firmPanel").querySelector(".block-head .label").textContent="Firms in view · "+list.length.toLocaleString();
-  const limit = 250;
-  const meta = document.getElementById("firmListMeta");
-  meta.textContent = list.length > limit
-    ? `Showing first ${limit.toLocaleString()} of ${list.length.toLocaleString()} matching firms`
-    : `Showing all ${list.length.toLocaleString()} matching firm${list.length === 1 ? "" : "s"}`;
-  meta.hidden=list.length<=limit;
-  box.innerHTML = "";
-  if (!list.length){
-    box.innerHTML = q ? '<p class="hint">No firms match this search. <button class="mini" type="button">Clear search</button></p>' :
-      '<p class="hint">No firms in view. Zoom out or clear a filter.</p>';
-    if(q)box.querySelector("button").onclick=()=>{
-      const search=document.getElementById("search");search.value="";search.focus();renderFirms("");
-    };
+  const count=document.getElementById("firmCountHint");
+  count.textContent=FIRMS.length.toLocaleString()+(FIRMS.length===1?" firm":" firms")+" · Select to filter, × to exclude";
+  if(q!==firmQuery){firmQuery=q;firmsExpanded=false;}
+  const limit=firmsExpanded?250:6;
+  const more=document.getElementById("showMoreFirms");
+  more.hidden=list.length<=6;
+  more.textContent=firmsExpanded?"Show less ▴":"Show more ▾";
+  more.setAttribute("aria-expanded",String(firmsExpanded));
+  more.onclick=()=>{
+    firmsExpanded=!firmsExpanded;
+    renderFirms(q);
+    if(!firmsExpanded)document.getElementById("panel").scrollTop=0;
+  };
+  const meta=document.getElementById("firmListMeta");
+  meta.hidden=list.length<=250 || !firmsExpanded;
+  meta.textContent="Showing the first 250 firms. Search to narrow the results.";
+  box.replaceChildren();
+  if (!list.length && !q){
+    box.innerHTML='<p class="hint">No firms in view. Zoom out or clear a filter.</p>';
     return;
   }
   list.slice(0, limit).forEach(f => {
@@ -9637,26 +9659,52 @@ function renderFirms(q){
       <b title="${scope==="US"?"Advisor placements":"Advisors"}">${f.advisors.toLocaleString()}</b>
       <small>${f.offices.toLocaleString()} office${f.offices===1?"":"s"}</small>
       <small title="${byAssets?"EIC assets":"Relevant AUM"}">${esc(metric)}${byAssets?" EIC":""}</small>`;
-    row.onclick=()=>{
-      if(document.getElementById("firmMode").dataset.omit==="true" && !selectedFirms.length)excludeFirm(f.crd,f.firm);
-      else pickFirm(f.crd,{ctrlKey:true});
-    };
+    row.onclick=()=>pickFirm(f.crd,{ctrlKey:true});
     group.append(row);
-    const more=document.createElement("details");
-    more.innerHTML=`<summary aria-label="Options for ${esc(f.firm)}">···</summary>
-      <div><button type="button" data-firm-profile="${esc(f.crd)}">Details</button>
-      <button type="button" data-exclude-firm="${esc(f.crd)}">Exclude</button></div>`;
-    more.ontoggle=()=>{if(more.open){
-      box.querySelectorAll("details[open]").forEach(d=>{if(d!==more)d.open=false;});
-      group.scrollIntoView({block:"nearest"});
-    }};
-    group.append(more);
+    group.insertAdjacentHTML("beforeend",firmActions(f));
     box.append(group);
   });
+  if(!q)return;
+  // Firms outside the current results have no local counts. Keep them separate.
+  const local=new Set(FIRMS.map(f=>String(f.crd)));
+  const others=[];
+  for(const [id,[name]] of NAT_FIRM_BY_CRD){
+    if(local.has(id)||excludedFirms.has(id))continue;
+    if(!id.includes(q)&&!name.toLowerCase().includes(q)&&!firmLabel(name).toLowerCase().includes(q))continue;
+    others.push({crd:id,firm:name});
+    if(others.length===21)break;
+  }
+  if(!list.length&&!others.length){
+    box.innerHTML='<p class="hint">No matching firms. <button class="mini" type="button">Clear search</button></p>';
+    box.querySelector("button").onclick=()=>{
+      const search=document.getElementById("search");search.value="";search.focus();renderFirms("");
+    };
+  }
+  if(!others.length)return;
+  box.insertAdjacentHTML("beforeend",'<div class="firm-outside">Outside current results</div>');
+  for(const f of others.slice(0,20)){
+    const on=selectedFirms.includes(f.crd);
+    const group=document.createElement("div");
+    group.className="firm-line";
+    group.innerHTML=`<button class="frow${on?" active":""}" type="button" aria-pressed="${on}" title="${esc(f.firm)}">
+      <span class="fn">${on?"✓ ":""}${esc(firmLabel(f.firm))}</span><small>CRD ${esc(f.crd)}</small></button>${firmActions(f)}`;
+    group.firstElementChild.onclick=()=>{
+      if(!on && scope!=="US" && !ALL.some(a=>String(a.properties.fc)===f.crd)
+          && !matchingActContacts(true).some(a=>String(a.firmCrd)===f.crd)){
+        openFirmOverview(f.crd);
+        showNotice("No advisors for this firm in the current area. See firm details for other locations.");
+        return;
+      }
+      pickFirm(f.crd,{ctrlKey:true});
+    };
+    box.append(group);
+  }
+  if(others.length>20)box.insertAdjacentHTML("beforeend",'<p class="hint">Refine your search for more firms.</p>');
 }
 
 function pickFirm(crd, event={}){
   crd = String(crd);
+  if(excludedFirms.delete(crd))renderExcludedFirms();
   const i = selectedFirms.indexOf(crd);
   const additive = event.ctrlKey || event.metaKey || event.shiftKey;
   if (additive){
@@ -10063,16 +10111,9 @@ document.getElementById("firmSort").addEventListener("click", e => {
   [...e.currentTarget.children].forEach(x => x.setAttribute("aria-pressed", x === b));
   refreshPanel();
 });
-document.getElementById("toggleFirms").addEventListener("click", e => {
-  const body = document.getElementById("firmPanelBody");
-  body.hidden = !body.hidden;
-  e.currentTarget.setAttribute("aria-expanded", String(!body.hidden));
-  e.currentTarget.textContent = body.hidden ? "show" : "hide";
-});
-
 // ---- firm search ----
 document.getElementById("search").addEventListener("input", e =>
-  renderFirms(e.target.value.toLowerCase()));
+  renderFirms(e.target.value.trim().toLowerCase()));
 
 function firmLabelForCrd(crd){
   const local = FIRMS.find(f => String(f.crd) === String(crd));
@@ -10267,16 +10308,14 @@ function refreshActiveFilters(){
   }
   if (excludedFirms.size)
     add(`${excludedFirms.size} firm${excludedFirms.size === 1 ? "" : "s"} excluded`, "excluded");
-  const tally={firm:aumSel.size+selectedFirms.length+excludedFirms.size,people:[rankedOnly,ownerOnly,contactableOnly,reg!=="all",joinedFirm].filter(Boolean).length,
+  const tally={aum:aumSel.size,firm:selectedFirms.length+excludedFirms.size,people:[rankedOnly,ownerOnly,contactableOnly,reg!=="all",joinedFirm].filter(Boolean).length,
     relationship:roleSel.size+Number(assetsOnly),sales:[mapOutreach && mapOutreach.kind!=="all",lastCalled,lastEmailed].filter(Boolean).length+Object.keys(mapOutreach?.interactions||{}).length};
   for (const node of document.querySelectorAll("[data-filter-count]")){
     const n=tally[node.dataset.filterCount]; node.textContent=n?" ("+n+")":"";
   }
   const visible=items.filter(i=>!["selects","crm","direct","ranked"].includes(i.key) && (i.key!=="assets"||assetProducts.size));
-  const advanced=visible.filter(i=>!["advisor","lasso","list","list-selected","directory"].includes(i.key)).length;
   const mobileActive=items.filter(i=>i.key!=="selects").length;
   document.querySelector("#mobileFilters span").textContent=mobileActive?"("+mobileActive+")":"";
-  document.getElementById("advancedCount").textContent=advanced?" ("+advanced+")":"";
   const wrap = document.getElementById("activeFilters");
   wrap.hidden=!visible.length;
   const chipOffset=wrap.scrollLeft;
@@ -10286,7 +10325,6 @@ function refreshActiveFilters(){
   wrap.scrollLeft=chipOffset;
   document.getElementById("filterState").hidden = false;
   document.getElementById("resetAll").hidden = !items.some(i=>i.key!=="selects");
-  updateFirmPicker();
 }
 
 function syncFilterButtons(){
@@ -10310,7 +10348,6 @@ function resetAllFilters(){
   emailScope = "me"; callScope = "me"; activityOptionCache.clear();
   ownerOnly = false;
   rankedOnly = false;
-  document.getElementById("firmMode").dataset.omit="false";
   quickAct=quickDirect=false;
   contactableOnly = false; assetsOnly = false;
   assetProducts.clear();
@@ -10357,7 +10394,7 @@ document.getElementById("activeFilters").addEventListener("click", e => {
   if (key === "direct") quickDirect=false;
   if (key === "contactable") contactableOnly = false;
   if (key === "assets"){ assetsOnly = false; assetProducts.clear(); }
-  if (key === "excluded") {excludedFirms.clear();document.getElementById("firmMode").dataset.omit="false";}
+  if (key === "excluded") excludedFirms.clear();
   syncFilterButtons(); redraw();
 });
 
@@ -12318,7 +12355,6 @@ function excludeFirm(crd, name){
 
 function includeFirm(crd){
   excludedFirms.delete(String(crd));
-  if(!excludedFirms.size)document.getElementById("firmMode").dataset.omit="false";
   syncFilterButtons();
   redraw();
 }
@@ -12331,24 +12367,22 @@ function renderExcludedFirms(){
   const pills = [...excludedFirms].map(crd => {
     const name = EXCLUDED_NAMES.get(crd) || firmLabelForCrd(crd) || `CRD ${crd}`;
     return `<button type="button" class="excl-pill" data-include-firm="${esc(crd)}" ` +
-           `title="Put ${esc(name)} back on the map">${esc(name)}</button>`;
+           `title="Restore ${esc(name)} to the map"><span>${esc(firmLabel(name))}</span><b>Undo</b></button>`;
   }).join("");
   slot.innerHTML = `<span class="excl-label">Excluded</span>${pills}` +
-    `<button type="button" class="mini" id="clearExcluded">clear all</button>`;
+    (excludedFirms.size>1 ? '<button type="button" class="mini" id="clearExcluded">Restore all</button>' : '');
 }
 
 document.addEventListener("click", e => {
   const off = e.target.closest("[data-exclude-firm]");
   if (off){
     e.preventDefault(); e.stopPropagation();
-    const row = off.closest(".firm-line")?.querySelector(".frow");
-    excludeFirm(off.dataset.excludeFirm, row?.querySelector(".fn")?.textContent.trim());
+    excludeFirm(off.dataset.excludeFirm,firmLabel(firmLabelForCrd(off.dataset.excludeFirm)));
     return;
   }
   const on = e.target.closest("[data-include-firm]");
   if (on){ e.preventDefault(); includeFirm(on.dataset.includeFirm); return; }
   if (e.target.closest("#clearExcluded")){
-    document.getElementById("firmMode").dataset.omit="false";
     excludedFirms.clear(); syncFilterButtons(); redraw();
   }
 });
@@ -12386,7 +12420,7 @@ function setupDesktopFilters(group){
   const saved=document.createElement("details");
   saved.className="filter-group";
   saved.innerHTML='<summary>Saved filters</summary><div id="savedRules"></div><button class="mini" id="saveRules">Save current filters…</button>';
-  group.before(saved);
+  group.after(saved);
   saved.ontoggle=async()=>{
     if(!saved.open)return;
     const slot=get("savedRules");
@@ -12407,66 +12441,6 @@ function setupDesktopFilters(group){
     await openMapListAction();
     const mode=get("mapListMode");
     if(mode){mode.value="dynamic";mode.dispatchEvent(new Event("change",{bubbles:true}));saved.open=false;}
-  };
-  group.querySelector("summary").insertAdjacentHTML("afterend",`<div class="seg" id="firmMode"><button aria-pressed="true">Include selected</button><button aria-pressed="false">Exclude selected</button></div>
-    <input type="search" id="firmLookup" aria-label="Search firms" placeholder="Search firms or CRD">
-    <div id="firmChoices"></div><button class="mini" id="resetFirms">Clear firms</button>`);
-  group.ontoggle=()=>{get("firmChoices").pinned=null;updateFirmPicker()};
-  get("firmPanel").querySelector(".block-head").insertAdjacentHTML("afterend",'<button class="mini" id="endExclude">Excluding firms · Return to include</button>');
-  get("endExclude").onclick=()=>{get("firmMode").dataset.omit="false";updateFirmPicker()};
-  get("firmLookup").oninput=updateFirmPicker;
-  get("firmMode").onclick=e=>{
-    if(!e.target.matches("button"))return;
-    const omit=e.target===get("firmMode").lastElementChild;
-    if(e.target.getAttribute("aria-pressed")==="true")return;
-    const ids=[...new Set([...selectedFirms,...excludedFirms])];
-    selectedFirms=omit?[]:ids; excludedFirms=new Set(omit?ids:[]);
-    get("firmMode").dataset.omit=String(omit);
-    syncFirmColors();get("clearFirms").hidden=!selectedFirms.length;syncFilterButtons();redraw();updateFirmPicker();
-  };
-  get("resetFirms").onclick=()=>{
-    get("firmMode").dataset.omit="false";
-    get("firmLookup").value="";selectedFirms=[];excludedFirms.clear();syncFirmColors();
-    get("clearFirms").hidden=true;syncFilterButtons();redraw();updateFirmPicker();
-  };
-}
-function updateFirmPicker(){
-  const mode=document.getElementById("firmMode");
-  if(!mode)return;
-  if(!excludedFirms.size && mode.dataset.hadExclusions==="true")mode.dataset.omit="false";
-  mode.dataset.hadExclusions=String(excludedFirms.size>0);
-  const omit=!selectedFirms.length && mode.dataset.omit==="true";
-  document.getElementById("firmPanel").classList.toggle("omit-mode",omit);
-  if(!mode.closest("details").open)return;
-  mode.dataset.omit=String(omit);
-  [...mode.children].forEach((b,i)=>b.setAttribute("aria-pressed",String(!!i===omit)));
-  const q=document.getElementById("firmLookup").value.trim().toLowerCase();
-  const host=document.getElementById("firmChoices");
-  const old=host.scrollTop;
-  const signature=scope+"|"+q;
-  const candidates=new Map(host.signature===signature?host.pinned:[]);
-  for(const f of FIRMS)candidates.set(f.crd,f.firm);
-  for(const id of [...selectedFirms,...excludedFirms])
-    if(!candidates.has(id))candidates.set(id,NAT_FIRM_BY_CRD.get(id)?.[0]||EXCLUDED_NAMES.get(id)||id);
-  host.signature=signature;
-  if(q)for(const [id,f] of NAT_FIRM_BY_CRD)if(id.includes(q)||f[0].toLowerCase().includes(q))candidates.set(id,f[0]);
-  const rows=[],displayed=new Map();
-  for(const [id,name] of candidates){
-    if(q && ![id,name,firmLabel(name)].join(" ").toLowerCase().includes(q))continue;
-    displayed.set(id,name);
-    const checked=selectedFirms.includes(id)||excludedFirms.has(id);
-    rows.push(`<label title="${esc(name)} · CRD ${esc(id)}"><input type="checkbox" value="${esc(id)}" ${checked?"checked":""}>${esc(firmLabel(name))}${excludedFirms.has(id)?" (excluded)":""}</label>`);
-    if(rows.length===80)break;
-  }
-  const focused=host.contains(document.activeElement)?document.activeElement.value:null;
-  host.pinned=displayed;
-  host.innerHTML=rows.join("")||"No matching firms";host.scrollTop=old;
-  if(focused)Array.from(host.querySelectorAll("input")).find(x=>x.value===focused)?.focus({preventScroll:true});
-  host.onchange=e=>{
-    const id=e.target.value;
-    if(excludedFirms.has(id))includeFirm(id);
-    else if(omit)excludeFirm(id,candidates.get(id));
-    else pickFirm(id,{ctrlKey:true});
   };
 }
 function syncQuickFilters(){

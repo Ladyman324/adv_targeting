@@ -30,10 +30,10 @@
   <link rel="stylesheet" href="vendor/leaflet.css">
   <link rel="stylesheet" href="vendor/MarkerCluster.css">
   <link rel="stylesheet" href="vendor/MarkerCluster.Default.css">
-  <link rel="stylesheet" href="style.css?v=53a5b7da8b">
-  <link rel="stylesheet" href="contact-activity.css?v=53a5b7da8b">
-  <link rel="stylesheet" href="mobile-nav.css?v=53a5b7da8b">
-  <link rel="stylesheet" href="email.css?v=53a5b7da8b">
+  <link rel="stylesheet" href="style.css?v=7bc09e116e">
+  <link rel="stylesheet" href="contact-activity.css?v=7bc09e116e">
+  <link rel="stylesheet" href="mobile-nav.css?v=7bc09e116e">
+  <link rel="stylesheet" href="email.css?v=7bc09e116e">
 </head>
 <body>
   <svg class="action-icon-library" width="0" height="0" aria-hidden="true" focusable="false">
@@ -123,8 +123,7 @@
         </div>
       </header>
 
-      <details class="advanced-panel" id="filterPane">
-        <summary><span class="filter-open-label">All filters</span><span class="filter-return-label">← Back to firms in view</span><span id="advancedCount"></span></summary>
+      <section class="advanced-panel" id="filterPane" aria-label="Map filters">
         <div class="filter-row">
           <span class="label">Firm AUM</span>
           <button id="clearTargeting" class="mini" hidden>clear</button>
@@ -261,26 +260,25 @@
             </select>
           </div>
         </div>
-      </details>
+      </section>
 
-      <section class="block grow" id="firmPanel">
+      <section id="firmPanel" aria-label="Firm selection">
         <div class="block-head">
-          <span class="label">Firms in view</span>
+          <input id="search" type="search" placeholder="Search firms or CRD" aria-label="Search firms in view and nationwide" autocomplete="off">
           <div class="firm-head-actions">
             <div id="firmSort" hidden>
               <button data-sort="advisors" aria-pressed="true">Advisors</button>
               <button data-sort="relevant" aria-pressed="false" title="Equities plus Funds/ETFs">Relevant AUM</button>
             </div>
             <select id="firmOrder" aria-label="Sort firms"><option value="advisors">Advisors</option><option value="relevant">Relevant AUM</option><option value="assets">EIC assets</option><option value="name">Name</option></select>
-            <button id="clearFirms" class="mini" hidden>clear</button>
-            <button id="toggleFirms" class="mini" aria-expanded="true">hide</button>
           </div>
         </div>
         <div id="firmPanelBody" class="firm-panel-body">
           <div id="excludedFirms" class="excluded-firms" hidden></div>
-          <input id="search" type="search" placeholder="Filter firms in view" aria-label="Filter firms in view" autocomplete="off">
-          <p id="firmListMeta" class="hint"></p>
+          <p id="firmListMeta" class="hint" hidden></p>
           <div id="firms" class="firms"></div>
+          <button type="button" id="showMoreFirms" class="mini" aria-controls="firms" hidden>Show more</button>
+          <div class="firm-reset"><button id="clearFirms" class="mini" hidden>Clear selected firms</button></div>
         </div>
       </section>
 
@@ -384,15 +382,15 @@
   <script src="vendor/leaflet-heat.js"></script>
   <!-- Shared with the field view: one definition of what a call outcome is,
        one queue, one do-not-call list. Loaded before app.js, which uses it. -->
-  <script src="dial.js?v=53a5b7da8b"></script>
-  <script src="training.js?v=53a5b7da8b"></script>
-  <script src="list_import.js?v=53a5b7da8b"></script>
-  <script src="asset-product-filters.js?v=53a5b7da8b"></script>
-  <script src="office-index.js?v=53a5b7da8b"></script>
-<script src="contact-activity.js?v=53a5b7da8b"></script>
-<script src="mobile-nav.js?v=53a5b7da8b"></script>
-  <script src="act-addresses.js?v=53a5b7da8b"></script>
-  <script src="app.js?v=53a5b7da8b"></script>
-  <script src="email.js?v=53a5b7da8b"></script>
+  <script src="dial.js?v=7bc09e116e"></script>
+  <script src="training.js?v=7bc09e116e"></script>
+  <script src="list_import.js?v=7bc09e116e"></script>
+  <script src="asset-product-filters.js?v=7bc09e116e"></script>
+  <script src="office-index.js?v=7bc09e116e"></script>
+<script src="contact-activity.js?v=7bc09e116e"></script>
+<script src="mobile-nav.js?v=7bc09e116e"></script>
+  <script src="act-addresses.js?v=7bc09e116e"></script>
+  <script src="app.js?v=7bc09e116e"></script>
+  <script src="email.js?v=7bc09e116e"></script>
 </body>
 </html>

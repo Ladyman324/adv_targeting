@@ -80,3 +80,22 @@ test("A full Field list offers a continuation without changing the queue",async(
  assert.equal(D.state.cursor,17);
  assert.equal(D.state.items.length,1000);
 });
+
+test("A storage rejection rolls back the pending contact and offers a continuation",async()=>{
+ const {ctx,D,prompts}=fixture();
+ const items=rows(900).map(r=>({...r,firm:"A".repeat(115),email:"B".repeat(110)}));
+ Object.assign(D.state,{listId:"current",items,listName:"Test",cursor:12,ready:true,problem:""});
+ ctx.confirm=msg=>{prompts.push(msg);return false;};
+ ctx.fetch=async(url,opts)=>{
+   const write=["PUT","PATCH"].includes(opts.method);
+   return {ok:!write,status:write?413:200,headers:{get:()=>"application/json"},json:async()=>write
+     ? {error:"This list exceeds its storage budget; narrow the selection."}
+     : url.includes("id=")?{name:"Test",items}:{lists:[]}};
+ };
+ const item=rows(1,901)[0];
+ assert.equal((await D.add(item)).cancelled,true);
+ assert.equal((await D.addToList("current",item)).cancelled,true);
+ assert.equal(prompts.length,2);
+ assert.equal(D.state.items.length,900);
+ assert.equal(D.state.cursor,12);
+});
