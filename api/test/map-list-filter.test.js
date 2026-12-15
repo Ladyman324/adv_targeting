@@ -17,7 +17,7 @@ test("map list scopes count contacts once and keep selected, visible, and matchi
   items.push({ crd:noPin.contactKey });
   const pass = () => true;
   const context = {
-    quickAct:false,quickDirect:false,mapOutreach:null, scope:"GA", listWorkspace:{ owner:{ id:"owner" } }, ALL:[feature("100", -84), feature("100", -84.1), feature("200", -82), feature("300", -84)],
+    quickAct:false,quickDirect:false,quickEmail:false,quickPhone:false,mapOutreach:null, scope:"GA", listWorkspace:{ owner:{ id:"owner" } }, ALL:[feature("100", -84), feature("100", -84.1), feature("200", -82), feature("300", -84)],
     map:{ getBounds:() => ({ contains:([, lon]) => lon >= west && lon <= -83 }) },
     Dial:{ MAX_QUEUE:1000, readList:async (id, owner) => {
       assert.equal(id, "prospects"); assert.equal(owner, "owner"); return { name:"Prospects", items };

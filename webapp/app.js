@@ -187,7 +187,7 @@ try { const sort=localStorage.getItem("map.firmOrder"); if(["relevant","name","a
 let ownerOnly = false;              // Advanced: only firm owners and officers
 let rankedOnly = false;             // Advanced: only advisors on a published ranking
 let roleSel = new Set();            // Key Person / Research / Scheduler; union when multiple
-let quickAct=false, quickDirect=false;
+let quickAct=false, quickDirect=false, quickEmail=false, quickPhone=false;
 let contactableOnly = false;        // only advisors with an email or a phone on file
 let assetsOnly = false;             // only advisors in the canonical ACT account book
 const assetProducts = new Set();    // empty + assetsOnly = Any EIC; specific products match with OR
@@ -285,6 +285,10 @@ function listActContactPassesFilters(contact,ignoreSelected=false){
   const states = scope.startsWith("T:") ? TERRITORIES[scope.slice(2)] : [scope];
   const state = contact.primary?.state;
   const firm = NAT_FIRM_BY_CRD.get(contact.firmCrd);
+  if (quickEmail || quickPhone){
+    const details=ActAddresses.current(contact.contactKey) || contact;
+    if ((quickEmail && !details.email) || (quickPhone && !details.phone)) return false;
+  }
   return (!quickDirect || hasDirect(contact.contactKey)) && states?.includes(state)
     && (ignoreSelected || !selectedFirms.length || selectedFirms.includes(String(contact.firmCrd)))
     && !excludedFirms.has(contact.firmCrd)
@@ -1160,7 +1164,7 @@ function loadActAssets(){
   ACT_ASSETS_ERROR = "";
   return fetch(dataUrl("act_assets.json"))
     .then(r => { if (!r.ok) throw new Error(`EIC assets ${r.status}`); return r.json(); })
-    .then(j => { ACT_ASSETS = j; supportReady("act"); })
+    .then(j => { ACT_ASSETS = j; supportReady("act"); if(quickEmail || quickPhone)refreshChannelContacts(); })
     .catch(err => {
       ACT_ASSETS = null;
       ACT_ASSETS_ERROR = err.message || String(err);
@@ -2271,7 +2275,7 @@ function renderDialer(){
    * list existed, was correct, and was unreachable. That is how this feature
    * came to look like it had never been built. */
   const standing = Object.keys(ROLE_META).reduce((n, kind) => n + flaggedAdvisors(kind).length, 0);
-  dock.hidden = !n && ordinaryLists.length < 2 && !S.problem && !standing;
+  dock.hidden = !n && !ordinaryLists.some(list=>list.id!==S.listId) && !S.problem && !standing;
   if (dock.hidden) { dialMenuOpen = false; return; }
 
   const bar = document.getElementById("dialerBar");
@@ -2984,7 +2988,8 @@ function audienceScopeDefinition(){
 function captureAudienceDefinition(){
   const interactions=mapOutreach?.interactions;
   const outreach=mapOutreach && mapOutreach.kind!=="all" && {kind:mapOutreach.kind,days:mapOutreach.days,scope:mapOutreach.scope};
-  return { version:interactions ? 4 : quickAct || quickDirect || outreach ? 3 : assetProducts.size ? 2 : 1, scope:audienceScopeDefinition(), filters:{
+  return { version:quickEmail || quickPhone ? 5 : interactions ? 4 : quickAct || quickDirect || outreach ? 3 : assetProducts.size ? 2 : 1, scope:audienceScopeDefinition(), filters:{
+    ...(quickEmail?{quickEmail:true}:{}), ...(quickPhone?{quickPhone:true}:{}),
     ...(interactions?{interactions}:{}), ...(quickAct?{quickAct:true}:{}), ...(quickDirect?{quickDirect:true}:{}), ...(outreach?{outreach}:{}),
     selectedFirms:[...selectedFirms], selectsOnly, aum:[...aumSel], roles:[...roleSel], reg,
     lastEmailed, lastCalled, joinedFirm, ownerOnly, emailScope, callScope,
@@ -3007,20 +3012,23 @@ async function saveDynamicList(name, description, definition){
 }
 async function applyAudienceDefinition(audience){
   const definition = audience && audience.definition;
-  if (!definition || ![1, 2, 3, 4].includes(definition.version)) throw new Error("This audience uses an unsupported rule version.");
+  if (!definition || ![1, 2, 3, 4, 5].includes(definition.version)) throw new Error("This audience uses an unsupported rule version.");
   const f = definition.filters || {};
   const rule=f.outreach;
   if(definition.version===3 && !(f.quickAct||f.quickDirect||rule))throw Error("Incomplete saved filters.");
   if(rule && (!Object.hasOwn(Outreach.names,rule.kind)||rule.kind==="all"||
       ![30,60,90,180,365].includes(rule.days)||!["me","team"].includes(rule.scope)||
       (Outreach.personal(rule.kind)&&rule.scope!=="me")))throw Error("Unsupported outreach filter.");
-  if((f.quickAct||f.quickDirect) && !await loadContacts())throw Error("Contact data unavailable.");
-  if (!!f.interactions !== (definition.version===4)) throw Error("Unsupported interaction filters.");
+  const channels=f.quickEmail===true || f.quickPhone===true;
+  if(channels!==(definition.version===5))throw Error("This audience uses unsupported contact filters.");
+  if((channels||f.quickAct||f.quickDirect) && !await loadContacts())throw Error("Contact data unavailable.");
+  if (!channels && !!f.interactions !== (definition.version===4)) throw Error("Unsupported interaction filters.");
   const options=rule || f.interactions ? {...(rule||{kind:"all",scope:"me",days:30}),interactions:f.interactions,now:Date.now()} : null;
   if (options) await loadOutreachRules(options);
   const products = AssetProductFilters.normalize(f.assetProducts);
   const needsAssets = !!f.assetsOnly || products.length > 0;
-  if (needsAssets && SUPPORT.act !== "ready") await loadRegionalSupport();
+  if ((needsAssets || channels) && SUPPORT.act !== "ready") await loadRegionalSupport();
+  if(channels)await loadChannelContacts();
   if (needsAssets && SUPPORT.act !== "ready")
     throw new Error("EIC account-book data is unavailable for this saved audience.");
   const target = definition.scope && definition.scope.value;
@@ -3050,7 +3058,7 @@ async function applyAudienceDefinition(audience){
   ownerOnly = !!f.ownerOnly; rankedOnly = !!f.rankedOnly;
   excludedFirms = new Set((f.excluded || []).map(String));
   setContinentalOnly(f.continentalOnly !== false, false);
-  quickAct=!!f.quickAct;quickDirect=!!f.quickDirect;
+  quickAct=!!f.quickAct;quickDirect=!!f.quickDirect;quickEmail=!!f.quickEmail;quickPhone=!!f.quickPhone;
   contactableOnly = !!f.contactableOnly; assetsOnly = needsAssets;
   refill(assetProducts, products);
   focusedAdvisorId = null; focusedAdvisorLabel = ""; clearLasso(false);
@@ -6582,7 +6590,8 @@ const dialReady = PERF.time("dial.init", () => Dial.init()).then(() => {
 // final label was removed elsewhere.
 document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState !== "visible" || !Dial.state.ready) return;
-  try { await Dial.fetchFlags(); renderDialer(); } catch { /* stale labels remain visible */ }
+  await Promise.allSettled([Dial.fetchFlags(), Dial.loadLists()]);
+  renderDialer();
 });
 
 let supportTimer = null;
@@ -7596,7 +7605,7 @@ function applyScopeUI(){
     el.querySelectorAll("input,button,select").forEach(c => { c.disabled = national; });
   });
   if (national) {
-    quickAct=quickDirect=false;
+    quickAct=quickDirect=quickEmail=quickPhone=false;
     colorMode="standard";
     document.getElementById("mapColor").value=colorMode;
     paintColorLegend();
@@ -8338,13 +8347,13 @@ function passesRanked(p){
 // record with neither is a name, and filtering to "has contact data" must not
 // return names.
 function passesContactable(p){
-  if (!contactableOnly) return true;
+  if (!contactableOnly && !quickEmail && !quickPhone) return true;
   // The switch cannot be turned on before contacts.json lands (see
   // syncContactSwitches), so this is a belt-and-braces guard: if it somehow
   // is on, pass everything rather than reporting an empty state as fact.
   if (!CONTACTS_READY) return true;
   const c = contactFor(p.id);
-  return !!(c && (c.e || c.w || c.c));
+  return !!(c && (c.e || c.w || c.c) && (!quickEmail || c.e) && (!quickPhone || c.w || c.c));
 }
 // One source decides both the filter and the EIC summary: the current,
 // ACT account artifact, keyed by advisor CRD or ACT! contact key. contacts.json still supplies contact and team
@@ -9004,8 +9013,8 @@ function installMapControls(){
   aum.before(firmsGroup);
   const phone=matchMedia("(max-width:760px)");
   phone.addEventListener("change",()=>{firmsGroup.open=!phone.matches;});
-  group("Advisors and rankings","people",[get("rankedOnly").closest(".filter-switch-grid"),row("regToggle"),row("joinedFirm")]);
-  group("EIC relationships","relationship",[row("roleToggle"),row("assetProductToggle"),get("assetFilterStatus")]);
+  const people=group("Advisors and rankings","people",[get("rankedOnly").closest(".filter-switch-grid"),row("regToggle"),row("joinedFirm")]);
+  const relationships=group("EIC relationships","relationship",[row("roleToggle"),row("assetProductToggle"),get("assetFilterStatus")]);
   const sales=group("Sales activity","sales",[row("lastEmailed"),row("lastCalled")]);
   sales.classList.add("sales-activity");
   sales.querySelector("summary").insertAdjacentHTML("afterend",'<div id="geoOutreach"></div>');
@@ -9029,6 +9038,7 @@ function installMapControls(){
     if(i===0)sub.id="firmCountHint";
     summary.append(label);
   });
+  firmsGroup.after(sales,relationships,people,aum);
   const select=document.getElementById("mapColor");
   select.onchange=async()=>{
     const mode=select.value;
@@ -9622,13 +9632,19 @@ function renderFirms(q){
   if(q!==firmQuery){firmQuery=q;firmsExpanded=false;}
   const limit=firmsExpanded?250:6;
   const more=document.getElementById("showMoreFirms");
+  const collapse=document.getElementById("collapseFirms");
+  collapse.hidden=!firmsExpanded || list.length<=6;
+  collapse.onclick=()=>more.click();
   more.hidden=list.length<=6;
   more.textContent=firmsExpanded?"Show less ▴":"Show more ▾";
   more.setAttribute("aria-expanded",String(firmsExpanded));
   more.onclick=()=>{
     firmsExpanded=!firmsExpanded;
     renderFirms(q);
-    if(!firmsExpanded)document.getElementById("panel").scrollTop=0;
+    if(!firmsExpanded){
+      document.getElementById("panel").scrollTop=0;
+      more.focus({preventScroll:true});
+    }
   };
   const meta=document.getElementById("firmListMeta");
   meta.hidden=list.length<=250 || !firmsExpanded;
@@ -9783,7 +9799,7 @@ function activityFilterSignature(kind){
     kind === 'email' ? lastCalled : lastEmailed, emailScope, callScope,
     selectedFirms, selectsOnly, [...aumSel].sort(), [...roleSel].sort(), reg, joinedFirm,
     ownerOnly, rankedOnly, [...excludedFirms].sort(), continentalOnly,
-    contactableOnly, quickAct, quickDirect, assetsOnly, [...assetProducts].sort(), SUPPORT.act, lassoPolygon,
+    contactableOnly, quickAct, quickDirect, quickEmail, quickPhone, assetsOnly, [...assetProducts].sort(), SUPPORT.act, lassoPolygon,
     CONTACTS_READY, SUPPORT.owner, SUPPORT.barrons, SUPPORT.forbes,
   ]);
 }
@@ -9950,6 +9966,9 @@ function wireContactSwitch(id, get, set, emptyMsg, label){
   });
   return sync;
 }
+const syncDirectUI = wireContactSwitch("directOnly",
+  () => quickDirect, v => { quickDirect = v; },
+  "No advisors with direct lines match the current filters.", "advisors with direct lines");
 const syncContactableUI = wireContactSwitch("contactableOnly",
   () => contactableOnly, v => { contactableOnly = v; },
   "No advisors with contact data match the current filters.",
@@ -10296,7 +10315,9 @@ function refreshActiveFilters(){
       return distinctCount=ids.size.toLocaleString();
     };
     if (quickAct) add("In ACT!","crm");
-    if (quickDirect) add("Direct","direct");
+    if (quickEmail) add("Email","email");
+    if (quickPhone) add("Phone","phone");
+    if (quickDirect) add("Direct line","direct");
     if (contactableOnly) add(`Email/phone · ${distinct()}`, "contactable");
     if (assetsOnly) add(`EIC assets: ${AssetProductFilters.label([...assetProducts])} (${distinct()})`, "assets");
     if (rankedOnly){
@@ -10308,12 +10329,12 @@ function refreshActiveFilters(){
   }
   if (excludedFirms.size)
     add(`${excludedFirms.size} firm${excludedFirms.size === 1 ? "" : "s"} excluded`, "excluded");
-  const tally={aum:aumSel.size,firm:selectedFirms.length+excludedFirms.size,people:[rankedOnly,ownerOnly,contactableOnly,reg!=="all",joinedFirm].filter(Boolean).length,
+  const tally={aum:aumSel.size,firm:selectedFirms.length+excludedFirms.size,people:[rankedOnly,ownerOnly,quickDirect,contactableOnly,reg!=="all",joinedFirm].filter(Boolean).length,
     relationship:roleSel.size+Number(assetsOnly),sales:[mapOutreach && mapOutreach.kind!=="all",lastCalled,lastEmailed].filter(Boolean).length+Object.keys(mapOutreach?.interactions||{}).length};
   for (const node of document.querySelectorAll("[data-filter-count]")){
     const n=tally[node.dataset.filterCount]; node.textContent=n?" ("+n+")":"";
   }
-  const visible=items.filter(i=>!["selects","crm","direct","ranked"].includes(i.key) && (i.key!=="assets"||assetProducts.size));
+  const visible=items.filter(i=>!["selects","crm","email","phone","ranked"].includes(i.key) && (i.key!=="assets"||assetProducts.size));
   const mobileActive=items.filter(i=>i.key!=="selects").length;
   document.querySelector("#mobileFilters span").textContent=mobileActive?"("+mobileActive+")":"";
   const wrap = document.getElementById("activeFilters");
@@ -10335,6 +10356,7 @@ function syncFilterButtons(){
   syncOwnerUI();
   syncRankedUI();
   syncContactableUI();
+  syncDirectUI();
   syncAssetsUI();
   renderExcludedFirms();
 }
@@ -10348,7 +10370,7 @@ function resetAllFilters(){
   emailScope = "me"; callScope = "me"; activityOptionCache.clear();
   ownerOnly = false;
   rankedOnly = false;
-  quickAct=quickDirect=false;
+  quickAct=quickDirect=quickEmail=quickPhone=false;
   contactableOnly = false; assetsOnly = false;
   assetProducts.clear();
   excludedFirms.clear();
@@ -10392,6 +10414,8 @@ document.getElementById("activeFilters").addEventListener("click", e => {
   if (key === "ranked") rankedOnly = false;
   if (key === "crm") quickAct=false;
   if (key === "direct") quickDirect=false;
+  if (key === "email") quickEmail=false;
+  if (key === "phone") quickPhone=false;
   if (key === "contactable") contactableOnly = false;
   if (key === "assets"){ assetsOnly = false; assetProducts.clear(); }
   if (key === "excluded") excludedFirms.clear();
@@ -10410,7 +10434,7 @@ function joinLabels(labels){
 
 function captureAdvisorFilters(){
   return {
-    selectedFirms:[...selectedFirms], selectsOnly, mapOutreach, quickAct, quickDirect,
+    selectedFirms:[...selectedFirms], selectsOnly, mapOutreach, quickAct, quickDirect, quickEmail, quickPhone,
     aum:[...aumSel], roles:[...roleSel], reg, lastEmailed, lastCalled, joinedFirm,
     emailScope, callScope, ownerOnly, rankedOnly, excluded:[...excludedFirms],
     contactableOnly, assetsOnly, assetProducts:[...assetProducts],
@@ -10438,7 +10462,7 @@ function restoreAdvisorFilters(saved){
   joinedFirm = saved.joinedFirm || "";
   ownerOnly = !!saved.ownerOnly;
   rankedOnly = !!saved.rankedOnly;
-  quickAct=!!saved.quickAct; quickDirect=!!saved.quickDirect;
+  quickAct=!!saved.quickAct; quickDirect=!!saved.quickDirect; quickEmail=!!saved.quickEmail; quickPhone=!!saved.quickPhone;
   contactableOnly = !!saved.contactableOnly;
   refill(assetProducts, AssetProductFilters.normalize(saved.assetProducts));
   assetsOnly = !!saved.assetsOnly || assetProducts.size > 0;
@@ -10483,7 +10507,9 @@ function relaxFiltersForAdvisor(features, advisorName, announce=true){
   if (rankedOnly && !props.some(passesRanked)){ rankedOnly = false; add("the ranked-advisor filter"); }
   if (quickAct && !props.some(p=>linkedToAct(p.id))){quickAct=false;add("In ACT!");}
   if (quickDirect && !props.some(p=>hasDirect(p.id))){quickDirect=false;add("Direct");}
-  if (contactableOnly && !props.some(passesContactable)){ contactableOnly = false; add("the contact-data filter"); }
+  if (quickEmail && !props.some(p=>contactFor(p.id)?.e)){quickEmail=false;add("Email");}
+  if (quickPhone && !props.some(p=>{const c=contactFor(p.id);return c?.w || c?.c;})){quickPhone=false;add("Phone");}
+  if (contactableOnly && !props.some(p=>{const c=contactFor(p.id);return c?.e || c?.w || c?.c;})){ contactableOnly = false; add("the contact-data filter"); }
   if (assetsOnly && !props.some(passesHasAssets)){
     assetsOnly = false; assetProducts.clear(); add("the EIC-product filter");
   }
@@ -11289,7 +11315,7 @@ function locationRosterSections(rows, sort, prioritize){
 function hasLocationFilters(location){
   return !!(directoryIds || selectedFirms.length || excludedFirms.size || lassoPolygon || mapListFilter
     || AUM_BOUNDS.length || selectsOnly || roleSel.size || reg !== "all" || ownerOnly
-    || mapOutreach || lastEmailed || lastCalled || joinedFirm || contactableOnly || quickDirect || quickAct || assetsOnly || rankedOnly
+    || mapOutreach || lastEmailed || lastCalled || joinedFirm || contactableOnly || quickDirect || quickEmail || quickPhone || quickAct || assetsOnly || rankedOnly
     || (continentalOnly && location.feats.some(f => !passesContinental(f.properties))));
 }
 
@@ -12397,6 +12423,8 @@ function firmLabel(name){
 }
 function setupDesktopFilters(group){
   const get=id=>document.getElementById(id);
+  const header=get("panel").querySelector("header");
+  new ResizeObserver(()=>get("panel").style.setProperty("--filters-offset",header.offsetHeight+"px")).observe(header);
   get("filterState").querySelector(".label").after(get("activeFilters"));
   get("activeFilters").addEventListener("wheel",e=>{
     const bar=e.currentTarget;
@@ -12413,7 +12441,9 @@ function setupDesktopFilters(group){
       if(!assetsOnly)return get("assetProductToggle").querySelector('[data-product="any"]').click();
       assetsOnly=false;assetProducts.clear();syncAssetsUI();
     }
-    if(key==="direct")quickDirect=!quickDirect;
+    if(key==="email")quickEmail=!quickEmail;
+    if(key==="phone")quickPhone=!quickPhone;
+    if((key==="email" || key==="phone") && (quickEmail || quickPhone))refreshChannelContacts();
     if(key==="crm")quickAct=!quickAct;
     redraw();
   };
@@ -12443,10 +12473,25 @@ function setupDesktopFilters(group){
     if(mode){mode.value="dynamic";mode.dispatchEvent(new Event("change",{bubbles:true}));saved.open=false;}
   };
 }
+// The ACT!-only asset index records "contactable" without naming a channel.
+let channelRequest;
+async function loadChannelContacts(){
+  const missing=Object.keys(ACT_ASSETS?.act_contacts || {}).filter(key=>!ActAddresses.current(key));
+  if(!missing.length)return;
+  if(!channelRequest)channelRequest=ActAddresses.loadListContacts(missing.map(crd=>({crd})))
+    .finally(()=>{channelRequest=null;});
+  await channelRequest;
+}
+function refreshChannelContacts(){
+  if(!ACT_ASSETS)return;
+  loadChannelContacts().then(()=>{if(quickEmail || quickPhone)redraw();}).catch(()=>{
+    if(quickEmail || quickPhone)showNotice("Some ACT! contact details could not be checked. Results may be incomplete.");
+  });
+}
 function syncQuickFilters(){
   const bar=document.getElementById("quickFilters");
   bar.hidden=scope==="US";
-  const states={crm:quickAct,direct:quickDirect,rank:rankedOnly,book:assetsOnly};
+  const states={email:quickEmail,phone:quickPhone,crm:quickAct,rank:rankedOnly,book:assetsOnly};
   for(const b of bar.children){
     const k=b.dataset.quick;
     b.disabled=scope==="US"||(k==="book"?SUPPORT.act!=="ready":k==="rank"?document.getElementById("rankedOnly").disabled:!CONTACTS_READY);

@@ -100,15 +100,32 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.click('#quickFilters [data-quick="crm"]');
  assert(await page.evaluate(()=>quickAct && ALL.every(f=>!passesFilters(f.properties)||linkedToAct(f.properties.id))));
  await page.click('#quickFilters [data-quick="crm"]');
- await page.click('#quickFilters [data-quick="direct"]');
+ assert.deepEqual(await page.locator("#quickFilters button").allTextContents(),["Email","Phone","In ACT!","EIC Assets","Ranked"]);
+ assert.deepEqual(await page.locator("#filterPane .filter-group>summary div").evaluateAll(nodes=>nodes.map(n=>n.firstChild.textContent)),
+  ["Firms in view","Sales activity","EIC relationships","Advisors and rankings","Firm AUM","Saved filters"]);
+ await page.click('[data-quick="email"]');
+ assert(await page.evaluate(()=>quickEmail && ALL.every(f=>!passesFilters(f.properties)||contactFor(f.properties.id)?.e)));
+ await page.click('[data-quick="phone"]');
+ assert(await page.evaluate(()=>quickPhone && quickEmail && captureAudienceDefinition().version===5 &&
+  ALL.every(f=>{const c=contactFor(f.properties.id);return !passesFilters(f.properties)||!!(c?.e&&(c.w||c.c))})));
+ await page.click('[data-quick="email"]');
+ assert(await page.evaluate(()=>quickPhone && !quickEmail && ALL.every(f=>{const c=contactFor(f.properties.id);return !passesFilters(f.properties)||!!(c?.w||c?.c)})));
+ await page.click('[data-quick="phone"]');
+ const peopleSummary=page.locator('#filterPane details:has(#directOnly)>summary');
+ await peopleSummary.click();
+ await page.locator('label:has(#directOnly)').click();
  assert(await page.evaluate(()=>quickDirect && !dynamicAudienceIssue() && captureAudienceDefinition().filters.quickDirect));
- const quickPosition=await page.locator('[data-quick="direct"]').boundingBox();
- await page.click('#quickFilters [data-quick="direct"]');
- assert.deepEqual(await page.locator('[data-quick="direct"]').boundingBox(),quickPosition);
+ await page.locator('label:has(#directOnly)').click();
+ await peopleSummary.click();
+ await page.locator("#panel").evaluate(p=>p.scrollTop=0);
  assert.equal(await page.locator("#firms .frow").count(),6);
  await page.click("#showMoreFirms");
  assert(await page.locator("#firms .frow").count()>6);
- await page.click("#showMoreFirms");
+ await page.locator("#panel").evaluate(p=>p.scrollTop=1500);
+ await page.locator("#collapseFirms").click({trial:true});
+ assert(await page.evaluate(()=>document.querySelector("#collapseFirms").getBoundingClientRect().bottom<innerHeight));
+ await page.click("#collapseFirms");
+ assert.equal(await page.locator("#panel").evaluate(p=>p.scrollTop),0);
  const first=page.locator("#firms .firm-line").first();
  const id=await first.locator(".firm-exclude").getAttribute("data-exclude-firm");
  const initialRow=await first.boundingBox();
@@ -144,6 +161,31 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  }));
  await firmSummary.click();
  console.log("Header, combined history, quick filters and firm selection verified");
+ await page.evaluate(async()=>{
+   const original=window.fetch, state=Dial.state;
+   const before={ready:state.ready,problem:state.problem,listId:state.listId,listName:state.listName,
+     lists:state.lists,cursor:state.cursor,items:state.items,defaultId:state.defaultId};
+   Object.assign(state,{ready:true,problem:"",listId:"existing",listName:"Existing",lists:[{id:"existing",name:"Existing",count:6}],items:[],cursor:4});
+   renderDialer();
+   let created;
+   window.fetch=async(url,options={})=>{
+     if(!String(url).includes("/api/queue"))return original(url,options);
+     if(options.method==="PUT"){
+       created=JSON.parse(options.body);created.count=created.items.length;
+       return Response.json(created);
+     }
+     return Response.json({lists:[...state.lists,created]});
+   };
+   try{
+     const contacts=Array.from({length:498},(_,n)=>({crd:String(8000000+n),name:"Sample "+n,unconfirmed:n===497}));
+     await saveListSelection("Southeast EIC",contacts.filter(c=>!c.unconfirmed));
+     const picker=document.querySelector('#dialer select[data-dial="pick"]');
+     if(!picker || ![...picker.options].some(o=>o.textContent==="Southeast EIC (497)") ||
+       picker.value!=="existing" || state.listId!=="existing" || state.cursor!==4)
+       throw Error("The new saved list did not reach the picker with queue progress intact");
+   }finally{window.fetch=original;Object.assign(state,before);renderDialer();}
+ });
+ console.log("497-person list appears immediately with existing queue preserved");
  await page.locator("#geoKind").selectOption("both");
  await waitFor(()=>page.evaluate(()=>document.querySelector('[data-filter-count="sales"]').textContent===" (1)"));
  await page.locator("#geoKind").selectOption("all");
@@ -237,6 +279,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.click("#mobileFilters");
  assert(await page.locator("#scope").isVisible());
  assert.equal(await page.locator("#firmPanel").isVisible(),false);
+ assert(await page.locator("#quickFilters button").evaluateAll(bs=>bs.every(b=>b.scrollWidth<=b.clientWidth+1)));
  await firmSummary.click();
  await page.waitForSelector('#firms .firm-line');
  assert((await page.locator('#firms .firm-exclude').first().boundingBox()).height>=44);

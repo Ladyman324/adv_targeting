@@ -27,7 +27,7 @@ const STRING_FILTERS = new Set(["reg", "lastEmailed", "lastCalled", "joinedFirm"
 // every audience saved before the team view existed was built on.
 const STRING_DEFAULTS = { reg: "all", emailScope: "me", callScope: "me" };
 const FILTER_KEYS = new Set([...ARRAY_FILTERS, ...BOOLEAN_FILTERS, ...STRING_FILTERS,
-  "assetProducts", "quickAct", "quickDirect", "outreach", "interactions"]);
+  "assetProducts", "quickAct", "quickDirect", "quickEmail", "quickPhone", "outreach", "interactions"]);
 const ENUMS = {
   aum: new Set(["lt100m", "100m1b", "1b10b", "10b100b", "gt100b"]),
   roles: new Set(["key", "dd", "scheduler"]),
@@ -113,7 +113,7 @@ function normalizeFilters(value) {
     filters[key] = ENUMS[key] ? enumArray(input[key], key)
       : array(input[key], `filters.${key}`);
   for (const key of BOOLEAN_FILTERS) filters[key] = input[key] === true;
-  for (const key of ["quickAct","quickDirect"]) {
+  for (const key of ["quickAct","quickDirect","quickEmail","quickPhone"]) {
     if (key in input && typeof input[key] !== "boolean") throw bad("Invalid quick filter.");
     if (input[key]) filters[key] = true;
   }
@@ -154,16 +154,19 @@ function normalizeDefinition(value) {
   for (const key of Object.keys(input))
     if (!["version", "scope", "filters"].includes(key))
       throw bad(`definition.${key} is not supported.`);
-  if (![1, 2, 3, 4].includes(Number(input.version)))
-    throw bad("definition.version must be 1, 2, 3 or 4.");
+  if (![1, 2, 3, 4, 5].includes(Number(input.version)))
+    throw bad("definition.version must be 1, 2, 3, 4 or 5.");
   const filters = normalizeFilters(input.filters);
   const extended = !!(filters.quickAct || filters.quickDirect || filters.outreach);
-  if (!!filters.interactions !== (Number(input.version) === 4)) throw bad("Interaction filters require version 4.");
-  if (!filters.interactions && extended !== (Number(input.version) === 3)) throw bad("Extended filters require version 3.");
+  // Older clients must reject channel-specific lists instead of widening the audience.
+  const channels = !!(filters.quickEmail || filters.quickPhone);
+  if (channels !== (Number(input.version) === 5)) throw bad("Contact channels require definition.version 5.");
+  if (!channels && !!filters.interactions !== (Number(input.version) === 4)) throw bad("Interaction filters require version 4.");
+  if (!channels && !filters.interactions && extended !== (Number(input.version) === 3)) throw bad("Extended filters require version 3.");
   const definition = {
     // Legacy clients reject v2 instead of ignoring products and broadening to Any EIC.
     // Empty products have the original v1 semantics, even on a v2 input.
-    version: filters.interactions ? 4 : extended ? 3 : filters.assetProducts.length ? 2 : 1,
+    version: channels ? 5 : filters.interactions ? 4 : extended ? 3 : filters.assetProducts.length ? 2 : 1,
     scope: normalizeScope(input.scope),
     filters,
   };

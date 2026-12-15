@@ -22,7 +22,7 @@ function setup(){
   const books={acv:{acv:10,ix:[0]},alsoAcv:{acv:10,ix:[0]},lcv:{lcv:20,ix:[1]},
     mf:{mf:30,ix:[2]},midcap:{midcap:5,ix:[3]},zero:{n:1,ix:[4]}};
   const noop=()=>{};
-  const context={setDirectoryIds:noop,quickAct:false,quickDirect:false,mapSelectedIds:new Set(),mapOutreach:null,resetMapOutreach:noop,historyControls:()=>"",assetsOnly:false,assetProducts:new Set(),SUPPORT:{act:"ready"},scope:"GA",AssetProductFilters,
+  const context={setDirectoryIds:noop,quickAct:false,quickDirect:false,quickEmail:false,quickPhone:false,mapSelectedIds:new Set(),mapOutreach:null,resetMapOutreach:noop,historyControls:()=>"",assetsOnly:false,assetProducts:new Set(),SUPPORT:{act:"ready"},scope:"GA",AssetProductFilters,
     bookFor:id=>books[id]||null,document:{getElementById:id=>nodes[id]||(nodes[id]={dataset:{}})},
     redraw:noop,reportFilterReach:noop,refill:(set,items)=>{set.clear();(items||[]).forEach(x=>set.add(x));},
     selectedFirms:[],selectsOnly:false,aumSel:new Set(),roleSel:new Set(),reg:"all",lastEmailed:"",lastCalled:"",
@@ -94,8 +94,8 @@ test("desktop filter layout keeps icon-free help and places compact EIC products
   const html=fs.readFileSync(path.join(__dirname,"../../webapp/index.html"),"utf8");
   const css=fs.readFileSync(path.join(__dirname,"../../webapp/style.css"),"utf8");
   const switches=html.slice(html.indexOf('<div class="filter-switch-grid">'),html.indexOf('class="filter-row role-filter-row"'));
-  assert.equal((switches.match(/filter-switch-cell info-wrap/g)||[]).length,3);
-  assert.equal((switches.match(/role="tooltip"/g)||[]).length,3);
+  assert.equal((switches.match(/filter-switch-cell info-wrap/g)||[]).length,4);
+  assert.equal((switches.match(/role="tooltip"/g)||[]).length,4);
   assert.doesNotMatch(switches,/info-button/);
   assert.ok(html.indexOf('id="regToggle"')<html.indexOf('id="assetProductToggle"'));
   assert.ok(html.indexOf('id="assetProductToggle"')<html.indexOf('id="lastEmailed"'));

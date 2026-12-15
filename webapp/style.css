@@ -2445,7 +2445,7 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 #panel .block.grow{min-height:268px}
 #panel .label{letter-spacing:0;text-transform:none;font-size:13px;color:var(--ink)}
 #panel .scope-filters{flex-wrap:wrap}
-#quickFilters{display:flex;margin-top:7px;width:100%}
+#quickFilters{display:grid;grid-template-columns:1fr 1.05fr 1.14fr 1.48fr 1.1fr;margin-top:7px;width:100%;box-sizing:border-box}
 #quickFilters button{flex:1;font-size:12px;padding:8px 0;white-space:nowrap}
 #quickFilters button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--panel));box-shadow:inset 0 -2px var(--accent)}
 #quickFilters[hidden],#activeFilters[hidden],#activeFilters button[hidden],#firmSort[hidden]{display:none}
@@ -2460,6 +2460,18 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 #firmOrder,#activityDrawer :is(select,input[type=search]){font:inherit;font-size:13px;background:var(--panel-2);color:var(--ink);border:1px solid var(--hair);border-radius:8px;padding:8px}
 #activityDrawer input[type=search]{width:100%;box-sizing:border-box}
 #firmOrder{padding:4px;font-size:12px;max-width:116px}
+#firmPanel .firm-tools:has(#collapseFirms:not([hidden])){
+  position:sticky;top:var(--filters-offset,0px);z-index:2;background:var(--panel);
+  padding:5px 0 3px;border-bottom:1px solid var(--hair)}
+#collapseFirms{display:block;margin-left:auto;color:var(--accent);font-size:12px;padding:3px 5px}
+#collapseFirms[hidden]{display:none}
+@media(max-width:760px){
+  #firmPanel .firm-tools:has(#collapseFirms:not([hidden])){top:var(--map-tools)}
+  #collapseFirms{min-height:36px}
+}
+@media(min-width:761px) and (max-height:550px){
+  #firmPanel .firm-tools:has(#collapseFirms:not([hidden])){top:0}
+}
 #firmPanel .block-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:0 0 6px}
 #firmPanel #search{width:100%;min-width:0;box-sizing:border-box;margin:0;height:34px}
 #firmPanel #firmOrder{width:106px;height:34px;box-sizing:border-box;font-size:12px}
@@ -2544,7 +2556,9 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 #filterPane .filter-row{min-height:38px}
 #filterPane .filter-row>.label{font-size:12px}
 #panel .firm-head-actions{gap:4px}
-#panel #quickFilters button{min-width:0;font-size:11.5px}
+#panel #quickFilters button{min-width:0;font-size:11.5px;letter-spacing:-.1px}
+#panel #filterPane .filter-switch-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:360px){#panel #quickFilters button{font-size:10.5px}}
 @media(min-width:761px){
   #panel #notice{position:fixed;z-index:1510;bottom:16px;left:calc(var(--panel-w) + 12px);max-width:min(420px,calc(100vw - var(--panel-w) - 36px));box-shadow:var(--shadow);background:var(--panel)}
   #panel .scope-filters{gap:6px}

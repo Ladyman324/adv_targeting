@@ -54,7 +54,7 @@ test("version 2 protects product rules from legacy clients and empty rules remai
 });
 
 test("unknown audience definition versions are refused", () => {
-  for (const version of [undefined, null, 0, 5, -1, "future", 1.5]) {
+  for (const version of [undefined, null, 0, 6, -1, "future", 1.5]) {
     assert.throws(() => normalizeDefinition({ ...raw(), version }),
       (error) => error.statusCode === 400 && /definition\.version/.test(error.message));
   }
@@ -140,4 +140,16 @@ test("personal meeting and reply rules preserve independent windows without wide
   assert.throws(()=>save(interactions,3));
   for (const invalid of [{},{reply:{mode:"within",days:2}},{meeting:{mode:"maybe",days:90}},
       {reply:{mode:"within",days:90,scope:"team"}},{other:interactions.reply}]) assert.throws(()=>save(invalid));
+});
+
+test("channel requirements survive saved filters and older clients fail closed",()=>{
+  const save=(f,version=5)=>normalizeDefinition({...raw(f),version}).definition;
+  for(const f of [{quickEmail:true},{quickPhone:true},{quickEmail:true,quickPhone:true,quickAct:true}]){
+    const def=save(f);
+    assert.equal(def.version,5);
+    for(const key of Object.keys(f))assert.equal(def.filters[key],true);
+    assert.throws(()=>save(f,3));
+  }
+  assert.throws(()=>save({}));
+  assert.throws(()=>save({quickPhone:"true"}));
 });

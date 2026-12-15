@@ -312,6 +312,8 @@
     const d = await call(API.queue);
     state.lists = d.lists || [];
     state.defaultId = d.defaultId || "current";
+    // The directory reads state on demand. Queue pickers render on change.
+    if (state.ready) emit();
     return state.lists;
   }
 

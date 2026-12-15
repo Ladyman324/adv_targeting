@@ -30,10 +30,10 @@
   <link rel="stylesheet" href="vendor/leaflet.css">
   <link rel="stylesheet" href="vendor/MarkerCluster.css">
   <link rel="stylesheet" href="vendor/MarkerCluster.Default.css">
-  <link rel="stylesheet" href="style.css?v=7bc09e116e">
-  <link rel="stylesheet" href="contact-activity.css?v=7bc09e116e">
-  <link rel="stylesheet" href="mobile-nav.css?v=7bc09e116e">
-  <link rel="stylesheet" href="email.css?v=7bc09e116e">
+  <link rel="stylesheet" href="style.css?v=874d8c0f97">
+  <link rel="stylesheet" href="contact-activity.css?v=874d8c0f97">
+  <link rel="stylesheet" href="mobile-nav.css?v=874d8c0f97">
+  <link rel="stylesheet" href="email.css?v=874d8c0f97">
 </head>
 <body>
   <svg class="action-icon-library" width="0" height="0" aria-hidden="true" focusable="false">
@@ -110,8 +110,9 @@
             </span>
           </div>
           <div id="quickFilters" class="seg" role="group" aria-label="Quick advisor filters">
+            <button data-quick="email" title="Has an email address on file">Email</button>
+            <button data-quick="phone" title="Has a phone number, including an office line">Phone</button>
             <button data-quick="crm" title="Linked ACT! contacts">In ACT!</button>
-            <button data-quick="direct" title="Direct lines or extensions">Direct</button>
             <button data-quick="book">EIC Assets</button>
             <button data-quick="rank">Ranked</button>
           </div>
@@ -160,9 +161,17 @@
             <label class="switch compact">
               <input type="checkbox" id="contactableOnly">
               <span class="switch-ui"></span>
-              <span class="switch-lbl">Email/phone</span>
+              <span class="switch-lbl">Email or phone</span>
             </label>
               <span class="info-popover" role="tooltip">Advisors with an email address or a phone number on file &mdash; from the CRM export and 26 scraped firm rosters, matched to SEC CRDs by name within the firm. A record carrying neither is only a name and does not pass. About a third of matches are unconfirmed and marked &#9888; on the card; they still count as reachable, because the contact detail is real even where the identity is inferred.</span>
+          </div>
+          <div class="filter-switch-cell info-wrap">
+            <label class="switch compact">
+              <input type="checkbox" id="directOnly">
+              <span class="switch-ui"></span>
+              <span class="switch-lbl">Direct line</span>
+            </label>
+            <span class="info-popover" role="tooltip">Direct lines and extensions that reach the advisor.</span>
           </div>
           <div class="filter-switch-cell info-wrap">
             <label class="switch compact">
@@ -263,6 +272,7 @@
       </section>
 
       <section id="firmPanel" aria-label="Firm selection">
+        <div class="firm-tools">
         <div class="block-head">
           <input id="search" type="search" placeholder="Search firms or CRD" aria-label="Search firms in view and nationwide" autocomplete="off">
           <div class="firm-head-actions">
@@ -272,6 +282,8 @@
             </div>
             <select id="firmOrder" aria-label="Sort firms"><option value="advisors">Advisors</option><option value="relevant">Relevant AUM</option><option value="assets">EIC assets</option><option value="name">Name</option></select>
           </div>
+        </div>
+        <button type="button" id="collapseFirms" class="mini" aria-controls="firms" hidden>↑ Show less</button>
         </div>
         <div id="firmPanelBody" class="firm-panel-body">
           <div id="excludedFirms" class="excluded-firms" hidden></div>
@@ -382,15 +394,15 @@
   <script src="vendor/leaflet-heat.js"></script>
   <!-- Shared with the field view: one definition of what a call outcome is,
        one queue, one do-not-call list. Loaded before app.js, which uses it. -->
-  <script src="dial.js?v=7bc09e116e"></script>
-  <script src="training.js?v=7bc09e116e"></script>
-  <script src="list_import.js?v=7bc09e116e"></script>
-  <script src="asset-product-filters.js?v=7bc09e116e"></script>
-  <script src="office-index.js?v=7bc09e116e"></script>
-<script src="contact-activity.js?v=7bc09e116e"></script>
-<script src="mobile-nav.js?v=7bc09e116e"></script>
-  <script src="act-addresses.js?v=7bc09e116e"></script>
-  <script src="app.js?v=7bc09e116e"></script>
-  <script src="email.js?v=7bc09e116e"></script>
+  <script src="dial.js?v=874d8c0f97"></script>
+  <script src="training.js?v=874d8c0f97"></script>
+  <script src="list_import.js?v=874d8c0f97"></script>
+  <script src="asset-product-filters.js?v=874d8c0f97"></script>
+  <script src="office-index.js?v=874d8c0f97"></script>
+<script src="contact-activity.js?v=874d8c0f97"></script>
+<script src="mobile-nav.js?v=874d8c0f97"></script>
+  <script src="act-addresses.js?v=874d8c0f97"></script>
+  <script src="app.js?v=874d8c0f97"></script>
+  <script src="email.js?v=874d8c0f97"></script>
 </body>
 </html>
