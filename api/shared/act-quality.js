@@ -102,6 +102,15 @@ function emailHints(lookup){
   }
   return hints;
 }
+function discrepancies(book){
+  return (book.discrepancies||[]).map(({code,copies})=>{
+    const values=copies.map(c=>c.amounts[0]);
+    const spread=Math.max(...values)-Math.min(...values);
+    // Only account allocations affect the review fingerprint, never edit dates.
+    const key=hash([code,[...new Set(copies.map(c=>JSON.stringify(c.amounts)))].sort()]);
+    return {key,code,spread,copies:copies.map(c=>({...c,name:book.people[c.key]?.[1]||"Restricted contact"}))};
+  }).sort((a,b)=>b.spread-a.spread);
+}
 function report(book,lookup,filter={}){
   const hints=emailHints(lookup);
   const linkedIds=new Set(Object.values(lookup.contacts).map(keyOf));
@@ -179,7 +188,22 @@ function service(lookup,act,journal){
       try{await db.createEntity(entity);}catch(e){if(e.statusCode!==409)throw e;}
       return {saved:true};
     }
-    if(["report","review","sync","flags","resolveFlag"].includes(op)&&!elevated)fail("Administrator access required.",403);
+    if(["report","review","sync","flags","resolveFlag","accounts","reviewAccount"].includes(op)&&!elevated)fail("Administrator access required.",403);
+    if(op==="accounts"||op==="reviewAccount"){
+      const rows=discrepancies(getBook()),db=await journal.table();
+      if(op==="accounts"){
+        const states=new Map();
+        for await(const r of db.listEntities({queryOptions:{filter:"PartitionKey eq 'quality-accounts'"}}))
+          states.set(r.rowKey,{reviewed:r.reviewed,by:r.actor,at:r.at,etag:r.etag});
+        return {rows:rows.map(r=>({...r,...states.get(r.key)}))};
+      }
+      if(!rows.some(r=>r.key===key)||typeof input.reviewed!=="boolean"||input.etag==="*")fail("Refresh discrepancies.");
+      const record={partitionKey:"quality-accounts",rowKey:key,actor:who.name,at:new Date().toISOString(),reviewed:input.reviewed};
+      if(input.etag)await db.updateEntity(record,"Replace",{etag:input.etag});
+      else await db.createEntity(record);
+      const saved=await db.getEntity(record.partitionKey,key);
+      return {reviewed:saved.reviewed,by:saved.actor,at:saved.at,etag:saved.etag};
+    }
     if(op==="flags"){
       const rows=[],db=await journal.table();
       for await(const r of db.listEntities({queryOptions:{filter:"PartitionKey eq 'advisor-flags'"}}))
@@ -324,4 +348,4 @@ function service(lookup,act,journal){
     fail("Choose a contact action.",400);
   };
 }
-module.exports={service,apply,suggest,report,readFields};
+module.exports={service,apply,suggest,report,readFields,discrepancies};

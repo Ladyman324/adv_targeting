@@ -1,6 +1,6 @@
 (() => {
 "use strict";
-const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&${39;"}[c]));
+const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money=c=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(c/100);
 const opts=(items,value)=>items.map(v=>'<option '+(v===value?'selected':'')+'>'+esc(v)+'</option>').join("");
 const api=async(quality,params={})=>{
@@ -27,6 +27,40 @@ const labels={firstName:"First name",lastName:"Last name",salutation:"Dear",jobT
 const display=v=>typeof v==="object"&&v?addressKeys.map(k=>v[k]).filter(Boolean).join(", "):String(v||"");
 function input(k,v,locked=false){
  return `<label class="${["department","emailAddress","website","line1"].includes(k)?"dq-full":""}">${labels[k]}<input name="${k}" value="${esc(v)}" ${locked?"readonly":""} ${["firstName","lastName"].includes(k)?"required":""}></label>`;
+}
+async function showConflicts(slot){
+ try{
+  const {rows}=await api("accounts");
+  if(!slot.isConnected||!rows.length)return;
+  const amount=c=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(c/100);
+  slot.innerHTML='<details class="dq-conflicts"><summary></summary><p>All broker codes with conflicting ACT! balances. The first copy is used for the ACT! total. Reviewing a discrepancy leaves balances unchanged.</p><div></div></details>';
+  const update=()=>slot.querySelector("summary").textContent="Broker code conflicts ("+rows.length+") · "+rows.filter(r=>!r.reviewed).length+" open";
+  update();
+  const list=slot.querySelector("div");
+  for(const r of rows){
+    const item=document.createElement("details");
+    list.append(item);
+    item.innerHTML=`<summary><strong>${esc(r.code)}</strong> · ${r.spread?amount(r.spread)+" difference":"Product mix differs"} <span></span></summary>
+     ${r.copies.map((c,i)=>`<div><strong>${esc(c.name)}</strong> ${i?"":"· Selected"} <div class="dq-values">${["Total","ACV","LCV"].map((name,j)=>"<span>"+name+" "+amount(c.amounts[j])+"</span>").join("")}</div></div>`).join("")}
+     <button type="button"></button> <small role="status"></small>`;
+    const button=item.querySelector("button"),status=item.querySelector("small");
+    function paint(){
+      item.querySelector("summary span").textContent=r.reviewed?"Reviewed":"Open";
+      status.textContent=r.reviewed?[r.by,new Date(r.at).toLocaleDateString()].join(" · "):"";
+      button.textContent=r.reviewed?"Reopen":"Mark reviewed";
+      update();
+    }
+    paint();
+    button.onclick=async()=>{
+      button.disabled=true;
+      try{
+        const saved=await api("reviewAccount",{key:r.key,etag:r.etag,reviewed:!r.reviewed});
+        Object.assign(r,saved);paint();
+      }catch{status.textContent="Could not confirm the change. Reopen Asset coverage to refresh.";}
+      finally{button.disabled=false;}
+    };
+  }
+ }catch{slot.textContent="Broker code review unavailable. Reopen Asset coverage to retry.";}
 }
 async function edit(key,create=null,after=null){
  const el=panel(create?"Add to ACT!":"Edit ACT! contact"),main=el.querySelector("main"),foot=el.querySelector("footer");
@@ -217,12 +251,14 @@ function dashboard(){
     const metric=(title,v)=>`<div><small>${title}</small><strong title="${money(v)}">${new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:2}).format(v/100)}</strong><span>${a?(v/a*100).toFixed(1)+"%":"—"}</span></div>`;
     result.innerHTML=`<div class="dq-stats">${metric("ACT! assets",a)}${metric("On map",m)}${metric("CRD linked",c)}${metric("Map gap",a-m)}</div>
      <p>Snapshot · ${esc(data.source)} · Shared accounts count once in totals. Each holder shows their full balance. Search and status filter the records below.</p>
+     ${tab===0?'<div data-conflicts></div>':""}
      <h3>${data.count.toLocaleString()} ${["attribution reviews","identity reviews","contacts"][tab]}</h3>
      ${data.rows.map((r,i)=>`<details class="dq-record"><summary><span><strong>${esc(r.name||"Unnamed contact")}</strong>
        <small>${esc([r.firm,r.city,r.state,r.owner].filter(Boolean).join(" · "))}</small></span><span>${esc(r.reason)}${r.conflict?'<small>Conflicting email matches</small>':r.exact?'<small class="dq-exact">'+(r.roster?'Firm roster':'Map')+' email · CRD '+esc(r.exact)+'</small>':""}<small>${esc(r.review.status)}</small></span>
        <strong>${r.value?money(r.value):"—"}</strong></summary>
        <section data-i="${i}"></section></details>`).join("")||"<p>No matching records.</p>"}
      ${data.count>data.rows.length?(limit<1000?'<button data-more>Show more</button>':"<p>Narrow your search to see more records.</p>"):""}`;
+    if(tab===0)showConflicts(result.querySelector("[data-conflicts]"));
     result.querySelector("[data-more]")?.addEventListener("click",()=>{limit+=50;refresh();});
     for(const block of result.querySelectorAll(".dq-record"))block.ontoggle=()=>{
       const box=block.querySelector("section");if(!block.open||box.children.length)return;

@@ -32,7 +32,7 @@ def reconciliation(rows, owners, assets):
                        owners.get(aid, ''), text(fields.get('crd')), text(row.get('emailAddress')),
                        text(addr.get('city')), text(addr.get('state')), row.get('isActive') is False]
     # Reuse the exact broker-code order chosen during publication. No raw
-    # account identifiers are needed by the browser or the API.
+    # account identifiers enter the public map. Exceptions stay in the private admin lookup.
     from build_act_assets import load_economic_links, approved_link_map
     _, _, links, manifest = load_economic_links()
     if manifest['contentHash'] != assets['economic_manifest_hash']:
@@ -55,7 +55,17 @@ def reconciliation(rows, owners, assets):
             total = sum(record[column][i] for record in records if record[column])
             if abs(total - assets[key][product]) > .01:
                 raise ValueError(f"ACT! coverage mismatch for {key} {product}")
-    return pack(dict(people=people, accounts=records, source=assets['source'], asOf=assets['as_of']))
+    from act_book import account_value_conflicts
+    discrepancies = []
+    for issue in account_value_conflicts(rows):
+        copies = []
+        for entry in issue["copies"]:
+            key = crm_contact_key(entry["contact_id"].lower())
+            copies.append(dict(key=key if key in people else "",
+                               amounts=[int(round(entry[k] * 100)) for k in ("value", "allcap", "largecap")]))
+        discrepancies.append(dict(code=issue["account_code"], copies=copies))
+    return pack(dict(people=people, accounts=records, discrepancies=discrepancies,
+                     source=assets['source'], asOf=assets['as_of']))
 
 
 def candidates(index, contacts, roster, employment, roster_matches=None):

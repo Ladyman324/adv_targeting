@@ -19,6 +19,8 @@ for(const width of [1440,390,320]){
      details:{direct:true,businessPhone:"6175550101",businessAddress:{line1:"1 Example St",city:"Boston",state:"MA",postalCode:"02101"}}};
    if(b.quality==="flag")return route.fulfill({json:{saved:true}});
    if(b.quality==="flags")return route.fulfill({json:{rows:[{name:item.name,advisor:"12345",actor:"Example",fields:"Address",note:"Moved",state:"Open",at:new Date().toISOString()}]}});
+   if(b.quality==="accounts")return route.fulfill({json:{rows:[{key:"x",code:"Demo",spread:120,copies:[{name:"Advisor",amounts:[120,120,0]},{name:"Other",amounts:[0,0,0]}]}]}});
+   if(b.quality==="reviewAccount")return route.fulfill({json:{reviewed:b.reviewed,by:"Tester",at:new Date().toISOString()}});
    if(b.quality==="report")return route.fulfill({json:{totals:[10000,9000,8000],owners:["MK"],firms:["ABC"],count:1,source:"December",rows:[{key:"test",name:item.name,firm:"ABC",owner:"MK",reason:"No CRD",review:{status:"Open"},value:10000,linked:0,gap:10000}]}});
    if(b.quality==="detail")return route.fulfill({json:{admin:true,options,name:item.name,fields:{firstName:"Example",lastName:"Advisor",businessPhone:"6175550123"},matches:{total:1,items:[item]}}});
    if(b.quality==="options")return route.fulfill({json:options});
@@ -38,6 +40,10 @@ for(const width of [1440,390,320]){
  await page.getByText("Send for review",{exact:true}).click();
  await page.getByText("Done",{exact:true}).click();
  await page.getByText("Asset coverage",{exact:true}).first().click();
+ await page.locator(".dq-conflicts>summary").click();
+ await page.locator(".dq-conflicts details summary").click();await fit();
+ await page.getByText("Mark reviewed").click();await page.getByText("Reopen",{exact:true}).click();
+ await page.getByText("Mark reviewed").waitFor();
  await page.locator(".dq-record summary").click();await fit();
  await page.locator("[data-edit]").click();
  await page.locator(".dq-row").click();await fit();

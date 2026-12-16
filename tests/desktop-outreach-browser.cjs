@@ -45,6 +45,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  assert.equal(await page.locator("#filterPane > summary").count(),0);
  if(await page.locator('[data-training-video="dismiss"]').isVisible())await page.locator('[data-training-video="dismiss"]').click();
  const firmSummary=page.locator('#filterPane details:has(#firmPanel)>summary');
+ assert.equal(await page.locator("#filterPane details.filter-group[open]").count(),0);
+ await firmSummary.click();
  assert.equal(await page.locator("#firmPanel").isVisible(),true);
  const origin=await firmSummary.boundingBox();
  await firmSummary.click();

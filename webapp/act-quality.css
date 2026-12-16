@@ -52,3 +52,10 @@
 .dq-flags label:has(:checked){background:var(--dq-tint)}
 .dq-record p{overflow-wrap:anywhere;white-space:pre-wrap}
 .dq footer{flex-wrap:wrap}
+
+.dq-conflicts{background:var(--dq-tint);border-radius:10px;padding:10px 12px;margin:12px 0;overflow-wrap:anywhere}
+.dq-conflicts summary{cursor:pointer;font-weight:600}
+.dq-conflicts details{padding:10px 0;border-top:1px solid var(--dq-rule)}
+.dq-conflicts details>div{margin:10px 0}
+.dq-conflicts summary span,.dq-conflicts small{color:var(--dq-dim);margin-left:6px}
+.dq-values{display:flex;flex-wrap:wrap;gap:4px 16px;font-variant-numeric:tabular-nums}

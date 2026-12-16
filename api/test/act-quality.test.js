@@ -89,3 +89,25 @@ test("reps flag without corrections and only admins can review",async()=>{
  await api(who,update);
  assert.equal((await api(who,{quality:"flags"})).rows[0].state,"Reviewed");
 });
+
+test("broker conflicts restrict review to admins and reopen for a revised allocation",async()=>{
+ const book={people:{a:["1","Advisor"]},discrepancies:[{code:"example",copies:[
+  {key:"a",amounts:[900,500,400]},{key:"",amounts:[900,400,500]}]}]};
+ const entries=[];
+ const db={async *listEntities(){yield* entries},async createEntity(row){entries.push({...row,etag:"v1"})},
+ async getEntity(){return entries[0]},async updateEntity(row,mode,opts){assert.equal(opts.etag,"v1");entries[0]=row}};
+ const api=q.service({quality:pack(book)},{},{table:async()=>db});
+ const fetch=()=>api(who,{quality:"accounts"});
+ await assert.rejects(api({id:"rep"},{quality:"accounts"}));
+ const [r]=(await fetch()).rows;
+ assert.equal(r.spread,0);
+ assert.equal(r.copies[1].name,"Restricted contact");
+ const change={quality:"reviewAccount",key:r.key,reviewed:true};
+ await assert.rejects(api({id:"rep"},change));
+ await api(who,change);
+ assert.equal((await fetch()).rows[0].reviewed,true);
+ await api(who,{...change,etag:"v1",reviewed:false});
+ assert.equal((await fetch()).rows[0].reviewed,false);
+ book.discrepancies[0].copies[1].amounts=[900,399,501];
+ assert.notEqual(q.discrepancies(book)[0].key,r.key);
+});

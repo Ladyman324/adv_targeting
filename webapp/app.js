@@ -9052,7 +9052,7 @@ function installMapControls(){
   function group(label,key,rows) {
     const box=document.createElement("details");
     box.className="filter-group";
-    box.open=key==="firm" && !matchMedia("(max-width:760px)").matches;
+    box.open=false;
     box.innerHTML=`<summary>${label}<span data-filter-count="${key}"></span></summary>`;
     rows[0].before(box);
     box.append(...rows);
@@ -9063,8 +9063,6 @@ function installMapControls(){
   const aum=group("Firm AUM","aum",[row("clearTargeting"),get("aumBands")]);
   const firmsGroup=group("Firms in view","firm",[get("firmPanel")]);
   aum.before(firmsGroup);
-  const phone=matchMedia("(max-width:760px)");
-  phone.addEventListener("change",()=>{firmsGroup.open=!phone.matches;});
   const people=group("Advisors and rankings","people",[get("rankedOnly").closest(".filter-switch-grid"),row("regToggle"),row("joinedFirm")]);
   const relationships=group("EIC relationships","relationship",[row("roleToggle"),row("assetProductToggle"),get("assetFilterStatus")]);
   const sales=group("Sales activity","sales",[row("lastEmailed"),row("lastCalled")]);
