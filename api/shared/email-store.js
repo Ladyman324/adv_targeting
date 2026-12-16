@@ -271,8 +271,8 @@ async function patchBatch(userId, batchId, patch, etag) {
                    "hardBounceCount", "reviewedHardBounces", "followUpDays", "scheduleRevision",
                    "schedulePreflightAttempts", "templateVersion", "capacityPlanVersion",
                    "capacityExternalCount"]) if (k in patch) entity[k] = Number(patch[k]) || 0;
-  for (const [key, field] of [["attachmentIds", "attachmentIdsJson"], ["attachmentSummary", "attachmentSummaryJson"]])
-    if (key in patch) entity[field] = json(patch[key]);
+  if ("attachmentIds" in patch) entity.attachmentIdsJson = json(patch.attachmentIds);
+  if ("attachmentSummary" in patch) entity.attachmentSummaryJson = json(patch.attachmentSummary);
   if ("capacityPlan" in patch) entity.capacityPlanJson = json(patch.capacityPlan);
   await (await table("batches")).updateEntity(entity, "Merge", etag ? { etag } : undefined);
   return getBatch(userId, batchId);
