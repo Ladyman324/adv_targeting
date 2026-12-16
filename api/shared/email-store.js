@@ -137,6 +137,7 @@ function batchFromEntity(e) {
     sourceListSize: Number(e.sourceListSize) || 0, listLastSentUtc: e.listLastSentUtc || "",
     sourceRecipientName: e.sourceRecipientName || "",
     templateId: e.templateId, templateName: e.templateName, templateVersion: Number(e.templateVersion) || 1,
+    remainingFrom:e.remainingFrom || "", replacementBatchId:e.replacementBatchId || "",
     visitDate:e.visitDate || "", campaignId:e.campaignId || "", heldCount:Number(e.heldCount)||0,
     commonSubject: e.commonSubject || "", commonBodyText: e.commonBodyText || "",
     commonBodyRichHtml: e.commonBodyRichHtml || "",
@@ -210,6 +211,7 @@ async function createBatch(who, batch) {
     sourceListSize: Number(batch.sourceListSize) || 0,
     sourceRecipientName: clean(batch.sourceRecipientName, 254),
     templateId: clean(batch.templateId, 80), templateName: clean(batch.templateName, 120), templateVersion: Number(batch.templateVersion) || 1,
+    remainingFrom:batch.remainingFrom || "",
     visitDate:batch.visitDate || "", campaignId:batch.campaignId || "", heldCount:batch.heldCount || 0,
     commonSubject: clean(batch.commonSubject, 500), commonBodyText: clean(batch.commonBodyText, 50000),
     commonBodyRichHtml: clean(batch.commonBodyRichHtml, 30000),
@@ -252,7 +254,7 @@ const getBatch = async (userId, batchId) => batchFromEntity(await getOptional("b
 
 async function patchBatch(userId, batchId, patch, etag) {
   const entity = { partitionKey: userId, rowKey: batchId, updatedUtc: now() };
-  const strings = ["status", "mode", "name", "commonSubject", "commonBodyText", "commonBodyRichHtml", "warningLevel",
+  const strings = ["replacementBatchId", "status", "mode", "name", "commonSubject", "commonBodyText", "commonBodyRichHtml", "warningLevel",
     "warningMessage", "pauseReason", "domainWarning", "reviewedUtc", "approvedUtc", "listLastSentUtc", "sendNotBeforeUtc", "scheduledForUtc",
     "scheduleState", "scheduleLeaseUntilUtc", "scheduleRetryAfterUtc",
     "scheduleLastErrorCode", "scheduleLastErrorStage", "scheduleLastErrorId",
@@ -297,6 +299,7 @@ function messageFromEntity(e) {
     recipientMatchScore: Number(e.recipientMatchScore) >= 0 ? Number(e.recipientMatchScore) : null,
     recipientMatchGap: Number(e.recipientMatchGap) >= 0 ? Number(e.recipientMatchGap) : null,
     recipientPolicyVersion: e.recipientPolicyVersion || "",
+    commentaryReason:e.commentaryReason || "",
     materialStrategies: parse(e.materialStrategiesJson, []),
     teammateCc: parse(e.teammateCcJson, []),
     teammateCcCrds: parse(e.teammateCcCrdsJson, []),
@@ -362,6 +365,7 @@ async function createMessage(userId, batchId, message) {
       || message.recipientMatchGap === undefined || message.recipientMatchGap === ""
       ? -1 : (Number.isFinite(Number(message.recipientMatchGap)) ? Number(message.recipientMatchGap) : -1),
     recipientPolicyVersion: clean(message.recipientPolicyVersion, 80),
+    commentaryReason:clean(message.commentaryReason,300),
     materialStrategiesJson: json(message.materialStrategies || []),
     teammateCcJson: clean(message.teammateCcJson, 2000),
     teammateCcCrdsJson: clean(message.teammateCcCrdsJson, 2000),
@@ -431,6 +435,8 @@ async function patchMessage(userId, batchId, messageId, patch, etag) {
       ? -1 : (Number.isFinite(Number(value)) ? Number(value) : -1);
   }
   if ("validation" in patch) entity.validationJson = json(patch.validation);
+  if ("materialStrategies" in patch) entity.materialStrategiesJson=json(patch.materialStrategies);
+  if ("commentaryReason" in patch) entity.commentaryReason=clean(patch.commentaryReason,300);
   if ("attachments" in patch) entity.attachmentsJson = json(patch.attachments);
   await (await table("messages")).updateEntity(entity, "Merge", etag ? { etag } : undefined);
   return getMessage(userId, batchId, messageId);
@@ -480,6 +486,7 @@ async function listTemplates() {
     if (e.approved !== false) out.push({ id: e.rowKey, name: e.name, subject: e.subject,
       bodyText: e.bodyText, bodyRichHtml: e.bodyRichHtml || "", defaultAttachmentIds: parse(e.defaultAttachmentIdsJson, []),
       requiredDocumentIds: parse(e.requiredDocumentIdsJson, []),
+      ubsMode:e.ubsMode==="both"?"both":"auto",
       requiredMaterialFamilyIds: parse(e.requiredMaterialFamilyIdsJson, []),
       fields: parse(e.fieldsJson, []), images: parse(e.imagesJson, []), documentNumber: e.documentNumber || "",
       author: e.author || "", approvalDate: e.approvalDate || "",
@@ -589,6 +596,7 @@ async function putTemplate(who, input) {
     approvalDate: clean(input.approvalDate, 40),
     repNotes: clean(input.repNotes, 4000),
     requiredDocumentIdsJson: json(normalizedRequirements.documentIds.map((x) => safeDocId(x))),
+    ubsMode:input.ubsMode==="both"?"both":"auto",
     requiredMaterialFamilyIdsJson: json(normalizedRequirements.familyIds.map((x) => safeDocId(x))),
     defaultAttachmentIdsJson: json(normalizedRequirements.documentIds),
     fieldsJson: json(require("./email-fields").definitions({...input,subject,bodyText})),

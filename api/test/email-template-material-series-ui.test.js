@@ -89,7 +89,7 @@ test("mixed material periods require an explicit pre-generation choice and save 
   assert.match(email, /data-material-choice="latest"/);
   assert.match(email, /data-material-choice="newer"/);
   assert.match(email, /id="emailNewerOnly"/);
-  assert.match(email, /api\("preview_materials", \{ recipients: eligible, materialFamilyIds: inputs.materialFamilyIds \}\)/);
+  assert.match(email, /api\("preview_materials", \{ recipients: eligible, templateId:inputs.templateId, materialFamilyIds: inputs.materialFamilyIds \}\)/);
   assert.match(email, /const pending=review\.eligible\.filter/);
   assert.match(email, /expectedMaterialSignatures/);
   assert.match(service, /material_review_changed/);

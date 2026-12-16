@@ -94,7 +94,7 @@ test("Merrill commentary uses the All-Cap client version", () => {
     ["ml-acv"]);
 });
 
-test("UBS commentary requires combined material and Large-Cap is not a global default", () => {
+test("UBS commentary prefers separate editions and Large-Cap is not a global default", () => {
   const docs = [
     { id: "ubs-acv", familyId: "commentary", channel: "ubs", strategy: "acv", freshness: "current", approved: true },
     { id: "ubs-lcv", familyId: "commentary", channel: "ubs", strategy: "lcv", freshness: "current", approved: true },
@@ -103,7 +103,7 @@ test("UBS commentary requires combined material and Large-Cap is not a global de
     { id: "generic-lcv", familyId: "commentary", channel: "generic", strategy: "lcv", freshness: "current", approved: true },
   ], policy = { rules: [{ domain: "ubs.com", channel: "ubs" }] };
   assert.deepEqual(m.resolveFamilies(docs, ["commentary"], "advisor@ubs.com", policy).documents.map((d) => d.id),
-    ["ubs-combined"]);
+    ["ubs-acv","ubs-lcv"]);
   assert.deepEqual(m.resolveFamilies(docs, ["commentary"], "advisor@independent.com", policy).documents.map((d) => d.id),
     ["generic"]);
 });
@@ -243,12 +243,12 @@ test("routing picks a new quarter where available and retains older approved pla
   const docs = [
     { id: "generic-q3", familyId: "commentary", channel: "generic", strategy: "general",
       periodKind: "quarter", periodKey: "2026-Q3", freshness: "current", approved: true },
-    { id: "ubs-q2", familyId: "commentary", channel: "ubs", strategy: "combined",
+    { id: "ubs-q2", familyId: "commentary", channel: "ubs", strategy: "acv",
       periodKind: "quarter", periodKey: "2026-Q2", freshness: "stale", approved: true },
   ];
   const policy = { rules: [{ domain: "ubs.com", channel: "ubs" }] };
   assert.equal(m.resolveFamilies(docs, ["commentary"], "a@example.com", policy).documents[0].id, "generic-q3");
-  assert.equal(m.resolveFamilies(docs, ["commentary"], "a@ubs.com", policy).documents[0].id, "ubs-q2");
+  assert.equal(m.resolveFamilies(docs, ["commentary"], "a@ubs.com", policy,{strategies:["acv"]}).documents[0].id, "ubs-q2");
 });
 
 test("material preflight identifies mixed periods and missing platform variants", async () => {
@@ -256,14 +256,14 @@ test("material preflight identifies mixed periods and missing platform variants"
   const docs = [
     { id: "generic-q3", familyId: "commentary", channel: "generic", strategy: "general",
       periodKind: "quarter", periodKey: "2026-Q3", freshness: "current", approved: true, version: 1 },
-    { id: "ubs-q2", familyId: "commentary", channel: "ubs", strategy: "combined",
+    { id: "ubs-q2", familyId: "commentary", channel: "ubs", strategy: "acv",
       periodKind: "quarter", periodKey: "2026-Q2", freshness: "stale", approved: true, version: 1 },
   ];
   const result = await svc.previewMaterials({ id: "u" }, { recipients: [
     { crd: "1", name: "Generic", email: "one@example.com" },
     { crd: "2", name: "UBS", email: "two@ubs.com" },
     { crd: "3", name: "RJ", email: "three@rjf.com" },
-  ], materialFamilyIds: ["commentary"] }, { store: {
+  ], materialFamilyIds: ["commentary"] }, { holdings:{"2":{individual:["acv"]}},store: {
     listDocuments: async () => docs,
     materialRoutes: async () => ({ rules: [
       { domain: "ubs.com", channel: "ubs" }, { domain: "rjf.com", channel: "rj" },
@@ -278,7 +278,7 @@ test("material preflight identifies mixed periods and missing platform variants"
   assert.equal(result.rows[2].unavailable[0].familyId, "commentary");
   const single = await svc.previewMaterials({ id: "u" }, { recipients: [
     { crd: "2", name: "UBS", email: "two@ubs.com" }
-  ], materialFamilyIds: ["commentary"] }, { store: {
+  ], materialFamilyIds: ["commentary"] }, { holdings:{"2":{individual:["acv"]}},store: {
     listDocuments: async () => docs.map(d => ({ ...d, freshness: "current" })),
     materialRoutes: async () => ({ rules: [{ domain: "ubs.com", channel: "ubs" }] })
   } });

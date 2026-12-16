@@ -307,6 +307,9 @@ body.field-app:has(#fieldListDock:not([hidden])){
 @keyframes field-advisor-reveal{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
 @media (prefers-reduced-motion: reduce){.field-advisor-detail{animation:none}}
 .field-inline-contact:empty{display:none}
+.field-advisor-detail > .act-profile {margin:0}
+.field-advisor-detail > .act-profile:has(>.act-result:only-child:empty){display:none}
+.field-advisor-detail > .act-profile:has(>.act-result:only-child:empty) + .field-inline-contact{margin-top:0}
 .field-inline-contact > *,.field-inline-building{display:flex;align-items:center;gap:12px;min-height:40px;width:100%;padding:0;border:0;background:none;font:inherit;font-size:14px;color:var(--ink);text-decoration:none;text-align:left}
 .field-inline-contact a{-webkit-touch-callout:default;user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
 .field-inline-contact small{margin-left:auto;font-size:13px;color:var(--muted)}
@@ -374,19 +377,13 @@ body:has(#fieldListDock:not([hidden])) .field-roster{bottom:calc(var(--field-nav
 .field-sheet-tools{display:flex; align-items:center; gap:3px}
 .field-sheet-tools .contact-flags{margin-left:0; gap:1px}
 .field-sheet-tools .act-profile{min-width:0; flex:0 1 auto; margin:0}
-.field-sheet-tools .act-profile .ask-btn{
-  position:relative; box-sizing:border-box; min-height:var(--tap); height:var(--tap);
-  display:inline-flex; align-items:center; justify-content:center; padding:4px 10px;
-  border:0; box-shadow:none; background:transparent; color:var(--ink); font-size:11px; line-height:1.2;
-}
 .field-sheet-tools .act-profile .act-result:empty{display:none}
 .field-sheet-tools .act-badge:is([data-act-badge]){
   position:relative; box-sizing:border-box; flex:none; width:var(--tap); height:var(--tap);
   margin:0; border:0; background:transparent; overflow:visible; border-radius:8px;
 }
 .field-sheet-tools .act-badge img{width:22px; height:22px; border-radius:4px}
-.field-sheet-tools .flag-mark::before, .field-sheet-tools .act-badge::before,
-.field-sheet-tools .act-profile .ask-btn::before{
+.field-sheet-tools .flag-mark::before, .field-sheet-tools .act-badge::before{
   content:""; position:absolute; inset:5px; border:1px solid var(--hair);
   border-radius:8px; pointer-events:none;
 }

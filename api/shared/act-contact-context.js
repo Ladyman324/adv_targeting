@@ -119,7 +119,13 @@ function createService({ lookup, addressService, resolve, act, journal, mailCode
       }
     }
     if (!directory) return { status: "unknown" };
-    if (claimed.has(crd) || lookup.activity_contacts?.[crd]) return { status: "review" };
+    const route=lookup.activity_contacts?.[crd];
+    if(route?.id && route.email){
+      const key="act-"+hash(norm(route.id)).slice(0,26);
+      if(norm(lookup.crm_contact_ids?.[key])===norm(route.id) && norm(contacts.get(key)?.email)===norm(route.email))
+        return {status:"review",matchKey:key};
+    }
+    if (claimed.has(crd) || route) return { status: "review" };
     const draft = await draftFor(crd);
     if (draft && emails.has(hash(draft.emailAddress))) return { status: "review" };
     if (!draft || !act.configured()) return { status: "unlinked" };
@@ -140,6 +146,7 @@ function createService({ lookup, addressService, resolve, act, journal, mailCode
       const state = await preview(crd);
       if (!state.draft || state.revision !== body.revision)
         throw failure("This contact or its ACT! status changed. Reopen the profile before continuing.");
+      if (body.fields) Object.assign(state.draft, await require("./act-quality").apply(who,crd,state.draft,body.fields,act,true));
       if (await act.findContactDuplicates(crd, state.draft))
         throw failure("ACT! found a contact with this name or email. Check the existing record before adding another.");
       await journal.reserveCreation(crd, who, state.draft);
@@ -170,7 +177,7 @@ function createService({ lookup, addressService, resolve, act, journal, mailCode
       }
     });
   }
-  return { search, lookupContacts, officeCandidates, advisorStatuses, preview, change, draftFor };
+  return { quality: () => require("./act-quality").service(lookup,act,journal), search, lookupContacts, officeCandidates, advisorStatuses, preview, change, draftFor };
 }
 
 let installed;

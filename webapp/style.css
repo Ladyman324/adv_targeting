@@ -2035,7 +2035,6 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .firm-overview[data-details-type="advisor"] #firmOverviewMeta{font-size:12px;line-height:1.4;margin-top:3px;overflow-wrap:anywhere}
 .desk-copy{display:inline-flex;align-items:center;justify-content:center;gap:5px;
   font:inherit;font-size:12px;font-weight:600;padding:0;background:none;border:0;color:var(--muted);cursor:pointer;min-height:30px}
-.desk-warning{font-family:inherit;font-size:12px;font-weight:600;color:var(--m-fund);border:0;background:none;cursor:pointer;white-space:nowrap;padding:2px 4px;vertical-align:middle}
 .desk-copy:hover{color:var(--accent)}
 .firm-overview .contact-owner{margin:0;font-size:12px;font-weight:600}
 .firm-overview .ca-source-row{margin:0 0 8px}
@@ -2615,7 +2614,7 @@ body:has(.list-drawer) #firmOverview{visibility:hidden}
 .firm-overview .roster-row-actions{display:flex;gap:5px;align-items:center}
 .roster-contact{display:grid;place-items:center;width:30px;height:30px;border:0;border-radius:50%;padding:0;background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent);cursor:pointer}
 .roster-contact:hover{background:color-mix(in srgb,var(--accent) 22%,var(--panel))}
-.roster-contact svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.roster-outreach svg,.roster-contact svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .roster-options:has([data-directory-only]) select{width:90px}
 .roster-options [data-directory-only]{white-space:nowrap}
 @media(max-width:960px){

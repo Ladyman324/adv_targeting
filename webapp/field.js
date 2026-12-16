@@ -274,7 +274,22 @@ function fieldResultsInOrder(rows) {
   return rows.sort((a,b) => distance.get(a) - distance.get(b));
 }
 
+function updateFromAct(row,u){
+  if(!u)return;
+  if("businessPhone" in u && (u.direct || !isDirect(row))){
+    row[COL.phone]=u.businessPhone;row[COL.phone_pretty]=u.businessPhone;row[COL.phone_kind]=u.direct?"direct":"office";
+  }
+  if("mobilePhone" in u)row[COL.mobile]=u.mobilePhone;
+  if(u.emailAddress)row[COL.email]=u.emailAddress;
+  if("jobTitle" in u && COL.title!==undefined)row[COL.title]=u.jobTitle;
+  if(row.actContact)window.ActQuality.patchContact(row.actContact);
+}
+window.addEventListener("act-updated",({detail:{key,fields}})=>{
+  const row=ROWS.find(r=>String(r[COL.crd])===key);
+  if(row){updateFromAct(row,fields);if(expandedAdvisorCrd===key)render(ROWS);}
+});
 function render(rows, note){
+  if(window.ActQuality?.updates.size)for(const r of rows)updateFromAct(r,window.ActQuality.updates.get(String(r[COL.crd])));
   ROWS = rows;
   if (note !== undefined) { NOTE = note; limit = PAGE; }
 
@@ -633,17 +648,22 @@ async function openRoster(trigger, row, neighbors = null, single = false) {
     busy = outreach.disabled = true;
     try {
       const name = team ? title : fieldWorkingAddress(row) || title;
+      const street=String(row[COL.office]||"").split("|")[0].trim();
+      const audience=members=>Dial.rosterName(team,team ? title : street || name,street ? row[COL.city] : "",members);
       const destinations = (Dial.state.lists || []).filter(l => !standingKindOf(l.id));
       const selection = await Dial.chooseRoster(list._shown.map(person => ({
-        crd:String(person[COL.crd]),name:person[COL.name],person
-      })),name,"",destinations);
+        crd:String(person[COL.crd]),name:person[COL.name],firm:person[COL.firm],state:person[COL.state],team:person[COL.team] || (team ? title : ""),person
+      })),name,"",destinations,{
+        call:FIELD_PHONE_ICON,email:FIELD_MAIL_ICON,
+        list:'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 11h11M4 16h7m6-3v8m-4-4h8"/></svg>'
+      });
       if (!selection || !pane.isConnected) return;
       const items = await Promise.all(selection.rows.map(r => snapshotForQueue(r.person)));
       if (pane !== rosterStack.at(-1)) return;
       if (selection.action === "email") {
         const recipients = await AdvisorEmailData.list({items});
         if (pane !== rosterStack.at(-1)) return;
-        recipients.sourceList = {name,size:items.length,excludedIds:selection.excludedIds};
+        recipients.sourceList = {name:audience(selection.rows),size:items.length,excludedIds:selection.excludedIds};
         closeRoster();
         return await EmailComposer.open(recipients);
       }
@@ -654,7 +674,8 @@ async function openRoster(trigger, row, neighbors = null, single = false) {
         if (!confirm("Start a temporary queue for "+callable.length+" of "+items.length+" selected advisors?")) return;
         if (!await Dial.confirmCallSwitch(undefined,{resumeCurrent:true})) return;
         Dial.cancelAuto();
-        await Dial.startTemporaryQueue(callable,name);
+        const queued=new Set(callable.map(item=>String(item.crd)));
+        await Dial.startTemporaryQueue(callable,audience(selection.rows.filter(r=>queued.has(r.crd))));
         closeRoster();
         sessCollapsed = false;
         selectFieldSection("advisors");
@@ -788,7 +809,7 @@ function mountInlineAdvisor(detail, row) {
     : `<div>${phoneRow}</div>` : "") + (email ? `<a href="mailto:${email}" title="Opens your mail app">${FIELD_MAIL_ICON}<span>${email}</span></a>` : "");
   const inBuilding=scope?.startsWith("office:");
   let neighbors=inBuilding ? [] : sameBuilding(row);
-  detail.innerHTML = `<div class="field-inline-contact">${contactLine}
+  detail.innerHTML = `${row.actContact ? '<button type="button" class="dq-edit" data-dq="'+esc(row[COL.crd])+'">Edit ACT! contact</button>' : ActAddresses.slot(row[COL.crd])}<div class="field-inline-contact">${contactLine}
     ${row.directoryOnly && !phone && !email?`<small class="field-detail-status">CRD ${esc(row[COL.crd])} · No phone or email available</small>`:""}
     ${showTeam ? `<button type="button" class="field-inline-team" data-inline-team>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2q0-5 7-5t7 5v2M16 4q6 3 0 7m2 4q4 1 4 6"/></svg>
@@ -1641,6 +1662,15 @@ function drawFieldHistory() {
   }
   const count = counts[fieldHistoryFilter];
   const noun = fieldHistoryFilter === "email" ? "email batch" : "item";
+  let browse=$("fieldBrowseTemplates");
+  if(!browse){
+    browse=document.createElement("button");
+    browse.id="fieldBrowseTemplates";browse.className="field-tab-link";
+    browse.textContent="Browse templates";
+    browse.onclick=()=>window.EmailComposer.browseTemplates();
+    $("fieldHistoryDiscarded").after(browse);
+  }
+  browse.hidden=fieldHistoryFilter!=="email";
   $("fieldHistoryDiscarded").hidden = !["all", "email"].includes(fieldHistoryFilter);
   $("fieldHistoryContext").innerHTML = `<b>Last ${fieldHistoryDays} days</b> · ${count} ${noun}${count === 1 ? "" : "s"}`;
   const unavailable = fieldHistoryFilter === "all" ? fieldHistoryActivityUnavailable || fieldHistoryEmailUnavailable
@@ -2352,6 +2382,10 @@ function openPersonActionsField(trigger){
       <p class="person-action-label">Add to a call list</p>
       <div class="person-action-lists">${choices}</div>`}
     <p class="person-action-status" role="status"></p></div>`;
+  const report=document.createElement("button");
+  report.type="button";report.className="field-tab-link";report.textContent="Flag for review";
+  report.onclick=()=>{closePersonActionsField();window.ActQuality.flag(crd,name);};
+  back.querySelector(".field-sheet-heading").after(report);
   personActionBack = back;
   trigger.setAttribute("aria-expanded", "true");
   document.body.appendChild(back);
@@ -3311,6 +3345,7 @@ function renderSettings(){
       <span>Email administration</span>
       <p class="set-sub">Approved templates, documents, and sender controls.</p>
       <p class="set-actions">
+        <button type="button" class="set-btn" data-dq="admin">Data quality</button>
         <button type="button" id="setTemplates" class="set-btn">Manage templates</button>
         <button type="button" id="setDocs" class="set-btn">Manage approved documents</button>
         <button type="button" id="setHealth" class="set-btn">Sender health</button>

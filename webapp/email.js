@@ -1405,6 +1405,7 @@
     return { fieldValues:Object.fromEntries([...document.querySelectorAll("[data-field]")].map(n=>[n.dataset.field,n.value])),
       shared:document.getElementById("sharedSubject") ? {subject:document.getElementById("sharedSubject").patternValue(),bodyText:value("sharedBody"),bodyRichHtml:richValue("sharedBody")} : undefined,
       excludeCopies:[...(sourceList?.excludedIds || []),...recipients.filter(r=>excluded.has(String(r.email||"").toLowerCase())).map(r=>r.contactId)],
+      remainingFrom:sourceList?.remainingFrom || undefined,
       recipients: keptRecipients(), sourceListId: sourceList?.id || "", sourceListName: sourceList?.name || "",
       sourceListSize: sourceList?.size || 0,
       templateId: value("emailTemplate"), attachmentIds: checked("#emailDocs input:checked"),
@@ -1418,7 +1419,7 @@
     const ids = new Set(blocked.map((row) => String(row.crd)));
     const eligible = inputs.recipients.filter((row) => !ids.has(String(row.contactId || row.crd || "")));
     const preview = eligible.length && inputs.materialFamilyIds.length
-      ? await api("preview_materials", { recipients: eligible, materialFamilyIds: inputs.materialFamilyIds }) : null;
+      ? await api("preview_materials", { recipients: eligible, templateId:inputs.templateId, materialFamilyIds: inputs.materialFamilyIds }) : null;
     // Standalone PDFs need routing for display only. Keep them out of variant signatures.
     const standaloneRows=!preview&&eligible.length&&inputs.attachmentIds?.length
       ? (await api("preview_materials",{recipients:eligible,materialFamilyIds:[]})).rows : null;
@@ -1428,6 +1429,40 @@
 
   const olderEdition=row=>row.older||row.behindCurrent||row.documents.some(doc=>doc.freshness==="stale");
   const waitForCurrent=()=>document.getElementById("emailNewerOnly")?.checked===false;
+
+  function commentaryOptions(current,automatic=false){
+    const options=[["acv","ACV only"],["lcv","LCV only"],["both","Both"]];
+    if(automatic)options.unshift(["","Automatic"]);
+    return options.map(([k,label])=>'<option value="'+k+'" '+(current===k?"selected":"")+'>'+label+'</option>').join("");
+  }
+  function commentarySummary(panel,review,held){
+    const rows=(review.preview?.rows||[]).filter(r=>r.commentary);
+    if(!rows.length)return;
+    const waiting=new Set(held.map(r=>r.email));
+    const counts={acv:0,lcv:0,both:0,waiting:0};
+    const group=document.createElement("details");
+    group.className="ubs-summary";
+    const byEmail=new Map(recipients.map(r=>[r.email.toLowerCase(),r]));
+    const lines=rows.map(r=>{
+      const choice=r.commentary.choice;
+      counts[waiting.has(r.email)?"waiting":choice]++;
+      const value=byEmail.get(r.email)?.ubsOverride||"";
+      return '<label class="ubs-line"><span>'+esc(r.name||r.email)+' · '+(choice==="both"?"Both":choice.toUpperCase())+
+        '<small>'+esc(r.unavailable?.[0]?.reason||r.commentary.reason)+'</small></span><select data-ubs="'+esc(r.email)+'">'+commentaryOptions(value,true)+'</select></label>';
+    });
+    group.innerHTML='<summary>UBS commentary · ACV only '+counts.acv+' · LCV only '+counts.lcv+' · Both '+counts.both+
+      ' · Waiting '+counts.waiting+'</summary><div>'+lines.join("")+'</div>';
+    group.onchange=e=>{
+      e.stopPropagation();
+      const row=byEmail.get(e.target.dataset.ubs);
+      if(!row)return;
+      row.ubsOverride=e.target.value||undefined;
+      const setup=panel.closest(".mail-compose");
+      clearPreparationReview();
+      setup.dispatchEvent(new Event("change",{bubbles:true}));
+    };
+    panel.prepend(group);
+  }
 
   function preparationSelection(review, newerOnly) {
     const held = (review.preview?.rows || []).filter((row) =>
@@ -1506,6 +1541,7 @@
     const reviewButton = document.getElementById("emailCreateButton");
     if (reviewButton) reviewButton.hidden = true;
     if(panel.closest?.(".mail-desktop, .field-app .mail-compose"))compactReview(panel,ready,held,review,automatic||document.body.classList.contains("field-app"),newerOnly?0:older.length);
+    commentarySummary(panel,review,held);
     const period = panel.querySelector("#emailNewerOnly");
     if (period) period.addEventListener("change", (event) => {
       event.stopPropagation();
@@ -1578,6 +1614,10 @@
       const sending=new Set(ready.map(r=>String(r.contactId || r.crd)));
       const excludeCopies=[...(inputs.excludeCopies||[]),
         ...[...inputs.recipients,...savedListExclusions].map(r=>String(r.contactId||r.crd||"")).filter(id=>id&&!sending.has(id))];
+      if(inputs.remainingFrom && !confirm("Prepare "+ready.length+" emails for fresh approval? This permanently stops the original batch. Recipients left out will not be sent automatically. Check attachments and Cc before approving.")) {
+        notice("No changes made. The original batch remains stopped.");
+        return;
+      }
       detail = await api("create_batch", { ...inputs, excludeCopies, recipients: ready, held:pending, minimum, waitForCurrent:newerOnly, expectedMaterialSignatures });
       sendTiming = "now"; scheduleDate = ""; scheduleTime = "07:30"; continuationTime = "07:30";
       deliveryPlan = null; deliveryPlanKey = ""; deliveryPlanError = "";
@@ -1845,7 +1885,11 @@
       const suggested = new Set(chosenRequirements.documentIds);
       const suggestedFamilies = new Set(chosenRequirements.familyIds);
       const preview = document.getElementById("emailSetupPreview");
-      if(preview && chosen) sharedEditor(chosen);
+      const restore=sourceList?.remainingFrom && chosen && chosen.id===sourceList.templateId &&
+        Number(chosen.version)===Number(sourceList.version) && !messageFields(chosen).length;
+      if(preview && restore) sharedEditor({...chosen,subject:sourceList.subject,
+        bodyText:sourceList.bodyText,bodyRichHtml:sourceList.bodyRichHtml||""});
+      else if(preview && chosen) sharedEditor(chosen);
       for (const label of document.querySelectorAll(".email-families label[data-family]")) {
         const box = label.querySelector("input");
         const isSuggested = suggestedFamilies.has(label.dataset.family);
@@ -1900,6 +1944,13 @@
       box.hidden = !box.textContent;
     };
     const picker = document.getElementById("emailTemplate");
+    if(sourceList?.remainingFrom && picker){
+      if(templates.some(t=>t.id===sourceList.templateId)) picker.value=sourceList.templateId;
+      const hint=document.createElement("p");
+      hint.className="email-notice";
+      hint.textContent="Remaining recipients only. Check template, attachments and Cc again. Remove anyone contacted separately. The original batch stays stopped.";
+      picker.closest("label").after(hint);
+    }
     if (picker) picker.addEventListener("change", () => { showNotes(); showSuggested(); });
     for (const box of document.querySelectorAll(".email-family, #emailDocs input[type=checkbox]"))
       box.addEventListener("change", showSelectionWarning);
@@ -2017,7 +2068,7 @@
         <p>Sender · ${esc(r.sender)}</p>
         ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in ACT! ↗</a>`:r.contactKey?'<button type="button" data-contact-review>View linked contact</button>':""}
         <textarea rows="2" maxlength="500" aria-label="Review note" placeholder="Review note">${esc(r.note)}</textarea>
-        <select aria-label="Status for ${esc(r.address)}"><option>Open</option><option>Reviewing</option><option>Reviewed</option></select>
+        <select aria-label="Status for ${esc(r.address)}"><option>Open</option><option>Reviewing</option><option>Needs research</option><option>Corrected</option><option>Already corrected</option><option>Invalid address</option><option>Delivery resolved</option><option>Reviewed</option></select>
         <button class="ask-btn">Save review</button><small role="status"></small>`;
       const state=el.querySelector("select"), save=el.querySelector(".ask-btn"), status=el.querySelector("small");
       const audit=()=>{status.textContent=r.by?r.by+" · "+new Date(r.when).toLocaleString():"";};
@@ -2025,6 +2076,15 @@
       const noteBox=el.querySelector("textarea");
       const mark=()=>el.toggleAttribute("data-edited",state.value!==r.status || noteBox.value!==r.note);
       state.onchange=noteBox.oninput=mark;
+      if(r.contactKey && global.ActQuality){
+        const edit=document.createElement("button");
+        edit.type="button";edit.className="dq-edit";edit.textContent="Compare and edit ACT!";
+        edit.onclick=()=>global.ActQuality.edit(r.contactKey,null,res=>{
+          status.textContent=res.fields.emailAddress!==r.address?"ACT! address differs. Check it before marking reviewed.":"ACT! updated. Original address remains suppressed.";
+          state.value=res.fields.emailAddress && res.fields.emailAddress!==r.address?"Corrected":"Reviewing";mark();
+        });
+        el.querySelector("textarea").before(edit);
+      }
       const contact=el.querySelector("[data-contact-review]");
       if(contact)contact.onclick=async()=>{
         if(host.querySelector("[data-edited]")){status.textContent="Save your review before opening a contact.";return;}
@@ -2046,7 +2106,7 @@
     function draw(){
       let count=0;
       rows.forEach((r,i)=>{
-        const show=(filter.value==="All"||(filter.value==="Reviewed")===(r.status==="Reviewed")) &&
+        const show=(filter.value==="All"||(filter.value==="Reviewed")===(!["Open","Reviewing","Needs research"].includes(r.status))) &&
           [r.address,r.sender,r.code,r.kind].join(" ").toLowerCase().includes(search.value.toLowerCase().trim());
         section.children[i].hidden=!show;if(show)count++;
       });
@@ -2571,7 +2631,7 @@ function routesHtml() {
   }
 
   const templateFingerprint = (t) => JSON.stringify([(t.images||[]).map(i=>[i.id,i.displayWidth,i.alignment,!!i.replacement]),t.name, t.documentNumber, t.author,
-    t.approvalDate, t.subject, t.bodyText, cleanRichHtml(t.bodyRichHtml || ""), t.repNotes,
+    t.approvalDate, t.subject, t.bodyText, cleanRichHtml(t.bodyRichHtml || ""), t.repNotes, t.ubsMode||'auto',
     messageFields(t).map(f=>[f.key,f.label,f.type,f.required,f.help||"",f.choices||"",f.format||"long"]),
     [...(t.requiredMaterialFamilyIds || [])].sort(), [...(t.requiredDocumentIds || [])].sort()]);
   const templateDirty = () => !savedSnapshot
@@ -2785,23 +2845,28 @@ function routesHtml() {
     const command = (name, value) => {
       // Treat a merge field as one unit even when only part was highlighted.
       if (range && !["insertHTML", "insertText"].includes(name)) {
-        const before = range.cloneRange(); before.selectNodeContents(editor);
-        before.setEnd(range.startContainer, range.startOffset);
-        let start = before.toString().length, end = start + range.toString().length;
-        for (const match of editor.textContent.matchAll(/\{\{[^}]*\}\}/g)) {
-          const first = match.index, last = first + match[0].length;
-          if (start < last && end > first || start === end && start > first && start < last) {
-            start = Math.min(start, first); end = Math.max(end, last);
+        // An inline chart has zero text length. Mapping both selection ends
+        // through textContent moved a paragraph start to BEFORE that chart.
+        // Preserve the DOM endpoints unless a raw merge token is split.
+        for (const edge of ["start","end"]) {
+          const n=range[edge+"Container"], offset=range[edge+"Offset"];
+          if(n.nodeType!==Node.TEXT_NODE)continue;
+          for(const match of n.data.matchAll(/\{\{[^}]*\}\}/g)){
+            const last=match.index+match[0].length;
+            if(offset>match.index && offset<last){
+              if(edge==="start")range.setStart(n,match.index);
+              else range.setEnd(n,last);
+            }
           }
         }
-        const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-        let node, offset = 0, beginning = null;
-        while ((node = walker.nextNode())) {
-          if (!beginning && start <= offset + node.length) beginning = [node, Math.max(0, start - offset)];
-          if (beginning && end <= offset + node.length) {
-            range.setStart(...beginning); range.setEnd(node, Math.max(0, end - offset)); break;
+        if(!range.collapsed){
+          for(const chart of editor.querySelectorAll(".mail-chart[data-token]")){
+            if(!range.intersectsNode(chart))continue;
+            const left=range.cloneRange(),right=range.cloneRange();
+            left.setEndBefore(chart); right.setStartAfter(chart);
+            if(!left.toString().trim() && right.toString().trim())range.setStartAfter(chart);
+            else if(!right.toString().trim() && left.toString().trim())range.setEndBefore(chart);
           }
-          offset += node.length;
         }
       }
       restore();
@@ -3100,6 +3165,10 @@ function routesHtml() {
       <label class="email-label">Notes for the rep (never sent)<textarea id="tplNotes" rows="2"
         maxlength="4000">${esc(t.repNotes || "")}</textarea></label>
       ${requiredFamilyHtml}${requiredStandaloneHtml}${missingRequirementHtml}
+      <label class="email-label">UBS quarterly commentary
+        <select id="tplUbsMode"><option value="auto">Automatic by advisor</option><option value="both" ${t.ubsMode==="both"?"selected":""}>Both versions for everyone at UBS</option></select>
+        <small>Only applies to quarterly commentary. Automatic uses individual holdings, recent discussions, team holdings, then both.</small>
+      </label>
       <fieldset class="email-doc-add"><legend>Charts in the body</legend>
         <ul class="email-doclist">${(t.images || []).length ? t.images.map((i) => `<li>
           <span class="email-doc-main"><b>${esc(i.name)}</b><small><code>{{image:${esc(i.id)}}}</code>
@@ -3145,7 +3214,7 @@ function routesHtml() {
     // The button reflects EVERY field, not only the two that trigger linting --
     // a changed document number is just as unsaved as a changed body.
     for (const id of ["tplName", "tplDoc", "tplAuthor", "tplApproved",
-                      "tplSubject", "tplBody", "tplNotes"]) {
+                      "tplSubject", "tplBody", "tplNotes","tplUbsMode"]) {
       const el = document.getElementById(id);
       if (el) el.addEventListener("input", paintSaveState);
     }
@@ -3168,6 +3237,7 @@ function routesHtml() {
     })), name: g("tplName").trim(), documentNumber: g("tplDoc").trim(),
       author: g("tplAuthor").trim(), approvalDate: g("tplApproved").trim(),
       fields:authorValues(), subject: g("tplSubject"), bodyText: g("tplBody"), bodyRichHtml: richValue("tplBody"), repNotes: g("tplNotes"),
+      ubsMode:document.getElementById("tplUbsMode")?.value||"auto",
       requiredMaterialFamilyIds: [...document.querySelectorAll(".tpl-family-req:checked")].map((x) => x.value),
       requiredDocumentIds: [...document.querySelectorAll(".tpl-req:checked")].map((x) => x.value),
       defaultAttachmentIds: [] };
@@ -3366,6 +3436,7 @@ ${t.bodyText}`);
         failed and why. Retrying only affects those.</p>` : ""}
       ${b.domainWarning?`<p class="email-next">${esc(b.domainWarning)}</p>`:""}
       <div class="email-done-actions">
+        ${remainingAction(b)}
         ${bounceReviewButton(detail.messages)}
         ${document.body.classList.contains("field-app")?"":'<button type="button" class="ask-btn" data-email="history">← History</button>'}
         <button type="button" class="ask-btn" data-email="details">Review messages</button>
@@ -4200,6 +4271,53 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     return count ? `<button type="button" class="ask-btn" data-email="review-bounces">Review ${count} bounced address${count===1?"":"es"}</button>` : "";
   }
 
+  function remainingAction(b){
+    if(b.replacementBatchId) return `<button type="button" class="ask-btn" data-email="open-batch" data-id="${esc(b.replacementBatchId)}">Open remaining review</button>`;
+    if(b.mode!=="send" || !b.approvedUtc || b.discardedUtc || b.templateTest || b.parentBatchId ||
+       !["drafting","sending","paused","canceled"].includes(b.status) || Number(b.sentCount)>=Number(b.recipientCount)) return "";
+    return `<button type="button" class="ask-btn" data-email="edit-remaining" data-id="${esc(b.id)}">${b.status==="canceled"?"Prepare remaining emails":"Edit remaining"}</button>`;
+  }
+
+  async function editRemaining(button){
+    const batchId=button.dataset.id;
+    clearTimeout(pollTimer);
+    clearInterval(tickTimer);
+    button.disabled=true;
+    const label=button.textContent;
+    button.textContent="Checking remaining…";
+    try {
+      let result;
+      for(let i=0;i<5;i++){
+        if(i) await new Promise(resolve=>setTimeout(resolve,1500));
+        if(!button.isConnected || shell().hidden) return;
+        result=await api("edit_remaining",{batchId});
+        if(!result.waiting) break;
+      }
+      if(!button.isConnected || shell().hidden) return;
+      if(result.waiting) global.alert("Sending is paused. An email is still processing. Try Edit remaining again shortly.");
+      else if(!result.recipients.length) global.alert("No confirmed unsent recipients remain. Check status in History for uncertain deliveries.");
+      else {
+        const rows=result.recipients;
+        const message=rows.length+" of "+result.originalCount+" messages are available for review. Sent, submitted and uncertain deliveries are excluded. Remove anyone emailed separately."+
+          (result.drafts?" Do not send the "+result.drafts+" original Outlook draft(s).":"")+
+          (result.sourceList.personalized?" Individual edits carry over only for the same template version.":"")+
+          " Check materials and reselect any Cc recipients. Nothing sends until you approve.";
+        if(confirm(message)){
+          rows.sourceList=result.sourceList;
+          return await open(rows);
+        }
+      }
+    } catch(error) {
+      if(!button.isConnected || shell().hidden) return;
+      global.alert(error.message+" Check the batch status before continuing.");
+    } finally {
+      button.disabled=false;
+      button.textContent=label;
+      refreshBatchAlerts();
+    }
+    await openBatchById(batchId,true);
+  }
+
   function pauseSummary(batch,messages){
     const submitted=messages.filter(m=>["sent","submitted"].includes(m.state)).length;
     const reason=batch.pauseReason==="manual" ? "Paused manually." : batch.warningMessage||"Review the remaining recipients before resuming.";
@@ -4388,7 +4506,8 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         ${locked ? bounceReviewButton(detail.messages) : ""}
         ${locked ? `<button type="button" class="ask-btn" data-email="review-safety">Check status &amp; retry</button>` : ""}
         ${["held", "needs_review", "schedule_held"].includes(b.status) ? `<button type="button" class="ask-btn primary" data-email="review-reschedule">Review &amp; reschedule</button>` : ""}
-        ${locked && b.mode === "send" && !["completed", "canceled", "action_required", "held", "needs_review", "schedule_held"].includes(b.status) ? `<button type="button" class="ask-btn" data-email="pause">${b.status === "paused" ? "Resume remaining" : "Pause remaining"}</button>` : ""}
+        ${locked ? remainingAction(b) : ""}
+        ${locked && b.mode === "send" && ["drafting","sending","paused"].includes(b.status) ? `<button type="button" class="ask-btn" data-email="pause">${b.status === "paused" ? "Resume remaining" : "Pause remaining"}</button>` : ""}
         ${locked && !["completed", "canceled", "drafts_ready"].includes(b.status) ? `<button type="button" class="ask-btn ghost" data-email="cancel">Cancel remaining</button>` : ""}
         ${locked ? "" : `<button type="button" class="ask-btn primary" data-email="approve-send"
             ${sendBlocked ? "disabled" : ""} title="${esc(sendBlocked)}">${approvalButtonLabel(deliveryPlan)}</button>
@@ -4449,6 +4568,43 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         fold.innerHTML="<summary>Edit shared message</summary>";
         common.before(fold);fold.append(common);
       }
+    }
+    const individualHost=document.querySelector("#emailBody .email-individual");
+    if(individualHost && !b.parentBatchId && detail.messages.some(row=>row.commentaryReason)){
+      const hostAnchor=individualHost.querySelector(".paper-cc") || individualHost.querySelector(".field-recipient");
+      const bar=document.createElement("div");
+      bar.className="ubs-bar";
+      if(hostAnchor)hostAnchor.after(bar);else individualHost.prepend(bar);
+      if(!m.commentaryReason){
+        const files=m.attachments?.map(d=>d.name).join(", ")||"No attachments";
+        bar.innerHTML='<span>Materials<small>'+esc(files)+'</small></span>';
+        bar.title=files;
+      }else{
+      const section=document.createElement("label");
+      section.className="ubs-line";
+      const current=m.materialStrategies?.length===1?m.materialStrategies[0]:"both";
+      section.innerHTML='<span>UBS commentary<small>'+esc(m.commentaryReason)+'</small></span><select '+(locked?"disabled":"")+'>'+commentaryOptions(current)+'</select>';
+      bar.title=m.commentaryReason;
+      bar.append(section);
+      section.onchange=async e=>{
+        e.stopPropagation();
+        const control=e.target, choice=control.value, id=b.id;
+        control.disabled=true;
+        try{
+          if(saving || (dirty && !(await saveOne(false))))throw Error("Finish saving the message before changing attachments.");
+          if(detail?.batch?.id!==id||!control.isConnected)return;
+          const result=await api("update_message",{batchId:id,messageId:m.id,ubsChoice:choice});
+          if(detail?.batch?.id===id){detail=result;composerView();}
+        }catch(error){control.value=current;notice(error.message,true);}
+        finally{control.disabled=locked;}
+      };
+      }
+    }
+    if(individualHost?.querySelector(".ubs-bar") && workspace?.stage===1){
+      const host=document.getElementById("emailBody"),editor=individualHost.closest(".email-editor");
+      host.style.overflowAnchor="none";
+      host.scrollTop=keepScroll.body;
+      if(editor){editor.style.overflowAnchor="none";editor.scrollTop=keepScroll.editor;}
     }
     wireAutoSave();
     if(document.querySelector(".email-grid")?.dataset.stage!=="0") markOpened();
@@ -4534,7 +4690,8 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       if(!expected||shell().hidden)return;
       try {
         const result = await api(`batch&id=${encodeURIComponent(expected.batch.id)}`, null, "GET");
-        if (reviewOpen || detail!==expected || shell().hidden || !document.querySelector("#emailBody .email-grid")) return;
+        if (reviewOpen || detail!==expected || shell().hidden || !document.querySelector("#emailBody .email-grid")
+            || document.querySelector('#emailBody [data-email="edit-remaining"]:disabled')) return;
         const paused=result.batch.status==="paused";
         if(paused && expected.batch.status==="paused" && result.batch.etag && result.batch.etag===expected.batch.etag){
           schedulePoll();return;
@@ -4735,16 +4892,30 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
   function cleanEmailUrl() { history.replaceState(null, "", emailUrl("", false)); }
 
   let viewRequest=0;
+  // The document-level email click handler runs before History's own handlers.
+  // Close the native modal only once navigation has passed the editing guards.
+  function showBatchWorkspace(){
+    const historyDrawer=document.querySelector("#activityDrawer[open]");
+    if(historyDrawer) historyDrawer.close();
+    const back=shell();
+    back.hidden=false;
+    if(historyDrawer){
+      emailOpener=document.getElementById("activityHistory");
+      back.querySelector(".email-head button").focus({preventScroll:true});
+    }
+    return back;
+  }
+
   async function openBatchById(id, pushUrl) {
     if(!leaveTemplate()) return;
     const request=++viewRequest;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(id || ""))) {
-      const back = shell(); back.hidden = false;
+      const back = showBatchWorkspace();
       document.getElementById("emailTitle").textContent = "Email batch unavailable";
       document.getElementById("emailBody").innerHTML = `<div class="email-history-error"><p>This email batch is unavailable.</p><button type="button" class="ask-btn primary" data-email="history">Open email activity</button></div>`;
       return;
     }
-    const back = shell(); back.hidden = false;
+    const back = showBatchWorkspace();
     document.getElementById("emailTitle").textContent = "Loading email batch…";
     document.getElementById("emailBody").innerHTML = "";
     try {
@@ -4882,10 +5053,14 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     return "";
   }
   function batchMenu(b) {
-    const label=historyAction(b);
-    if(!label)return "";
-    return `<details class="batch-menu"><summary aria-label="Batch options for ${esc(b.name||b.sourceListName||"email batch")}">⋯</summary>
-      <button type="button" data-email="history-discard" data-id="${esc(b.id)}">${label}</button></details>`;
+    const action=historyAction(b);
+    if(!action || action==="Cancel remaining recipients")return "";
+    const label=action==="Cancel and discard" ? "Cancel and discard scheduled batch" : "Discard unsent batch";
+    return `<button type="button" class="batch-discard" data-email="history-discard" data-id="${esc(b.id)}"
+      title="${label}" aria-label="${label} ${esc(b.sourceListName||b.name||"")}">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>
+      </svg></button>`;
   }
   function historyStatus(b) {
     const sent=Number(b.sentCount)||0, total=Number(b.recipientCount)||0;
@@ -5044,12 +5219,15 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     const count=k=>messages.filter(m=>k==="all"||group(m)===k).length;
     const canFollow=b.status==="completed" && b.mode==="send" && !b.parentBatchId && !b.followUpSentUtc && Number(b.sentCount)>0;
     const discard=["editing","invalid"].includes(b.status) && !b.mode && !b.approvedUtc;
-    const guidance=b.scheduleHoldMessage || b.warningMessage ||
+    const guidance=b.replacementBatchId ? "The original batch is stopped. Open the remaining review to see its progress." : b.scheduleHoldMessage || b.warningMessage ||
       (b.status==="drafts_ready" ? "Check Outlook Drafts and Sent Items before sending separately." :
       b.status==="canceled" ? "Sending stopped. Check Outlook for separate sends before preparing any remaining messages." :
       count("review") || count("failed") ? "Check Outlook status before retrying uncertain messages." :
       count("bounce") ? "Review bounced addresses before contacting these recipients again." : "");
+    const cancelRemaining=historyAction(b)==="Cancel remaining recipients";
     panel.innerHTML=`<div class="eh-actions">
+      ${remainingAction(b)}
+      ${cancelRemaining?`<button type="button" data-email="history-discard" data-id="${esc(b.id)}">Cancel remaining recipients</button>`:""}
       <button type="button" class="eh-primary" data-email="open-batch" data-id="${esc(b.id)}">${discard?"Continue editing":b.status==="scheduled"?"Review schedule":b.status==="paused"?"Review paused batch":DONE.includes(b.status)?"View messages":"Manage batch"}</button>
       ${DONE.includes(b.status) && (count("review")+count("remaining")+count("failed")+count("draft"))?'<button type="button" data-check>Check status &amp; retry</button>':""}
       ${canFollow||b.followUpBatchId||b.parentBatchId?`<button type="button" data-email="follow-up-open" data-id="${esc(b.parentBatchId||b.id)}">${b.followUpBatchId||b.parentBatchId?"Follow-up options":"Follow up with non-responders"}</button>`:""}
@@ -5154,17 +5332,19 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
   }
 
   async function openHistory() {
+    const request=++viewRequest;
     batchPreviewCache.clear();
     clearTimeout(pollTimer); clearInterval(tickTimer);
     returnToHistory=null;
-    const back = shell(); back.hidden = false;
+    const back = showBatchWorkspace();
     document.getElementById("emailTitle").textContent = "Email history";
     document.getElementById("emailBody").innerHTML = '<p role="status" class="email-loading">Loading email history…</p>';
     try {
       const data = await api("batches", null, "GET");
+      if(request!==viewRequest || back.hidden)return;
       historyBatches = data.batches || [];
       historyView();
-    } catch (e) { document.getElementById("emailBody").innerHTML = `<p class="email-error">${esc(e.message)}</p>`; }
+    } catch (e) { if(request!==viewRequest || back.hidden)return; document.getElementById("emailBody").innerHTML = `<p class="email-error">${esc(e.message)}</p>`; }
   }
 
   /* The Needs attention queue can point directly at a broken Microsoft 365
@@ -5187,6 +5367,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
   }
 
   async function act(button) {
+    if(button.dataset.email==="edit-remaining" && !preparationWriting) return editRemaining(button);
     const action = button.dataset.email;
     if (preparationWriting) return;
     if (action === "cap-save") return saveMailboxLimit(button, "cap");
@@ -5724,7 +5905,6 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       if(!batch || !historyAction(batch))return;
       const schedule=["scheduled","schedule_held"].includes(batch.status);
       const draft=["editing","invalid"].includes(batch.status);
-      button.closest("details.batch-menu")?.removeAttribute("open");
       const warning=draft||schedule?"Nothing will be sent. You can still inspect this batch under Discarded.":
         "Submitted emails cannot be recalled. Outlook drafts may still exist. Check Drafts and Sent Items before sending separately.";
       const name=batch.name||batch.sourceListName||"Email batch";
@@ -6202,7 +6382,6 @@ They stay on your call list and keep their history — this only takes them out 
     const openOther = document.querySelector(".email-other[open]");
     if (openOther && !openOther.contains(event.target)) openOther.open = false;
 
-    for(const menu of document.querySelectorAll(".batch-menu[open]"))if(!menu.contains(event.target))menu.open=false;
     const direct = event.target.closest("[data-email]");
     if (direct) {
       /* preventDefault CANCELS A CHECKBOX.
@@ -6619,7 +6798,49 @@ They stay on your call list and keep their history — this only takes them out 
     document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
   }
   setTimeout(installNotifications,0);
-  global.EmailComposer = { batchMenu, open, openHistory, loadFieldHistory, openAdmin, openFollowUp, openMailboxConnection,
+  async function browseTemplates(){
+    if(document.querySelector(".template-library[open]"))return;
+    const dialog=document.createElement("dialog");
+    dialog.className="template-library";
+    dialog.setAttribute("aria-label","Browse templates");
+    dialog.innerHTML='<header><strong>Browse templates</strong><button type="button" class="ask-btn ghost">Close</button></header>'+
+      '<input type="search" autofocus aria-label="Search templates" placeholder="Search templates">'+
+      '<div class="library-body"><nav aria-label="Published templates">Loading templates…</nav><article aria-live="polite"></article></div>';
+    const nav=dialog.querySelector("nav"), paper=dialog.querySelector("article"), search=dialog.querySelector("input");
+    dialog.onclose=()=>dialog.remove();
+    dialog.querySelector("button").onclick=()=>dialog.close();
+    document.body.append(dialog);
+    dialog.showModal();
+    try{
+      const {templates}=await api("browse_templates",null,"GET");
+      const rows=templates.slice().sort((a,b)=>a.name.localeCompare(b.name));
+      function show(t,btn){
+        for(const other of nav.children)other.setAttribute("aria-pressed",String(other===btn));
+        const body=t.bodyRichHtml?cleanRichHtml(t.bodyRichHtml):esc(t.bodyText).split(/\n{2,}/).map(previewBlock).join("");
+        paper.innerHTML=(t.repNotes?'<aside>'+esc(t.repNotes)+'</aside>':"")+
+          '<h3>'+esc(t.subject)+'</h3>'+body.replace(/\{\{\s*image:([a-z0-9-]+)\s*\}\}/gi,(raw,id)=>{
+            const img=t.images.find(i=>i.id.toLowerCase()===id.toLowerCase());
+            return img?chartMarkup(t.id,img,false):"Chart unavailable";
+          });
+        paper.scrollTop=0;
+      }
+      search.oninput=()=>{
+        const q=search.value.trim().toLowerCase();
+        nav.replaceChildren();paper.replaceChildren();
+        for(const t of rows.filter(t=>[t.name,t.subject,t.bodyText].join(" ").toLowerCase().includes(q))){
+          const btn=document.createElement("button");
+          btn.type="button";btn.textContent=t.name;
+          btn.onclick=()=>show(t,btn);
+          nav.append(btn);
+        }
+        if(nav.firstChild)nav.firstChild.click();
+        else nav.textContent=q?"No matching templates":"No published templates";
+      };
+      search.oninput();
+    }catch(e){nav.textContent=e.message;}
+  }
+
+  global.EmailComposer = { browseTemplates, batchMenu, open, openHistory, loadFieldHistory, openAdmin, openFollowUp, openMailboxConnection,
                            openBatch: (id) => openBatchById(id, true), isAdmin, loadSettingsData,
                            internalRecipients, documents, mountSignatureSettings };
   global.DirectSendOps = { accept: acceptDirect, watch: watchDirect,

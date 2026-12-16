@@ -10,6 +10,7 @@ module.exports = async function (context, req) {
     const crm = contextService.service();
     if (req.method === "GET") {
       const query = req.query || {};
+      if(query.updates==="1")return store.ok(context,await crm.quality()(who,{quality:"updates"}));
       if (query.advisorCrds !== undefined)
         return store.ok(context, { statuses: crm.advisorStatuses(String(query.advisorCrds).split(",")) });
       if (query.building !== undefined)
@@ -26,6 +27,7 @@ module.exports = async function (context, req) {
     if (req.method !== "POST" || !/^application\/json\b/i.test((req.headers || {})["content-type"] || ""))
       throw Object.assign(new Error("Send a confirmed ACT! contact action as JSON."),
         { statusCode: 400, addressReviewSafe: true });
+    if(req.body?.quality) return store.ok(context,await crm.quality()(who,req.body));
     return store.ok(context, await crm.change(who, req.body || {}));
   } catch (error) {
     // Provider errors can contain contact details. Return only known messages.

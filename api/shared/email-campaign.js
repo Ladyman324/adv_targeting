@@ -49,7 +49,7 @@ async function inspect(who,manifest,svc) {
   const checks=await svc.checkRecipients(who,{recipients:candidates,requireSameAddress:true});
   for(const r of checks.excluded) excluded.add(r.email);
   const blocked=await require("./email-suppress").blockedAmong(candidates);
-  const preview=await svc.previewMaterials(who,{...data,recipients:candidates});
+  const preview=await svc.previewMaterials(who,{...data,templateId:parent.parentBatchId?undefined:parent.templateId,recipients:candidates});
   const ready=preview.rows.filter(r=>!excluded.has(r.email)&&!blocked.has(r.email)&&!r.unavailable.length
     && (!data.waitForCurrent || (!r.behindCurrent && !r.older && r.documents.every(d=>d.freshness!=="stale")))
     && r.documents.every(d=>!data.minimum[d.familyId] || d.periodKey>=data.minimum[d.familyId]));

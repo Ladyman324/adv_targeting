@@ -132,15 +132,26 @@ function bestDocument(documents) {
     || (audience(b.audience) === "client" ? 1 : 0) - (audience(a.audience) === "client" ? 1 : 0)
     || Number(b.version || 0) - Number(a.version || 0))[0];
 }
+function quarterly(familyId, docs=[]) {
+  return /^(?:eic-)?(?:quarterly-)?commentary$/i.test(familyId) ||
+    docs.some(d=>d.familyId===familyId && /quarterly commentary/i.test([d.category,d.familyName].join(" ")));
+}
 function strategySelection(matches, target, held, familyId) {
   const available = new Set(matches.map((d) => strategy(d.strategy)));
   const hasSpecific = [...available].some((value) => value !== "general");
-  if (!hasSpecific) return [bestDocument(matches)];
+  const split=target==="ubs" && quarterly(familyId,matches);
+  if (!hasSpecific && !split) return [bestDocument(matches)];
   const pick = (value) => {
     const doc = bestDocument(matches.filter((d) => strategy(d.strategy) === value));
     if (!doc) throw error(`No current approved ${target.toUpperCase()} ${value.toUpperCase()} material is available for ${familyId}.`, "material_variant_unavailable");
     return doc;
   };
+  if (split) {
+    const chosen=["acv","lcv"].filter(s=>!held.size||held.has(s)).map(pick);
+    if(new Set(chosen.map(d=>d.periodKey||d.asOfDate||"")).size>1)
+      throw error("UBS ACV and LCV commentaries cover different periods. Wait for matching editions or choose one.", "material_variant_unavailable");
+    return chosen;
+  }
   if (target === "ubs") return [pick("combined")];
   if (target === "rj") {
     const desired = [];
@@ -157,7 +168,7 @@ function strategySelection(matches, target, held, familyId) {
 function selectForChannel(candidates, target, held, familyId) {
   let matches = candidates.filter((d) => d.channel === target);
   let selectedTarget = target;
-  if (!matches.length && target !== "generic") {
+  if (!matches.length && target !== "generic" && !(target==="ubs" && quarterly(familyId,candidates))) {
     matches = candidates.filter((d) => d.channel === "generic" && (d.genericFallbackChannels || []).includes(target));
     selectedTarget = "generic";
   }
@@ -194,7 +205,7 @@ function materialAvailability(documents, at = Date.now()) {
       const docs = new Map(), unavailable = [];
       // The default Raymond James route is LCV. Account evidence can also
       // select ACV, so show both before an actual recipient's route is known.
-      const strategies = target === "rj" ? ["lcv", "acv"] : [""];
+      const strategies = target === "rj" || (target==="ubs" && quarterly(familyId,candidates)) ? ["lcv", "acv"] : [""];
       for (const held of strategies) {
         try {
           for (const doc of selectForChannel(candidates, target, new Set(held ? [held] : []), familyId))
@@ -264,5 +275,5 @@ function templatesRequiringDocument(templates = [], documentId) {
 module.exports = { CHANNELS, AUDIENCES, STRATEGIES, channel, audience, strategy, materialAvailability,
   domain, emailDomain, hash, validateRoutes, loadSeed, resolveChannel,
   normalizeMetadata, materialSlotKey, replacementMetadata, latestCompletedQuarter,
-  freshnessOf, currentDocument, sendableDocument, resolveFamilies, templateRequirements,
+  freshnessOf, currentDocument, sendableDocument, quarterly, resolveFamilies, templateRequirements,
   templatesRequiringDocument };

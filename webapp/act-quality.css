@@ -1,0 +1,54 @@
+.dq{--dq-bg:var(--panel,#151c23);--dq-text:var(--ink,#e4edf1);--dq-dim:var(--muted,#9caeb9);--dq-rule:var(--hair,#30404c);--dq-tint:color-mix(in srgb,var(--accent,#50d4bc) 10%,var(--dq-bg));background:var(--dq-bg);color:var(--dq-text);border:1px solid var(--dq-rule);padding:0;border-radius:16px;box-shadow:0 24px 80px #0006;width:min(610px,96vw);max-width:96vw;max-height:92dvh;font:13px/1.45 system-ui,sans-serif;overflow:hidden}
+.dq[open]{display:flex;flex-direction:column}
+.dq.dq-wide{width:min(1040px,96vw);height:min(840px,92dvh)}
+.dq::backdrop{background:#050b12ac}
+.dq *{box-sizing:border-box}
+.dq [hidden]{display:none}
+.dq header,.dq footer,.dq-tools,.dq nav,.dq-person{display:flex;align-items:center;gap:8px}
+.dq header,.dq footer{padding:12px 20px;justify-content:space-between;border-bottom:1px solid var(--dq-rule)}
+.dq footer{border-top:1px solid var(--dq-rule);border-bottom:none;justify-content:end}
+.dq footer span{margin-right:auto;overflow-wrap:anywhere}
+.dq h2{font-size:17px;margin:0;font-weight:650}
+.dq h3{font-size:14px;margin:16px 0 8px}
+.dq main{overflow:auto;overscroll-behavior:contain;padding:16px 20px;min-height:0}
+.dq-person{flex-wrap:wrap;justify-content:space-between}
+.dq-person strong{font-size:16px}
+.dq :is(input:not([type=checkbox]),textarea,select,button,summary),.dq-edit{color:inherit;font:inherit;min-height:36px;padding:7px 10px;border-radius:8px;background:var(--panel-2,#1c2730);border:1px solid var(--dq-rule);max-width:100%;min-width:0}
+.dq :is(input:not([type=checkbox]),textarea,select){width:100%;color:var(--dq-text)}
+.dq :is(button,summary),.dq-edit{cursor:pointer;font-weight:550}
+.dq :is(button:hover,button[aria-pressed=true],button[data-use],.dq-primary),.dq-edit{background:var(--dq-tint);color:var(--accent,#50d4bc);border-color:color-mix(in srgb,var(--accent,#50d4bc) 40%,transparent)}
+.dq-edit{background:transparent;font:600 12px system-ui;min-height:30px}
+.dq button.dq-primary{background:var(--accent,#50d4bc);color:var(--accent-ink,#081c1b);white-space:nowrap}
+.dq button:disabled{opacity:.65}
+.dq header button{border:none;background:none;font-size:22px;padding:0 8px}
+.dq :is(label,small,p,.dq-person span,.dq-row span,.dq-stats span){font-size:12px;color:var(--dq-dim)}
+.dq :is(label,small,.dq-row strong,.dq-row span){display:block}
+.dq label>*{margin-top:4px}
+.dq input[type=checkbox]{accent-color:var(--accent,#50d4bc)}
+.dq-grid,.dq-compare,.dq-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
+.dq-grid details{padding-top:20px}
+.dq-grid details label{padding:4px}
+.dq-full{grid-column:1/-1}
+.dq-compare>*{overflow-wrap:anywhere;text-align:left}
+.dq-compare div{padding:6px}
+.dq nav{overflow:auto;margin-bottom:14px}
+.dq nav button{white-space:nowrap;background:none;border-color:transparent}
+.dq-tools>*{flex:1}
+.dq-tools input{flex:2}
+.dq-tools button{flex:none}
+.dq-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:16px}
+.dq-stats div,.dq-record section{padding:12px;border-radius:10px;background:var(--panel-2,#1c2730)}
+.dq-stats strong{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.dq-stats div:nth-child(2) strong{color:var(--accent,#50d4bc)}
+.dq .dq-record summary{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(104px,auto);align-items:center;gap:8px;background:none;border:none;border-bottom:1px solid var(--dq-rule);padding:12px 6px;border-radius:0;overflow-wrap:anywhere}
+.dq .dq-record summary:hover,.dq .dq-record[open] summary{background:var(--dq-tint)}
+.dq-record summary>strong{text-align:right;font-variant-numeric:tabular-nums}
+.dq small.dq-exact{color:var(--accent);font-weight:600}
+.dq .dq-row{display:block;width:100%;text-align:left;margin:6px 0}
+@media(max-width:680px){.dq main,.dq header,.dq footer{padding:12px}.dq-tools{flex-wrap:wrap}.dq-tools select{flex:1 1 43%}.dq-tools input{flex-basis:100%}.dq .dq-grid,.dq .dq-stats{gap:8px}.dq .dq-stats{grid-template-columns:1fr 1fr}.dq .dq-record summary{grid-template-columns:1fr auto}.dq-record summary span:first-child{grid-column:1/-1}.dq :is(input:not([type=checkbox]),textarea,select,button,summary){font-size:16px;min-height:44px}.dq nav button,.dq footer button{font-size:13px}.dq footer{flex-wrap:wrap}.dq footer span{width:100%}}
+
+.dq-flags{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:8px;margin-bottom:14px}
+.dq .dq-flags label{display:flex;align-items:center;gap:6px;border:1px solid var(--dq-rule);border-radius:9px;padding:8px;min-height:40px;cursor:pointer;color:var(--dq-text)}
+.dq-flags label:has(:checked){background:var(--dq-tint)}
+.dq-record p{overflow-wrap:anywhere;white-space:pre-wrap}
+.dq footer{flex-wrap:wrap}

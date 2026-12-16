@@ -6,6 +6,10 @@ const store = require("./email-store");
 const auth = require("./email-auth");
 const limitGuard = require("./email-limit-guard");
 const suppress = require("./email-suppress");
+const remaining = require("./email-remaining");
+function remainingDeps() {
+  return {store,auth,graph:require("./graph-mail"),mapMessagesBounded};
+}
 const fields = require("./email-fields");
 const campaign = require("./email-campaign");
 function heldRows(input, recipients, fresh) {
@@ -29,6 +33,7 @@ const retryPreparation = require("./email-retry-preparation");
 // The rep's own account settings live in the app store, not the email store --
 // same table the map's default scope and call list come from.
 const appStore = require("./store");
+const ubs=require("./ubs-commentary");
 
 const QUEUE_NAME = "email-work"; // must match the queueTrigger binding
 
@@ -313,6 +318,7 @@ function recipientSnapshot(raw) {
     name: String(raw.name || "").slice(0, 256), email: String(raw.email || "").trim().toLowerCase().slice(0, 320),
     firm: String(raw.companyName || raw.firm || "").slice(0, 256),
     firstName: String(raw.firstName || "").slice(0, 120), lastName: String(raw.lastName || "").slice(0, 120),
+    ubsOverride: ubs.choice(raw.ubsOverride)?raw.ubsOverride:undefined,
     materialStrategies: [...new Set((Array.isArray(raw.materialStrategies) ? raw.materialStrategies : [])
       .map((value) => String(value || "").trim().toLowerCase())
       .filter((value) => value === "acv" || value === "lcv"))],
@@ -349,6 +355,7 @@ async function canonicalRecipient(raw, connection, includeTeammates = true) {
   return { contactId: crd, name: approved.name, email: approved.email, firm: approved.firm,
     firstName: approved.greetingName, lastName: approved.lastName,
     nameFallback: false,
+    ubsOverride:raw.ubsOverride,
     materialStrategies: raw.materialStrategies || [],
     teammates: mates.map((m) => m.email),
     teammatesFull: mates.map((m) => ({ crd: m.crd, name: m.name, email: m.email })),
@@ -527,6 +534,7 @@ async function validateBatch(who, batchId, options = {}) {
       error.preflightStage = "recipient_registry";
     throw error;
   }
+  const protectedRecipients=await remaining.previous(store,who.id,batch.remainingFrom);
   const currentDocsById = new Map((await store.getDocuments(batch.attachmentIds)).map((d) => [d.id, d]));
   const tpl = await store.getTemplate(batch.templateId);
   const images = (tpl && tpl.images) || [];
@@ -554,7 +562,11 @@ async function validateBatch(who, batchId, options = {}) {
         if (blockedMates.size) throw httpError(409,
           "A copied teammate is now suppressed and must be removed before approval.",
           "teammate_suppressed");
-        const available = await recipientRegistry.allowedTeammates(message.contactId);
+        const available = (await recipientRegistry.allowedTeammates(message.contactId))
+          .filter(m=>remaining.allowed(protectedRecipients,m.email,m.crd));
+        if(!remaining.allowed(protectedRecipients,message.recipientEmail,message.contactId) ||
+           approvedMates.some(m=>!remaining.allowed(protectedRecipients,m.email,m.crd)))
+          throw httpError(409,"A recipient was already handled in the original batch.");
         identityPatch.recipientRegistryHash = approved.registryHash;
         identityPatch.recipientRoutingHash = approved.routingHash;
         Object.assign(identityPatch, recipientEvidence(approved));
@@ -856,7 +868,10 @@ async function createFollowUp(who, input, deps = {}, continuation) {
   const routedDocuments = new Map();
   if (familyIds.length) {
     const policy = await st.materialRoutes();
+    const followRows=verifiedRemaining.map(({row,approved})=>({contactId:row.crd,email:approved.email}));
+    const choices=await ubs.routes(followRows,familyIds,catalogDocuments,policy,"auto",deps);
     for (const { row, approved } of verifiedRemaining) {
+      if(choices.has(approved.email))row.materialStrategies=choices.get(approved.email).strategies;
       const strategies = row.materialStrategies && row.materialStrategies.length
         ? row.materialStrategies : (row.attachments || []).map((doc) => doc.strategy)
           .filter((value) => value === "acv" || value === "lcv");
@@ -1044,6 +1059,8 @@ async function previewMaterials(who, input, deps = {}) {
   if (familyIds.length > 20) throw httpError(400, "Select up to 20 material series.");
   const all = familyIds.length ? await st.listDocuments() : [];
   const policy = await st.materialRoutes();
+  const tpl=input.templateId && familyIds.some(f=>materials.quarterly(f,all)) ? await st.getTemplate(input.templateId):null;
+  const choices=await ubs.routes(recipients,familyIds,all,policy,tpl?.ubsMode,deps);
   const rows = recipients.map((recipient) => {
     const documents = [], unavailable = [];
     let channel = "";
@@ -1059,6 +1076,7 @@ async function previewMaterials(who, input, deps = {}) {
       }
     }
     return { contactId: recipient.contactId, name: recipient.name, email: recipient.email,
+      ...(choices.has(recipient.email)?{commentary:choices.get(recipient.email)}:{}),
       // No successful variant (or a standalone attachment) still has a destination platform.
       channel: channel || materials.resolveChannel(recipient.email, policy),
       documents: documents.map((doc) => ({ id: doc.id, name: doc.name, asOfDate: doc.asOfDate || "",
@@ -1183,6 +1201,7 @@ async function createBatch(who, input, continuation, intent) {
    * have the batch claim more recipients than it has messages.
    */
   const routedMaterials = new Map();
+  const commentary=await ubs.routes(notBlocked,materialFamilyIds,allDocuments,routePolicy,template.ubsMode);
   for (const recipient of notBlocked) {
     if (!materialFamilyIds.length) { routedMaterials.set(recipient.email, { channel: "", documents: [] }); continue; }
     routedMaterials.set(recipient.email,
@@ -1202,7 +1221,7 @@ async function createBatch(who, input, continuation, intent) {
   }
   const {teamCc,ids:copyIds,kept,removed:copiedInstead} =
     await rememberedCopies(who,notBlocked,[...(input.held || []),
-      ...(Array.isArray(input.excludeCopies)?input.excludeCopies:[]).map(crd=>({crd}))],selfTest || !!continuation);
+      ...(Array.isArray(input.excludeCopies)?input.excludeCopies:[]).map(crd=>({crd}))],selfTest || !!continuation || !!input.remainingFrom);
   if (!kept.length) throw httpError(400, dropped.length
     ? "Every recipient selected has asked not to receive email from us."
     : "Select at least one recipient.");
@@ -1211,6 +1230,14 @@ async function createBatch(who, input, continuation, intent) {
   if(continuation && recipients.some((r,i)=>r.email.toLowerCase()!==requestedRecipients[i].email))
     throw httpError(409,"A waiting recipient changed address. Refresh notifications.");
   const waiting = heldRows(input,requestedRecipients);
+  let scope,prior;
+  if(input.remainingFrom) {
+    if(selfTest || continuation) throw httpError(409,"Open the original batch in History.");
+    scope=await remaining.inspect(who,await store.getBatch(who.id,input.remainingFrom),remainingDeps());
+    prior=remaining.check(scope,[...kept,...waiting],connection.profile.id);
+    input.sourceListId="";
+    input.sourceListName="Remaining · "+(scope.parent.sourceListName||scope.parent.name);
+  }
   const warning = core.guardrail(kept.length, "drafts", cfg);
   // Batch-level signature is the preview copy and carries no preference link --
   // a link is only meaningful bound to one address, and each message gets its
@@ -1230,7 +1257,7 @@ async function createBatch(who, input, continuation, intent) {
   const batchDocuments = [...unionDocuments.values()];
   const batchAttachmentIds = batchDocuments.map((doc) => doc.id);
   const batch = await store.createBatch(who, { id: batchId,
-    status:waiting.length || continuation ? "building":"editing",
+    remainingFrom:scope?.parent.id, status:waiting.length || continuation || scope ? "building":"editing",
     heldCount:waiting.length, campaignId:continuation?.parent.id, visitDate:template.visitDate,
     // Display provenance only, never an authorization input. Stored once so
     // deleting or renaming the active list cannot rewrite campaign history.
@@ -1282,6 +1309,9 @@ async function createBatch(who, input, continuation, intent) {
       ? Number(input.followUpDays) : 0,
     recipientRegistryHash: (kept.find((r) => r.registryHash) || {}).registryHash || "" });
   await mapMessagesBounded(kept, async (r, i) => {
+    const priorMessage=prior?.get(r.email.toLowerCase());
+    const preserve=priorMessage && scope.parent.templateId===template.id &&
+      Number(scope.parent.templateVersion)===Number(template.version);
     const subject = core.renderTemplate(template.subject, r, profile),
       body = core.renderTemplate(template.bodyText, r, profile);
     await store.createMessage(who.id, batchId, { id: store.id(), ordinal: i, contactId: r.contactId,
@@ -1295,6 +1325,7 @@ async function createBatch(who, input, continuation, intent) {
       recipientMatchScore: r.recipientMatchScore,
       recipientMatchGap: r.recipientMatchGap,
       recipientPolicyVersion: r.recipientPolicyVersion,
+      commentaryReason:commentary.get(r.email)?.reason || "",
       materialStrategies: r.materialStrategies || [],
       teammateCcJson: JSON.stringify(teamCc.get(r.contactId || r.email) || []),
       // The whole practice, so the review screen can offer them one at a time.
@@ -1304,6 +1335,9 @@ async function createBatch(who, input, continuation, intent) {
       teammatesAvailableJson: JSON.stringify((r.teammatesFull || []).slice(0, 25)),
       teammateCcCrdsJson: JSON.stringify(copyIds.get(r.contactId) || []),
       subject: subject.rendered, ...core.renderBody(template.bodyText, template.bodyRichHtml, r, profile, template.images || []),
+      ...(preserve && priorMessage.subjectOverridden ? {subjectOverridden:true,subject:priorMessage.subject}:{}),
+      ...(preserve && priorMessage.bodyOverridden ? {bodyOverridden:true,
+        ...core.renderBody(priorMessage.bodyText,priorMessage.bodyRichHtml,null,null,template.images||[])}:{}),
       inlineImages: [...(template.images || []), ...signature.images],
       // Per-recipient: the footer's preference link is signed for THIS address.
       signatureHtml: core.corporateSignature(profile,
@@ -1314,7 +1348,11 @@ async function createBatch(who, input, continuation, intent) {
       ], warnings: [] } });
   });
   await campaign.hold(who.id,batchId,input,waiting);
-  if(waiting.length || continuation) await store.patchBatch(who.id,batchId,{status:"editing"});
+  if(scope) {
+    await remaining.transfer(store,who.id,scope.parent,batchId);
+    await releaseCapacity(scope.parent,scope.rows,false).catch(()=>null);
+    await store.audit(who.id,scope.parent.id,"remaining_replaced",{batchId,count:kept.length});
+  } else if(waiting.length || continuation) await store.patchBatch(who.id,batchId,{status:"editing"});
   await store.audit(who.id, batchId, "batch_created", { recipientCount: kept.length,
     suppressedCount: dropped.length,
     templateId: template.id, attachmentIds: batchAttachmentIds, materialFamilyIds,
@@ -1434,6 +1472,20 @@ async function updateMessage(who, input) {
   if (!batch || !message) throw httpError(404, "Email message not found.");
   if (!["editing", "invalid"].includes(batch.status)) throw httpError(409, "This batch can no longer be edited.");
   const patch = { reviewed: !!input.reviewed, state: "editing" };
+  if (input.ubsChoice!==undefined) {
+    const strategies=ubs.choice(input.ubsChoice);
+    const old=message.attachments||[];
+    const families=[...new Set(old.filter(d=>d.familyId&&materials.quarterly(d.familyId,old)).map(d=>d.familyId))];
+    if(!strategies||!message.commentaryReason||batch.parentBatchId||!families.length)
+      throw httpError(400,"Choose a valid UBS commentary version.");
+    const policy=await store.materialRoutes();
+    if(materials.resolveChannel(message.recipientEmail,policy)!=="ubs")throw httpError(409,"The recipient platform changed. Review materials again.");
+    const resolved=materials.resolveFamilies(await store.listDocuments(),families,message.recipientEmail,policy,{strategies});
+    patch.attachments=[...old.filter(d=>!families.includes(d.familyId)),...resolved.documents];
+    patch.materialStrategies=strategies;
+    patch.commentaryReason="Selected for this recipient";
+    patch.reviewed=false;
+  }
   if (batch.parentBatchId) {
     patch.subject = originalReplySubject(message, await followUpOriginals(who, batch));
     patch.subjectOverridden = false;
@@ -1455,7 +1507,13 @@ async function updateMessage(who, input) {
     patch.bodyOverridden = false;
   }
   await store.patchMessage(who.id, batch.id, message.id, patch, message.etag);
-  await store.audit(who.id, batch.id, "individual_message_updated", { messageId: message.id,
+  if(patch.attachments){
+    const messages=await store.listMessages(who.id,batch.id);
+    const docs=[...new Map(messages.flatMap(m=>m.id===message.id?patch.attachments:m.attachments||[]).map(d=>[d.id,d])).values()];
+    await store.patchBatch(who.id,batch.id,{attachmentIds:docs.map(d=>d.id),
+      attachmentSummary:docs.map(({id,name,size,contentType,version})=>({id,name,size,contentType,version}))},batch.etag);
+  }
+  await store.audit(who.id, batch.id, "individual_message_updated", { messageId: message.id, ubsChoice:input.ubsChoice,
     subjectOverridden: patch.subjectOverridden, bodyOverridden: patch.bodyOverridden });
   return validateBatch(who, batch.id);
 }
@@ -1530,6 +1588,11 @@ async function updateMessageCc(who, input) {
   const blocked = approved.length
     ? await suppress.blockedAmong(approved.map((mate) => ({ email: mate.email, contactId: mate.crd }))) : new Map();
   const selected = approved.filter((mate) => !blocked.has(mate.email));
+  if(batch.remainingFrom) {
+    const protectedRecipients=await remaining.previous(store,who.id,batch.remainingFrom);
+    if(selected.some(m=>!remaining.allowed(protectedRecipients,m.email,m.crd)))
+      throw httpError(409,"That teammate was already handled in an earlier batch.");
+  }
   const cc = selected.map((mate) => mate.email);
   if (input.saveDefault === true) {
     if (!message.contactId || !/^\d{3,12}$/.test(message.contactId) || selected.length!==wanted.length)
@@ -1648,6 +1711,7 @@ async function approve(who, input) {
   const validation = await validateBatch(who, input.batchId,
     { reviewed: input.reviewed === true, identityForce: true });
   const batch = validation.batch;
+  await remaining.recheck(who,batch,validation.messages,remainingDeps());
   if (batch.templateTest) {
     const message = validation.messages[0];
     const connection = await auth.status(who.id);
@@ -2005,6 +2069,12 @@ async function getBatchDetail(who, batchId, deps = {}) {
   const st = deps.store || store;
   const batch = await st.getBatch(who.id, batchId);
   if (!batch) throw httpError(404, "Email batch not found.");
+  // Recover after a lost acknowledgment between the linked parent and child writes.
+  if(batch.status==="building" && batch.remainingFrom && !deps.store) {
+    const parent=await st.getBatch(who.id,batch.remainingFrom);
+    if(parent?.replacementBatchId===batch.id && parent.status==="canceled")
+      return getBatchDetail(who,(await st.patchBatch(who.id,batch.id,{status:"editing"},batch.etag)).id);
+  }
   // Rollover updates the capacity ledger first, so the stored approval
   // snapshot may show yesterday's slots. Return the current plan when
   // available without changing the immutable approval hash.
@@ -2017,6 +2087,9 @@ async function getBatchDetail(who, batchId, deps = {}) {
     } catch { /* Keep the stored snapshot if capacity storage is unavailable. */ }
   }
   const messages = await st.listMessages(who.id, batchId), counts = {};
+  if(batch.replacementBatchId) {
+    for(const m of messages) if(["draft_pending","draft_ready","send_scheduled"].includes(m.state)) m.state="canceled";
+  }
   for (const m of messages) counts[m.state] = (counts[m.state] || 0) + 1;
   /* The envelope, on EVERY read of a batch -- not only after a review pass.
    *
@@ -2075,6 +2148,11 @@ async function listBatchSummaries(who) {
 async function control(who, input) {
   const batch = await store.getBatch(who.id, input.batchId);
   if (!batch) throw httpError(404, "Email batch not found.");
+  if (input.action === "edit_remaining")
+    return remaining.preview(await remaining.inspect(who,batch,remainingDeps(),true));
+  if (batch.replacementBatchId && input.action!=="check_status")
+    throw httpError(409,"Open the linked remaining review in History.");
+  if (batch.status==="building") throw httpError(409,"The review is still being prepared.");
   if (input.action === "discard_draft") {
     const messages = await store.listMessages(who.id, batch.id);
     if (batch.sentCount || !["editing", "invalid"].includes(batch.status) || !safeUnapprovedDraft(batch, messages))
@@ -2104,7 +2182,8 @@ async function control(who, input) {
     return { ...await getBatchDetail(who, batch.id), ...(results ? { retryResults: results } : {}) };
   }
   if (input.action === "pause") {
-    if (batch.mode !== "send") throw httpError(409, "Only a direct-send batch can be paused.");
+    if (batch.mode !== "send" || !["sending","drafting"].includes(batch.status))
+      throw httpError(409, "Only an active direct-send batch can be paused.");
     await store.patchBatch(who.id, batch.id, { status: "paused", pauseReason:"manual", pausedUtc: new Date().toISOString() }, batch.etag);
     await store.audit(who.id, batch.id, "remaining_paused", {});
   } else if (input.action === "review_schedule") {

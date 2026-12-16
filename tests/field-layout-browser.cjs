@@ -153,6 +153,7 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
               {kind:"email", batchId:"fixture-review", name:"Quarterly follow-up", at:new Date(Date.now()-10*86400000).toISOString(),status:"editing",sent:0,recipients:2},
               {kind:"email", batchId:"fixture-partial", name:"Regional outreach", at:new Date(Date.now()-10*86400000).toISOString(),status:"completed",sent:3,recipients:5},
             ] });
+            if (url.searchParams.has("discussionMaterials")) return json({names:["All-Cap Value Portfolio Discussion","All-Cap Value Portfolio Details"]});
             if (url.searchParams.has("staff")) return json({ self: { name: "Bo Ladyman", id: "bo@eicatlanta.com" },
               people: [{name:"Allen White",id:"allen@eicatlanta.com",kind:"internal_user"}, { name: "Julia Colleague", id: "julia@eicatlanta.com", kind: "internal_user", subtitle: "Associate" }] });
             if (url.searchParams.has("attendee_recents")) return json({ teammates: [], colleagues: [] });
@@ -485,6 +486,9 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const dividers = detail.locator(".field-inline-divider");
       assert.equal(await dividers.count(),0);
       const contactLine = detail.locator(".field-inline-contact");
+      const addAct=detail.getByRole("button",{name:"Add to ACT!",exact:true});
+      await addAct.waitFor();
+      assert(await addAct.evaluate(el=>el.offsetHeight>=44 && el.getBoundingClientRect().bottom<=el.closest(".field-advisor-detail").querySelector(".field-inline-contact").getBoundingClientRect().top));
       const numberLink = contactLine.getByRole("link", {name:"(404) 555-0101", exact:true});
       assert.equal(await numberLink.getAttribute("href"), "tel:4045550101");
       const addressLink = contactLine.getByRole("link", {name:"andrew@example.test", exact:true});
@@ -504,6 +508,21 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal(await sheet.isVisible(),false);
       await buildingRoster.getByRole("button",{name:"Log meeting"}).tap();
       const logSheet = page.getByRole("dialog",{name:"Log meeting"});
+      const materials=logSheet.locator("[data-ca-material]");
+      await materials.locator("option").nth(2).waitFor({state:"attached"});
+      assert.equal(await materials.locator("option").nth(1).textContent(),"All-Cap Value Portfolio Discussion");
+      await materials.selectOption({index:1});
+      assert.equal(await logSheet.locator("[data-remove-material] span").first().textContent(),"All-Cap Value Portfolio Discussion");
+      await logSheet.locator("[data-ca-follow]").selectOption("date");
+      const sizesLog=await logSheet.locator(".ca-log-fields :is(select,input)").evaluateAll(nodes=>nodes.map(el=>{
+        const box=el.getBoundingClientRect();
+        return [box.x,box.width,box.height,getComputedStyle(el).fontSize];
+      }));
+      assert.equal(sizesLog.length,4);
+      assert(sizesLog.every(([x,w,h,f])=>x===sizesLog[0][0] && w===sizesLog[0][1] && h===44 && f==="16px"),JSON.stringify(sizesLog));
+      assert(await logSheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await logSheet.locator("[data-remove-material]").tap();
+      await logSheet.locator("[data-ca-follow]").selectOption("");
       await logSheet.getByRole("button",{name:"Cancel",exact:true}).tap();
       await buildingRoster.getByRole("button",{name:"Ranked"}).tap();
       await buildingRoster.getByText("No matching advisors").waitFor();
@@ -515,7 +534,17 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       await roster.getByText("Alex Advisor", {exact:true}).waitFor();
       await roster.locator("[data-outreach]").tap();
       const outreachMenu = page.locator(".outreach-picker");
+      assert.deepEqual(await outreachMenu.locator("[data-actions] svg").evaluateAll(nodes=>nodes.map(el=>{
+        const style=getComputedStyle(el);
+        return [style.fill,style.stroke===getComputedStyle(el.parentElement).color,style.width];
+      })),Array(3).fill(["none",true,"18px"]));
       await outreachMenu.locator("[data-actions] button").nth(1).tap();
+      await outreachMenu.locator("input[type=search]").fill("harbour team");
+      assert.equal(await outreachMenu.locator("[data-people] input").count(),2);
+      await outreachMenu.locator("[data-all]").tap();
+      assert(await outreachMenu.locator("[data-go]").isDisabled());
+      await outreachMenu.locator("[data-all]").tap();
+      await outreachMenu.locator("input[type=search]").fill("");
       await outreachMenu.locator("[data-people] input").first().uncheck();
       assert.equal(await outreachMenu.locator("[data-go]").innerText(),"Review email (1)");
       assert(await outreachMenu.evaluate(el=>el.scrollWidth<=el.clientWidth+1));

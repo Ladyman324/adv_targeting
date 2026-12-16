@@ -193,7 +193,7 @@ module.exports.report = async function report() {
 };
 module.exports.review = async function review(who,body){
   const db=await require("./email-store").table("delivery");
-  if (!body.user || !body.id || !body.etag || body.etag==="*" || !["Open","Reviewing","Reviewed"].includes(body.status))
+  if (!body.user || !body.id || !body.etag || body.etag==="*" || !["Open","Reviewing","Reviewed","Needs research","Corrected","Invalid address","Already corrected","Delivery resolved"].includes(body.status))
     throw Object.assign(Error("Refresh the report and try again."),{statusCode:400});
   const change={partitionKey:String(body.user),rowKey:String(body.id),reviewStatus:body.status,
     reviewBy:who.name,reviewAt:new Date().toISOString(),reviewNote:String(body.note||"").trim().slice(0,500)};

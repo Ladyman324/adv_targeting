@@ -56,4 +56,4 @@ async function finishCreation(crd, contactId) {
   await t.updateEntity({ partitionKey: "create-" + crd, rowKey: "contact",
     state: "verified", contactId, verifiedUtc: new Date().toISOString() }, "Merge");
 }
-module.exports = { lock, begin, finish, creationStatus, reserveCreation, finishCreation };
+module.exports = { table, lock, begin, finish, creationStatus, reserveCreation, finishCreation };

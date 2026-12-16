@@ -74,6 +74,7 @@ const materialAvailability = require("../api/shared/email-materials")
         if (op === "preview_materials") {
           const rows = input.recipients.map((r, i) => ({
             contactId: r.contactId, email: r.email, name: r.name, channel: ["rj","rj","rj","ubs","mswm","rj"][i]||"generic", signature: "material-" + i,
+            ...(i===3?{commentary:{choice:"both",reason:"Team holdings"}}:{}),
             documents: i < missing ? [] : [{ ...doc, periodKey: i === missing ? "2026-Q1" : "2026-Q2" }],
             unavailable: i < missing ? [{ familyId: "commentary", reason: "Commentary is unavailable for this platform." }] : [],
             older: i === missing,
@@ -89,6 +90,8 @@ const materialAvailability = require("../api/shared/email-materials")
             commonBodyText: "Hello", heldCount:input.held?.length, attachmentIds: [], attachmentSummary:[], commonRevision: 1 }, messages, approvedText: template };
           if(messages[4])messages[4].teammatesAvailable=[{name:"Batch Mate",email:messages[1].recipientEmail},
             ...Array.from({length:20},(_,i)=>({name:"Person "+i,email:"mate"+i+"@example.test"}))];
+          messages[0].commentaryReason="Individual holdings";
+          messages[0].materialStrategies=["acv"];
           messages[0].teammatesAvailable=[{name:"Dana Adams",email:"dana@example.test"},{name:"Lee Patel",email:"lee@example.test"}];
           return route.fulfill({json:batch});
         }
@@ -191,6 +194,7 @@ const materialAvailability = require("../api/shared/email-materials")
       await readiness.getByText("June commentary - 2026-Q2 / 2026-06-30").waitFor();
       assert.match(await page.locator(".email-material-row .email-attachment-chip").nth(2).getAttribute("title"),/2026-Q1/);
       await review.getByRole("button",{name:/Personalize 5 emails/}).waitFor();
+      await review.locator(".ubs-summary summary").waitFor({timeout:3000});
       assert.equal(await review.locator(".paper-breakdown").isVisible(),false);
       await review.locator(".recipient-summary").getByText("4 held").click();
       assert.equal(await page.locator(".recipient-group li").count(),4);
@@ -224,6 +228,7 @@ const materialAvailability = require("../api/shared/email-materials")
         assert.equal(created.held.length,5);
         assert.equal(created.recipients.length,4);
         await page.locator(".email-individual .mail-signature").getByText("Saved sender").waitFor();
+        await page.locator(".email-individual .ubs-line select").waitFor({timeout:3000});
         await page.locator("#emailOneBodyEditor").evaluate(el=>el.style.minHeight="1600px");
         await sticky(".email-pager");
         const pager=page.locator(".email-pager");
@@ -263,7 +268,7 @@ const materialAvailability = require("../api/shared/email-materials")
       await review.getByText("1 need contact review").click();
       await review.getByText("Needs Review", { exact: true }).waitFor();
       await review.getByText("4 waiting for approved material").click();
-      await review.getByText("Commentary is unavailable for this platform.").first().waitFor();
+      await review.locator(".paper-breakdown").getByText("Commentary is unavailable for this platform.").first().waitFor();
       await review.getByRole("button", { name: /Personalize 5 emails/ }).waitFor();
       await review.getByText("Ready recipients by email domain").click();
       await review.getByText("4.example.test", { exact: false }).last().waitFor();

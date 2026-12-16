@@ -33,6 +33,7 @@ const SHELL = [
   "field.js?v=" + VERSION,
   "mobile-nav.js?v=" + VERSION,
   "mobile-nav.css?v=" + VERSION,
+  "act-quality.js?v=" + VERSION, "act-quality.css?v=" + VERSION,
   "act-addresses.js?v=" + VERSION,
   "office-index.js?v=" + VERSION,
   "contact-activity.js?v=" + VERSION,
@@ -80,7 +81,7 @@ self.addEventListener("fetch", (e) => {
   // never tested against.
   const file = url.pathname.split("/").pop() || "";
   const isShell = ["field.html", "field.css", "field.js", "mobile-nav.js", "mobile-nav.css", "training.js", "asset-product-filters.js", "manifest.webmanifest",
-                   "icon-192.png", "icon-512.png", "act-addresses.js",
+                   "icon-192.png", "icon-512.png", "act-addresses.js", "act-quality.js", "act-quality.css",
                    "office-index.js", "contact-activity.js", "contact-activity.css"].includes(file);
   if (!isShell) return;
 

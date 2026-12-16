@@ -230,10 +230,20 @@ module.exports = async function (context, req) {
         if (!isAdmin(who)) throw service.httpError(403, "EmailAdministrator role is required.");
         return ok(context, await require("../shared/act").actContact(String(req.query.crd || "")));
       }
+      if (op === "browse_templates") {
+        const templates=(await store.listTemplates()).filter(t=>t.status==="approved" && t.published===true)
+          .map(({id,name,subject,bodyText,bodyRichHtml,repNotes,images})=>({
+            id,name,subject,bodyText,bodyRichHtml,repNotes,
+            images:(images||[]).map(({id,name,displayWidth,alignment,sha256})=>({id,name,displayWidth,alignment,sha256}))
+          }));
+        return ok(context,{templates});
+      }
       if (op === "template_image") {
         const template = await store.getTemplate(String(req.query.templateId || ""));
         const snapshot = req.query.batchId && req.query.messageId
           ? await store.getMessage(who.id,String(req.query.batchId),String(req.query.messageId)) : null;
+        if(!snapshot && !isAdmin(who) && (!template?.published || template.status!=="approved"))
+          throw service.httpError(404,"Template unavailable.");
         const image = (snapshot ? (snapshot.inlineImages || []).filter(i=>i.kind!=="signature-photo") : (template && template.images) || [])
           .find((i) => String(i.id) === String(req.query.imageId || ""));
         if (!image || (req.query.sha && req.query.sha !== image.sha256)) throw service.httpError(404, "No such chart on that template.");
@@ -401,7 +411,7 @@ module.exports = async function (context, req) {
     if (op === "validate") return ok(context, await service.validateBatch(who, body.batchId));
     if (op === "remove_recipient") return ok(context, await service.removeRecipient(who, body));
     if (op === "approve") return ok(context, await service.approve(who, body), 202);
-    if (["pause", "cancel", "discard_draft", "resume", "retry", "review_schedule", "check_status", "handled_manually", "retry_selected", "prepare_retry"].includes(op)) return ok(context, await service.control(who, { ...body, action: op }));
+    if (["edit_remaining", "pause", "cancel", "discard_draft", "resume", "retry", "review_schedule", "check_status", "handled_manually", "retry_selected", "prepare_retry"].includes(op)) return ok(context, await service.control(who, { ...body, action: op }));
     if (op === "policy") {
       if (!isAdmin(who)) throw service.httpError(403, "EmailAdministrator role is required.");
       return ok(context, await store.setPolicy(who, body.killed, body.reason));

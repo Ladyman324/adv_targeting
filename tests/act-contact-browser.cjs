@@ -90,7 +90,7 @@ const origin = "https://act-fixture.invalid";
         revision: "address-version", confirmed: true });
 
       accept = false;
-      await page.getByRole("button", { name: "Add contact to ACT!" }).click();
+      await page.getByRole("button", { name: "Add to ACT!" }).click();
       const review = page.getByRole("dialog", { name: "Add contact to ACT!" });
       await review.getByText("Jane Advisor").waitFor();
       await review.getByText("Email only", { exact: true }).waitFor();

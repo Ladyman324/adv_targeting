@@ -19,7 +19,7 @@ function keys() {
     for (const [crd, route] of Object.entries(payload.activity_contacts || {})) {
       if (route.email && route.id) exact.set(route.email, {crd,id:route.id});
     }
-    snapshot = { exact, roles:payload.act_roles || {}, assetHashes:payload.asset_email_hashes || {}, contacts: indexDirectory(payload.crm_directory),
+    snapshot = { exact, manifest:payload.identity_manifest_hash, approved:payload.contacts||{}, roles:payload.act_roles || {}, assetHashes:payload.asset_email_hashes || {}, contacts: indexDirectory(payload.crm_directory),
       ids: payload.crm_contact_ids || {}, email: payload.crm_contact_emails || {} };
   }
   return snapshot;
@@ -63,4 +63,23 @@ function roles() {
   catch { return {}; }
 }
 
-module.exports = { roles, bounceContact, assetAddresses, isContactKey, indexDirectory, get, idFor, observedAddress };
+let recentlyRead;
+async function corrections(force=false) {
+  if(process.env.ACT_SYNC!=="1"||!process.env.AZURE_STORAGE_CONNECTION_STRING)return new Map();
+  if(!force && recentlyRead?.until>Date.now())return recentlyRead.value;
+  const meta=keys();
+  if(!meta.manifest)return new Map();
+  const value=(async()=>{
+    const db=await require("./address-change-store").table(), result=new Map();
+    const tag="overlay-"+meta.manifest;
+    if(!/^overlay-[a-f0-9]{64}$/i.test(tag))throw Error("Invalid ACT! release.");
+    for await(const r of db.listEntities({queryOptions:{filter:"PartitionKey eq '"+tag+"'"}})){
+      const id=meta.approved[r.rowKey]||meta.ids[r.rowKey];
+      if(id && String(id).toLowerCase()===String(r.contactId).toLowerCase())result.set(r.rowKey,r);
+    }
+    return result;
+  })();
+  recentlyRead={value,until:Date.now()+15000};
+  try{return await value;}catch(e){recentlyRead=null;throw e;}
+}
+module.exports = { corrections, roles, bounceContact, assetAddresses, isContactKey, indexDirectory, get, idFor, observedAddress };

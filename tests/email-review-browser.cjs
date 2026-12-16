@@ -56,6 +56,11 @@ const childId = "22222222-2222-4222-8222-222222222222";
               bodyHtml: "<p>Preserved wording</p>", attachments: [], validation: { errors: [], warnings: [] } }] };
           return route.fulfill({ json: child });
         }
+        if(op==="edit_remaining"){
+          assert.equal(body.batchId,batchId);
+          return route.fulfill({json:{originalCount:2,recipients:[{contactId:"123456",name:"Example 2",email:"example2@example.test"}],
+            sourceList:{name:"Remaining · Test",remainingFrom:batchId,size:1}}});
+        }
         if (op === "resume") data.batch.status="sending";
         if (op === "check_status") {
           const m = data.messages.find(m => m.id === body.messageId);
@@ -79,14 +84,15 @@ const childId = "22222222-2222-4222-8222-222222222222";
       if (viewport.width>760) {
         await page.evaluate(()=>window.EmailComposer.openHistory());
         const draft=page.locator('.eh-row:has([data-batch="draft"])');
-        assert.equal(await page.locator('.eh-row:has([data-batch="finished"]) .batch-menu').count(),0);
-        await draft.locator("summary").click();
+        assert.equal(await page.locator(".eh-row>.batch-discard").count(),2);
+        for(const id of ["finished","paused","outlook",batchId])
+          assert.equal(await page.locator(`.eh-row:has([data-batch="${id}"]) .batch-discard`).count(),0);
+        const discard=draft.getByRole("button",{name:/Discard unsent batch/});
         page.once("dialog",d=>d.dismiss());
-        await draft.getByText("Discard batch").click();
+        await discard.click();
         assert.equal(discarded,false);
-        await draft.locator("summary").click();
         page.once("dialog",d=>d.accept());
-        await draft.getByText("Discard batch").click();
+        await discard.click();
         await page.locator(".eh-open").first().waitFor();
         await draft.waitFor({state:"detached"});
         assert.equal(discarded,true);
@@ -152,6 +158,7 @@ const childId = "22222222-2222-4222-8222-222222222222";
       assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get("emailBatch")), childId);
       data.batch.status="paused";
       data.batch.pauseReason="bounces";
+      data.batch.approvedUtc=new Date().toISOString();
       data.batch.warningMessage="Review these addresses before resuming.";
       data.messages[0].state="sent";
       data.messages[0].bounceKind="hard";
@@ -170,6 +177,12 @@ const childId = "22222222-2222-4222-8222-222222222222";
       await page.getByRole("button",{name:"Resume remaining"}).click();
       await page.getByRole("button",{name:"Pause remaining"}).waitFor();
       assert.equal(requests.find(r=>r.op==="resume").body.reviewedHardBounces,1);
+      page.once("dialog",d=>d.accept());
+      await page.getByRole("button",{name:"Edit remaining"}).click();
+      await page.locator("#emailKeptCount").waitFor({state:"attached",timeout:5000});
+      assert.equal(await page.locator("#emailKeptCount").textContent(),"1");
+      assert.equal(requests.filter(r=>r.op==="edit_remaining").length,1);
+      assert.equal(requests.filter(r=>["approve","create_batch","cancel"].includes(r.op)).length,0);
       assert.deepEqual(errors, []);
       console.log(`PASS ${viewport.width}px: selection, check-only, confirmation, selective retry, manual handling, prepare unapproved review, layout`);
       await context.close();

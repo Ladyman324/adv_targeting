@@ -97,6 +97,16 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await page.click('#activityDrawer [data-kind="meeting"]');
  assert.match(await page.innerText(".activity-stream"),/Meeting note/);
  await page.keyboard.press("Escape");
+ for(const target of ['[data-email="history"]','[data-email="open-batch"]']){
+   await page.click("#activityHistory");
+   await page.click("#activityDrawer "+target);
+   await page.locator("#emailComposerBack").waitFor();
+   assert.equal(await page.locator("#activityDrawer[open]").count(),0);
+   await page.click("#emailComposerBack .email-head button");
+   await page.locator("#emailComposerBack").waitFor({state:"hidden"});
+   assert.equal(await page.locator("#activityDrawer[open]").count(),0);
+   assert.equal(await page.evaluate(()=>document.activeElement.id),"activityHistory");
+ }
  await page.click('#quickFilters [data-quick="crm"]');
  assert(await page.evaluate(()=>quickAct && ALL.every(f=>!passesFilters(f.properties)||linkedToAct(f.properties.id))));
  await page.click('#quickFilters [data-quick="crm"]');
@@ -370,6 +380,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  assert.deepEqual(sizes[0],sizes[1]);
  await page.locator('#deskfixture [data-ca-open="call"]').click();
  await page.locator("#deskfixture textarea").first().waitFor();
+ const logSizes=await page.locator("#deskfixture .ca-log-fields :is(select,input)").evaluateAll(nodes=>nodes.map(el=>{
+   const box=el.getBoundingClientRect();
+   return [box.x,box.width,box.height,getComputedStyle(el).fontSize];
+ }));
+ assert.equal(logSizes.length,3);
+ assert(logSizes.every(([x,w,h,f])=>x===logSizes[0][0] && w===logSizes[0][1] && h===34 && f==="13px"),JSON.stringify(logSizes));
  if(process.env.CHECK_NY){
  await page.evaluate(async()=>{
    document.getElementById("deskfixture").remove();
@@ -384,7 +400,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  }
  await drawer.evaluate(node=>node.style.removeProperty("width"));
  assert.equal(await drawer.locator(".desk-jump").count(),0);
- await drawer.locator(".desk-warning").click();
+ assert.equal(await drawer.locator(".desk-warning").count(),0);
+ assert.equal(await drawer.locator(".desk-disclosures summary .profile-warn").count(),1);
+ await drawer.locator(".desk-disclosures summary").click();
  assert(await drawer.locator(".desk-disclosures").evaluate(el=>el.open));
  await drawer.locator(".desk-registration summary").first().click();
  assert(await drawer.locator(".desk-registration").first().evaluate(el=>el.open));
@@ -417,6 +435,19 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  console.log("Advisor details, copy, queue, flags and activity selection verified");
  await page.locator("[data-open-team]").first().click();
  assert.equal(await page.locator(".rrow").count(),12);
+ const checkRosterIcons=async()=>{
+   const original=await page.evaluate(()=>matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
+   for(const colorScheme of ["light","dark"]){
+     await page.emulateMedia({colorScheme});
+     const icons=await drawer.locator(".roster-outreach svg").evaluateAll(nodes=>nodes.map(node=>{
+       const css=getComputedStyle(node);
+       return [css.fill,css.stroke===getComputedStyle(node.closest("button")).color,css.width,css.height,css.strokeLinecap];
+     }));
+     assert.deepEqual(icons,Array(3).fill(["none",true,"15px","15px","round"]));
+   }
+   await page.emulateMedia({colorScheme:original});
+ };
+ await checkRosterIcons();
  await page.click(".roster-outreach [data-roster-action=email]");
  const groupPicker=page.locator(".outreach-picker");
  await groupPicker.locator("[type=search]").fill("tolman");
@@ -482,6 +513,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  await waitFor(()=>page.evaluate(()=>!detailsCurrent.roster.loading));
  if(await page.locator("[data-match-toggle]").isVisible()) await page.locator("[data-match-toggle]").click();
  // The count changes with each data refresh. Check membership against the office index.
+ await checkRosterIcons();
  const buildingCheck=await page.evaluate(()=>{
    const site=ALL.find(f=>String(f.properties.id)==="2066775");
    const expected=new Set([...BLDG.get(bldgKey(site)).ids].map(String));
@@ -495,6 +527,33 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  assert.equal(await page.locator(".rrow").count(),100);
  await page.locator("[data-roster-add]").click();
  assert.equal(await groupPicker.locator("[data-people] input:checked").count(),buildingCheck.expected);
+ await groupPicker.locator("input[type=search]").fill("advocate partners");
+ const teamSize=await groupPicker.locator("[data-people] input").count();
+ assert(teamSize>1 && teamSize<buildingCheck.expected);
+ await groupPicker.locator("[data-all]").click();
+ await groupPicker.locator("[data-people] input").first().check();
+ await groupPicker.locator("input[type=search]").fill("");
+ assert.equal(await groupPicker.locator("[data-people] input:checked").count(),buildingCheck.expected-teamSize+1);
+ await groupPicker.locator("[data-cancel]").click();
+ await page.evaluate(()=>{
+   window.selectionTest=Dial.chooseRoster([
+     {crd:"1",name:"Alice",firm:"UBS Financial Services Inc.",team:"A"},
+     {crd:"2",name:"Bob",firm:"UBS",team:"B"},
+     {crd:"3",name:"Chris",firm:"Morgan Stanley"}
+   ],"Example","email");
+ });
+ await groupPicker.locator("select[data-firm]").selectOption("ubs");
+ assert.equal(await groupPicker.locator("[data-all]").innerText(),"Exclude firm (2)");
+ await groupPicker.locator("[data-all]").click();
+ await groupPicker.locator("select[data-firm]").selectOption("");
+ assert.equal(await groupPicker.locator("[data-people] input:checked").count(),1);
+ await groupPicker.locator("[data-go]").click();
+ assert.deepEqual(await page.evaluate(async()=>(await window.selectionTest).excludedIds),["1","2"]);
+ assert.deepEqual(await page.evaluate(()=>{
+   const group=[{firm:"UBS Financial Services Inc.",state:"NY"}];
+   return [Dial.rosterName(true,"Advocate Partners","",group),Dial.rosterName(false,"1285 Avenue of the Americas","New York",group)];
+ }),["Team · Advocate Partners · UBS · NY","Building · New York, NY · 1285 Avenue of the Americas · UBS"]);
+ await page.locator("[data-roster-add]").click();
  await groupPicker.locator("[data-cancel]").click();
  await page.locator("[data-roster-search]").fill("Tolman");
  assert.equal(await page.locator(".rrow").count(),1);

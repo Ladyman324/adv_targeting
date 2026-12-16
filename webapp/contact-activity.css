@@ -517,10 +517,27 @@ button.ca-sync-chip { cursor:pointer; }
 
 .field-app .ca-inline-activity .ca-heading .ca-actions button[data-ca-open]{min-height:44px;min-width:88px}
 
+.ca-log-fields {display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:8px}
+.ca-log-fields .ca-inline,.ca-sheet .ca-log-fields .ca-inline {
+  grid-template-columns:70px minmax(0,1fr);align-items:center;gap:4px;min-width:0;margin:0
+}
+.ca-form .ca-log-fields :is(select,input[type=date]) {
+  display:block;box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:34px;min-height:34px;
+  margin:0;padding:0 9px;border:1px solid #30434b;border-radius:8px;background-color:#152129;
+  color:#e6eef0;color-scheme:dark;font:inherit;font-size:13px;font-weight:400;line-height:normal;text-align:left
+}
+.ca-log-fields input[type=date]::-webkit-date-and-time-value {text-align:left;margin:0}
 .ca-materials {display:flex;flex-wrap:wrap;gap:5px;min-width:0}
-.ca-materials select,.ca-materials button,.ca-form input[data-ca-day] {color-scheme:dark;background:#152129;color:#dce8ee;border:1px solid #30434b;border-radius:8px;font:inherit;font-size:12px;min-height:32px;max-width:100%;min-width:0;padding:4px 8px}
-.ca-materials button {border-radius:16px;color:#76e5d1}
-@media(pointer:coarse){.ca-materials select,.ca-materials button,.ca-form input[data-ca-day]{min-height:44px;font-size:16px}}
+.ca-form .ca-materials button {
+  display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;min-height:30px;padding:4px 9px;
+  font:inherit;font-size:12px;text-align:left;overflow-wrap:anywhere;color:#8be6d5;
+  border-radius:10px;border:1px solid #326057;background:#172c2d
+}
+.ca-materials button span:last-child {font-size:16px}
+@media(pointer:coarse), (max-width:760px){
+  .ca-form .ca-log-fields :is(select,input[type=date]) {height:44px;min-height:44px;font-size:16px}
+  .ca-form .ca-materials button {min-height:44px;font-size:13px}
+}
 
 /* Shared team and building selection */
 dialog.outreach-picker{box-sizing:border-box;width:min(420px,96vw);max-height:88dvh;padding:16px;background:#151d25;color:#e6eff2;border:1px solid #35434c;border-radius:16px;font:14px system-ui}
@@ -530,17 +547,19 @@ dialog.outreach-picker{box-sizing:border-box;width:min(420px,96vw);max-height:88
 .outreach-picker [data-actions],.outreach-picker section{display:flex;flex-direction:column;gap:10px;margin-top:10px}
 .outreach-picker :is(button,select,input:not([type=checkbox])),.roster-action-line button,.roster-outreach button{background:#1b2630;color:#5fd3c0;border:1px solid #304750;border-radius:9px;padding:8px 10px;font:inherit;min-height:42px;cursor:pointer}
 .outreach-picker :is(input:not([type=checkbox]),select){color:#eef6fc;font-size:16px;width:100%;box-sizing:border-box}
+.outreach-picker [data-actions] button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px}
+.outreach-picker [data-actions] svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor}
+.outreach-picker [data-people] small{display:block;color:#a9babe;font-size:12px;margin-top:2px}
+.outreach-picker [data-people] label span{overflow-wrap:anywhere;padding:5px 0}
 .outreach-picker [data-people]{overflow:auto;max-height:35dvh;overscroll-behavior:contain}
 .outreach-picker label{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;border-bottom:1px solid #273640}
 .outreach-picker input[type=checkbox]{accent-color:#50d4bc;width:18px;height:18px}
 .outreach-picker [data-go]{background:#50d4bc;color:#0c151b;font-weight:600}
 .outreach-picker button:disabled,.roster-action-line button:disabled{opacity:.55}
 .roster-outreach{flex-wrap:wrap}
-.roster-outreach button{display:inline-flex;align-items:center;gap:5px;min-height:32px;white-space:nowrap;font-size:13px}
-.roster-outreach svg{width:14px;height:14px}
+.firm-overview .roster-outreach :is(button,.ask-btn){display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:5px 9px;white-space:nowrap;font:inherit;font-size:12px;font-weight:600;color:var(--accent);background:var(--panel-2);border:1px solid var(--hair);border-radius:8px}
+.firm-overview .roster-outreach button:disabled{opacity:.55;cursor:default}
 @media(max-width:760px){dialog.outreach-picker{margin:auto auto 0;width:100%;max-width:none;border-radius:16px 16px 0 0;padding-bottom:calc(14px + env(safe-area-inset-bottom))}}
 
 .queue-reminder{display:flex;gap:8px;align-items:center;margin:6px 0;color:#a4b5bf;font-size:12px}
-.queue-reminder select,[data-ca-follow]{min-width:0;max-width:100%;border:1px solid #324552;border-radius:7px;padding:5px;background:#17222b;color:#e2ebf0;font:inherit}
-.ca-inline:has([data-ca-follow]){display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.ca-inline [data-follow-day]{min-width:120px;max-width:147px}
+.queue-reminder select{min-width:0;max-width:100%;border:1px solid #324552;border-radius:7px;padding:5px;background:#17222b;color:#e2ebf0;font:inherit}

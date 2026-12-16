@@ -109,6 +109,7 @@
   }
 
   let materialRequest;
+  const materialNames = new Map();
   function materialTag(name) {
     const title = name.toUpperCase().replace(/\bEIC\b/g,"").replace(/ALL[- ]CAP VALUE/g,"ACV")
       .replace(/LARGE[- ]CAP VALUE/g,"LCV").replace(/MID[- ]CAP VALUE/g,"MCV")
@@ -619,18 +620,24 @@
           }).join("")}
           </div>
         </div>
-        <div class="ca-inline"><span class="ca-label">Materials</span>
-          <div class="ca-materials">
-            ${[...state.materials].map(tag => `<button type="button" data-remove-material="${escape(tag)}">${escape(tag)} &times;</button>`).join("")}
+        <div class="ca-log-fields">
+          <label class="ca-inline"><span class="ca-label">Materials</span>
             <select data-ca-material aria-label="Add material"><option value="">+ Add material</option></select>
-          </div>
+          </label>
+          ${state.materials.size ? `<div class="ca-materials">${[...state.materials].map(tag => {
+            const name=escape(materialNames.get(tag) || tag);
+            return `<button type="button" data-remove-material="${escape(tag)}" aria-label="Remove ${name}"><span>${name}</span><span aria-hidden="true">&times;</span></button>`;
+          }).join("")}</div>` : ""}
+          ${config.saveConnected ? "" : `<label class="ca-inline"><span class="ca-label">Date</span>
+            <input type="date" data-ca-day value="${state.day || localDay()}" max="${localDay()}" min="${localDay(-14)}">
+          </label>`}
+          ${state.result==="do-not-call" ? "" : `<label class="ca-inline"><span class="ca-label">Follow-up</span>
+            <select data-ca-follow>${[["","None"],["0","Today"],["1","Tomorrow"],["7","In one week"],["14","In two weeks"],["30","In 30 days"],["date","Choose date"]].map(([v,t])=>`<option value="${v}" ${v===state.follow?"selected":""}>${t}</option>`).join("")}</select>
+          </label>
+          ${state.follow==="date" ? `<label class="ca-inline"><span class="ca-label">Remind on</span>
+            <input type="date" aria-label="Reminder date" data-follow-day value="${state.followDay || localDay()}" min="${localDay()}" max="${localDay(365)}">
+          </label>` : ""}`}
         </div>
-        ${config.saveConnected ? "" : `<label class="ca-inline"><span class="ca-label">Date</span>
-          <input type="date" data-ca-day value="${state.day || localDay()}" max="${localDay()}"
-            min="${localDay(-14)}"></label>`}
-        ${state.result==="do-not-call" ? "" : `<label class="ca-inline"><span class="ca-label">Follow up</span>
-          <select data-ca-follow>${[["","None"],["0","Today"],["1","Tomorrow"],["7","In one week"],["14","In two weeks"],["30","In 30 days"],["date","Choose date"]].map(([v,t])=>`<option value="${v}" ${v===state.follow?"selected":""}>${t}</option>`).join("")}</select>
-          ${state.follow==="date"?`<input type="date" aria-label="Reminder date" data-follow-day value="${state.followDay || localDay()}" min="${localDay()}" max="${localDay(365)}">`:""}</label>`}
         <div class="ca-inline"><span class="ca-label">Attendees</span>
           <div class="ca-attendees">
             <span data-ca-defaults>${defaultAttendees()}</span>
@@ -658,9 +665,13 @@
             let tag = base, i = 1;
             while (used.has(tag)) tag = base.slice(0,15) + "-" + ++i;
             used.add(tag);
-            if (!state.materials.has(tag)) pickerEl.add(new Option(tag + " - " + name, tag));
+            materialNames.set(tag,name);
+            if (!state.materials.has(tag)) pickerEl.add(new Option(name, tag));
           }
-          if (!used.size) pickerEl.options[0].text = "No materials available";
+          if (pickerEl.options.length===1 || state.materials.size>=12) {
+            pickerEl.disabled=true;
+            pickerEl.options[0].text = !used.size ? "No materials available" : state.materials.size>=12 ? "12 materials selected" : "All materials selected";
+          }
         }).catch(() => { materialRequest = null; pickerEl.options[0].text = "Materials unavailable"; });
         pickerEl.onchange = () => {
           if (pickerEl.value) state.materials.add(pickerEl.value);

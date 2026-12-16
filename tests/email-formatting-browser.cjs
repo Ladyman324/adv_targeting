@@ -55,6 +55,7 @@ async function saveIndividual(page) {
         assert.equal(url.pathname, "/api/email");
         const op = url.searchParams.get("op"), body = route.request().postDataJSON() || {};
         requests.push({ op, body });
+        if(op==="browse_templates")return route.fulfill({json:{templates:[template]}});
         if(op==="template_image") return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="900" height="450"><rect width="900" height="450" fill="#147c78"/></svg>'});
         if (op === "catalog") return route.fulfill({ json: { templates: [template], documents: [], isAdmin: true, config: {}, limits: {}, internalRecipients: [],
           policy: { directSendAvailable: false }, connection: { connected: true, mailbox:"admin@example.test", profile: { displayName: "Example Sender", jobTitle: "Director" } } } });
@@ -90,6 +91,14 @@ async function saveIndividual(page) {
         return route.fulfill({ json: clone(data) });
       });
       await page.goto("https://email-test.invalid/");
+      await page.evaluate(()=>window.EmailComposer.browseTemplates());
+      const library=page.locator(".template-library");
+      assert.match(await library.locator("article").innerText(),/common phrase/);
+      assert.equal(await library.locator("textarea,[contenteditable=true]").count(),0);
+      await library.locator("input").fill("unmatched");
+      assert.equal(await library.locator("nav").innerText(),"No matching templates");
+      await library.getByText("Close",{exact:true}).click();
+      await library.waitFor({state:"detached"});
       await page.evaluate(id => window.EmailComposer.openBatch(id), batchId);
       await page.locator("#emailOneBodyEditor").waitFor();
       const tools = page.locator("#emailOneBody").locator("..");
@@ -176,13 +185,19 @@ async function saveIndividual(page) {
       await page.evaluate(()=>window.EmailComposer.open([{crd:"123",name:"Dana",email:"dana@example.test"}]));
       await page.locator("#sharedBodyEditor img").waitFor();
       data.messages[0].inlineImages=template.images;
-      data.messages[0].bodyText="Test {{image:test}}";
+      data.messages[0].bodyText="Test {{image:test}}\n\nBelow the first chart";
       data.messages[0].bodyRichHtml="";
       data.messages[0].bodyHtml=core.renderBody("Test {{image:test}}","",null,null,template.images).bodyHtml;
       await page.evaluate(id=>window.EmailComposer.openBatch(id),batchId);
       await page.locator('.mail-steps [data-stage="1"]').click();
       await page.locator("#emailOneBodyEditor img").waitFor({timeout:5000});
-      await page.locator("#emailOneBodyEditor").evaluate(el=>el.dispatchEvent(new Event("input")));
+      await select(page,"emailOneBody","Below the first chart");
+      await page.locator(".email-individual [data-format=foreColor][aria-label=Blue]").click();
+      assert.ok(await page.locator("#emailOneBodyEditor").evaluate(el=>{
+        const range=getSelection().getRangeAt(0);
+        return !range.intersectsNode(el.querySelector(".mail-chart")) &&
+          [...el.querySelectorAll("span")].some(s=>s.textContent==="Below the first chart"&&s.style.color);
+      }),"Formatting the next paragraph must leave the chart outside the selection");
       assert.match(await page.locator("#emailOneBody").inputValue(),/\{\{image:test\}\}/);
       assert.doesNotMatch(await page.locator("#emailOneBody").evaluate(el=>el._richHtml),/img src|template_image/);
       assert.equal(await page.locator(".email-preview img[width='200']").count(),1);

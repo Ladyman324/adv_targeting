@@ -51,8 +51,16 @@
   const resultSlot = '<p class="act-result" role="status"></p>';
 
   function render(state) {
-    const statusNote = ["review", "pending", "unknown"].includes(state.status) ? states[state.status] : "";
-    return (state.draft ? '<button type="button" class="ask-btn" data-act-action="add_contact">Add contact to ACT!</button>' : "")
+    const statusNote = ["pending","unknown"].includes(state.status) ? states[state.status] : "";
+    const button = state.status==="review"
+      ? `<details class="act-match-review"><summary>Review ACT! match</summary>
+          <p>There may already be a contact for this advisor. Check the name, email and CRD in ACT! before adding another record.</p></details>`
+      : state.status==="unlinked" && state.draft
+        ? `<button type="button" class="act-add-contact" data-act-action="add_contact">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 6 0 0 1 14 0v2m3-14v6m-3-3h6"/>
+            </svg>Add to ACT!</button>` : "";
+    return button
       + (statusNote ? `<p class="act-status-note">${esc(statusNote)}</p>` : "")
       + (state.notice && state.status !== "linked" ? `<p>${esc(state.notice)}</p>` : "")
       + resultSlot;
@@ -138,12 +146,19 @@
     if (element.dataset.actMounted) return;
     element.dataset.actMounted = "1";
     const crd = element.dataset.actProfile;
-    const card = element.closest("#sheetInner, .act-dialog-body") || element.parentElement;
+    const inline = element.closest(".field-advisor-detail");
+    const card = inline || element.closest("#sheetInner, .act-dialog-body") || element.parentElement;
     const office = card.querySelector(`[data-act-office="${crd}"]`);
     const workingAddress = card.querySelector("[data-field-working-address]");
     const update = (value) => {
       if (!element.isConnected) return;
       element.innerHTML = render(value);
+      if(root.ActQuality && isContactKey(value.matchKey)){
+        element.querySelector(".act-match-review")?.remove();
+        element.insertAdjacentHTML("beforeend",'<button type="button" class="dq-edit" data-dq="'+esc(value.matchKey)+'">Review ACT! email match</button>');
+      }
+      if(root.ActQuality && ["linked","added"].includes(value.status))
+        element.insertAdjacentHTML("beforeend",'<button type="button" class="dq-edit" data-dq="'+esc(crd)+'">Edit ACT! contact</button>');
       if (workingAddress && ["linked", "added"].includes(value.status) && value.primary) {
         const primary = value.primary;
         const locality = [place(primary), primary.postalCode].filter(Boolean).join(" ");
@@ -160,7 +175,9 @@
       }
       const badgeSelector = `[data-act-badge="${crd}"]`;
       const header = card.querySelector(badgeSelector) || root.document.querySelector(badgeSelector);
-      if (header) header.outerHTML = badge(value.status, crd);
+      if (inline && ["added","linked"].includes(value.status))
+        element.insertAdjacentHTML("afterbegin",badge(value.status,crd));
+      else if (!inline && header) header.outerHTML = badge(value.status, crd);
     };
     let state;
     try { state = await request("?crd=" + encodeURIComponent(crd)); }
@@ -176,6 +193,12 @@
       if (action === "replace_primary" && !candidate) return;
       busy = true;
       try {
+        if(action==="add_contact" && root.ActQuality) {
+          await root.ActQuality.edit(crd,{...state.draft,revision:state.revision},saved=>{
+            state={...saved,status:"added"};update(state);
+          });
+          return;
+        }
         if (!await confirmChange(action, state, candidate)) return;
         const status = host.querySelector(".act-result");
         status.textContent = "Saving to ACT!\u2026";
@@ -191,6 +214,10 @@
               ? "Contact created. Review these fields in ACT!: " + saved.unverifiedFields.join(", ") + "."
               : "Contact created and verified in ACT!. The CRD link will be checked at the next refresh.")
             : "Primary address saved in ACT!. The map pin updates at the next refresh.";
+          if (action==="add_contact" && !saved.unverifiedFields?.length) {
+            const result=host.querySelector(".act-result");
+            setTimeout(()=>{ result.textContent=""; },5000);
+          }
         } catch (error) {
           status.textContent = error.message + " Reopen this profile to check the current ACT! record.";
           host.querySelectorAll("[data-act-action]").forEach((item) => { item.disabled = true; });
@@ -204,6 +231,10 @@
   const directory = new Map();
   const isContactKey = key => /^act-[a-f0-9]{26}$/.test(String(key || ""));
   const current = key => directory.get(String(key));
+  root.addEventListener?.("act-updated",({detail:{key}})=>{
+    const c=current(key);
+    if(c)root.ActQuality.patchContact(c);
+  });
   function snapshot(contact) {
     const dial = root.Dial;
     return { crd: contact.contactKey, name: contact.name, firm: contact.firm || contact.company,
@@ -306,6 +337,8 @@
       ${contact.phone ? `<p><b>Phone</b> ${esc(contact.phone)}${!tel && dial?.isDnc(key) ? " · Do not call" : ""}</p>` : ""}
       ${contact.email ? `<p><b>Email</b> ${esc(contact.email)}${key && !emailRecipient(contact) ? " · Needs review" : ""}</p>` : ""}
       <div class="act-contact-actions">
+        ${key && root.ActQuality?'<button type="button" class="dq-edit" data-flag-contact="'+esc(key)+'" data-name="'+esc(contact.name)+'">Flag for review</button>':""}
+        ${key && root.ActQuality ? '<button type="button" class="dq-edit" data-dq="'+esc(key)+'">Edit ACT! · Find match</button>':""}
         ${tel ? `<a class="ask-btn" href="${esc(tel)}" data-act-call>Call</a>` : ""}
         ${key && emailRecipient(contact) ? '<button type="button" class="ask-btn" data-act-email>Email</button>' : ""}
         ${key && dial?.state.ready && !dial.isDnc(key) ? `<button type="button" class="ask-btn" data-act-queue>
@@ -377,7 +410,7 @@
 
   async function searchContacts(query, signal) {
     const result = await request("?mode=person&search=" + encodeURIComponent(query), undefined, signal);
-    return result.contacts;
+    return root.ActQuality ? result.contacts.map(root.ActQuality.patchContact) : result.contacts;
   }
 
   const searches = new WeakMap();

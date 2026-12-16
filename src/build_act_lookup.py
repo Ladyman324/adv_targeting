@@ -163,6 +163,26 @@ def asset_email_hashes(assets, contacts, directory, groups=None):
     return output
 
 
+def commentary_holdings(assets, contacts, groups):
+    # Do not infer ACV from mutual fund ownership or ACT! Interest.
+    out = {}
+    for source in ("advisors", "act_contacts"):
+        for key, book in assets.get(source, {}).items():
+            own = [k for k in ("acv", "lcv") if float(book.get(k) or 0) > 0]
+            if own:
+                out[key] = {"individual": own}
+    for group_id, group in groups.items():
+        members = {str(m[0]) for m in group.get("m", []) if m}
+        members = {i for i in members if (contacts.get(i, {}).get("pk") or
+                   contacts.get(i, {}).get("tm")) == group_id}
+        team = sorted({s for i in members for s in out.get(i, {}).get("individual", [])})
+        if team:
+            for i in members:
+                if i not in out:
+                    out[i] = {"team": team}
+    return out
+
+
 def main() -> None:
     mapping, manifest = approved_pairs()
     from act_address_review import build_address_reviews, build_contact_create_profiles, build_crm_directory
@@ -213,7 +233,19 @@ def main() -> None:
                 if custom.get(field) is True]
         if tags:
             roles[key] = {"tags": tags, "name": row.get("fullName") or ""}
+    import act_quality
+    from collections import defaultdict
+    team_names = defaultdict(set)
+    for row in rows:
+        if not row.get("isPrivate") and not row.get("isUser") and row.get("department") and row.get("company"):
+            team_names[row["company"].strip().lower()].add(row["department"].strip())
+    payload["team_choices"] = {firm: sorted(names) for firm, names in team_names.items()}
+    payload["quality"] = act_quality.reconciliation(rows, owners, assets)
+    payload["quality_roster_matches"] = {}
+    payload["quality_candidates"] = act_quality.candidates(
+        json.loads((web / "advisor_index.json").read_bytes()), contacts, roster_rows, pairs, payload["quality_roster_matches"])
     payload["act_roles"] = roles
+    payload["commentary_holdings"] = commentary_holdings(assets, contacts, groups)
     payload["asset_email_hashes"] = asset_email_hashes(assets, contacts, directory, groups)
     payload.update(address_review=reviews, crm_directory=directory, activity_contacts=activity,
                    contact_create_profiles=create_profiles, crm_contact_ids=crm_ids,

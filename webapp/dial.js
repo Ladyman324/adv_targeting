@@ -1637,7 +1637,33 @@ A do-not-call is firm-wide and permanent, and cannot be added `
   }
 
   // A snapshot for one action. Never edit saved membership or change the call queue here.
-  function chooseRoster(rows, name, action = "", destinations = null) {
+function firmLabel(name){
+  const clean=String(name||"").replace(/\s*\((?:[A-Z]{2},\s*)?CRD\s*#?\d+\)\s*$/i,"").replace(/,?\s+(?:llc|incorporated|inc|corp|corporation|l\.l\.c)\.?$/i,"");
+  const brand={"morgan stanley smith barney":"Morgan Stanley","morgan stanley wealth management":"Morgan Stanley",
+    "merrill lynch, pierce, fenner & smith":"Merrill Lynch","ubs financial services":"UBS",
+    "raymond james & associates":"Raymond James","j.p. morgan securities":"J.P. Morgan",
+    "edward d. jones & co., l.p.":"Edward Jones","ameriprise financial services":"Ameriprise"};
+  return Object.hasOwn(brand,clean.toLowerCase())?brand[clean.toLowerCase()]:clean;
+}
+  function rosterName(team, title, city, members){
+    function primary(values, mixed){
+      const counts=new Map();
+      for (const value of values) {
+        const name=String(value||"").trim();
+        if(name) counts.set(name,(counts.get(name)||0)+1);
+      }
+      const sorted=[...counts].sort((a,b)=>b[1]-a[1]);
+      if(!sorted.length) return "";
+      return sorted[0][1]===sorted[1]?.[1] ? mixed : sorted[0][0];
+    }
+    const state=primary(members.map(m=>m.state),"Multiple states");
+    const firm=primary(members.map(m=>firmLabel(m.firm)),"Multiple firms");
+    const place=[city,state].filter(Boolean).join(", ");
+    return (team ? ["Team",title,firm,state] : ["Building",place,title,firm])
+      .filter(Boolean).join(" · ").slice(0,160);
+  }
+
+  function chooseRoster(rows, name, action = "", destinations = null, icons = {}) {
     const people = [...new Map(rows.map(row => [String(row.crd),row])).values()];
     if (!people.length) return Promise.resolve(null);
     const dialog = document.createElement("dialog");
@@ -1645,31 +1671,60 @@ A do-not-call is firm-wide and permanent, and cannot be added `
     dialog.setAttribute("aria-label","Choose advisors");
     dialog.innerHTML = '<header><strong></strong><button type="button" data-cancel>Cancel</button></header>' +
       '<div data-actions></div><section hidden><div><span role="status"></span><button type="button" data-all></button></div>' +
-      '<input type="search" placeholder="Find someone to exclude" aria-label="Search within this selection">' +
+      '<input type="search" placeholder="Search advisors, teams or firms" aria-label="Search advisors, teams or firms">' +
+      '<select data-firm aria-label="Filter by firm"><option value="">All firms</option></select>' +
       '<div data-people></div><select hidden aria-label="Destination list"></select>' +
       '<input hidden maxlength="70" placeholder="New list name" aria-label="New list name"><button type="button" data-go></button></section>';
     const find = q => dialog.querySelector(q);
     find("strong").textContent = name;
     const selected = new Set(people);
-    const go = find("[data-go]"), search = find("[type=search]"), target = find("select"), title = find("[maxlength]");
+    const go = find("[data-go]"), search = find("[type=search]"), target = find("select:not([data-firm])"), title = find("[maxlength]");
     const actions = find("[data-actions]"), all = find("[data-all]");
+    const firm=find("[data-firm]");
+    const firms=new Map();
+    const byFirm=new Map();
+    for(const row of people){
+      const label=firmLabel(row.firm)||"Unknown firm";
+      const key=label.toLowerCase();
+      const group=firms.get(key)||{label,count:0};
+      group.count++;
+      firms.set(key,group);
+      byFirm.set(row,key);
+    }
+    firm.hidden=firms.size<2;
+    for(const [key,g] of [...firms].sort((a,b)=>a[1].label.localeCompare(b[1].label)))
+      firm.add(new Option(g.label+" ("+g.count+")",key));
+    firm.onchange=()=>{search.value="";draw();};
+    let visible=people;
     const labels = {call:"Call",email:"Email",list:"Add to list"};
     function update(){
       find("[role=status]").textContent = selected.size+" of "+people.length+" selected";
-      all.textContent = selected.size === people.length ? "Clear all" : "Select all";
+      all.disabled=!visible.length;
+      const filtered=search.value.trim() || firm.value;
+      all.textContent = filtered
+        ? (visible.some(row=>selected.has(row)) ? "Exclude " : "Include ")+(search.value.trim()?"matches":"firm")+" ("+visible.length+")"
+        : selected.size === people.length ? "Clear all" : "Select all";
       go.textContent = ({call:"Review calls",email:"Review email",list:"Add to list"})[action]+" ("+selected.size+")";
       go.disabled = !selected.size || (!title.hidden && !title.value.trim());
     }
     function draw(){
       const fragment = document.createDocumentFragment();
       const query = search.value.trim().toLowerCase();
-      for (const row of people) {
-        if (!String(row.name).toLowerCase().includes(query)) continue;
+      visible=people.filter(row=>(!firm.value || byFirm.get(row)===firm.value) &&
+        [row.name,row.team,row.firm,byFirm.get(row)].some(value=>String(value||"").toLowerCase().includes(query)));
+      for (const row of visible) {
         const label=document.createElement("label"), box=document.createElement("input");
         box.type="checkbox";
         box.checked=selected.has(row);
         box.onchange=()=>{ if (box.checked) selected.add(row); else selected.delete(row); update(); };
-        label.append(box,document.createTextNode(row.name || String(row.crd)));
+        const person=document.createElement("span");
+        person.textContent=row.name || String(row.crd);
+        if(row.team || firms.size>1){
+          const detail=document.createElement("small");
+          detail.textContent=[row.team,firms.size>1 && firms.get(byFirm.get(row)).label].filter(Boolean).join(" · ");
+          person.append(detail);
+        }
+        label.append(box,person);
         fragment.append(label);
       }
       find("[data-people]").replaceChildren(fragment.childNodes.length ? fragment : "No matching advisors");
@@ -1694,10 +1749,15 @@ A do-not-call is firm-wide and permanent, and cannot be added `
     go.onclick=()=>{selection={action,rows:people.filter(row=>selected.has(row)),excludedIds:people.filter(row=>!selected.has(row)).map(r=>r.crd),listId:target.value,name:title.value.trim()};dialog.close();};
     find("[data-cancel]").onclick=()=>dialog.close();
     search.oninput=draw;
-    all.onclick=()=>{if(selected.size===people.length) selected.clear(); else people.forEach(row=>selected.add(row));draw();};
+    all.onclick=()=>{
+      const remove=(search.value.trim() || firm.value) ? visible.some(row=>selected.has(row)) : selected.size===people.length;
+      visible.forEach(row=>remove ? selected.delete(row) : selected.add(row));
+      draw();
+    };
     for (const [key,label] of Object.entries(labels)) {
       const button=document.createElement("button");
-      button.textContent=label+" ("+people.length+")";
+      if(icons[key]) button.innerHTML=icons[key];
+      button.append(document.createTextNode(label+" ("+people.length+")"));
       button.onclick=()=>begin(key);
       actions.append(button);
     }
@@ -1710,7 +1770,7 @@ A do-not-call is firm-wide and permanent, and cannot be added `
   }
 
   global.Dial = {
-    chooseRoster,
+    chooseRoster, rosterName, firmLabel,
     init, state, OUTCOMES, outcomeLabel, actNotice, PURPOSES, purposeLabel,
     onChange: (fn) => { listeners.push(fn); return () => {
       const i = listeners.indexOf(fn); if (i !== -1) listeners.splice(i, 1); }; },

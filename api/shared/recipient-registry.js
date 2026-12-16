@@ -312,6 +312,29 @@ async function load(options = {}) {
   return loadManifest(options);
 }
 async function resolve(crd, options = {}) {
+  const approved=await resolvePublished(crd,options);
+  const directory=require("./act-directory");
+  if(!directory.corrections)return approved;
+  let row;
+  try { row=(await directory.corrections(options.force===true)).get(String(crd)); }
+  catch { throw failure(503,"recipient_registry_unavailable","Could not verify recent ACT! changes."); }
+  if(!row)return approved;
+  const current={...approved};
+  if(row.salutation)current.greetingName=JSON.parse(row.salutation);
+  if(row.emailAddress){
+    const address=norm(JSON.parse(row.emailAddress));
+    if(address!==approved.email){
+      const sameIdentity=directory.isContactKey(crd) || (approved.actContactId && norm(approved.actContactId)===norm(row.contactId));
+      if(!sameIdentity || !core.validEmail(address) || !core.isExternal(address) ||
+          require("./email-suppress").floorCodeFor(approved))
+        throw failure(409,"recipient_identity_changed","The corrected address requires identity or mail permission review.");
+      current.email=address;
+      current.routingHash=sha256({previous:approved.routingHash,address});
+    }
+  }
+  return current;
+}
+async function resolvePublished(crd, options = {}) {
   const id = String(crd || "").trim();
   if (!id) throw failure(400, "recipient_crd_required", "Every advisor recipient needs a CRD.");
   const directory = require("./act-directory");

@@ -1192,7 +1192,11 @@ async function addContact(crd, draft) {
   return call("GET", "api/contacts/" + encodeURIComponent(id), undefined, 0, 20000);
 }
 
-module.exports = { syncRole, configured, logContactActivity, resolveLoggedContact, activityStaff, activityStaffName, logCall, logEmail, historyFor, diagnose, contactStatus,
+async function qualityRequest(key, method, path, value) {
+  if (!configured() || (ONLY.size && !ONLY.has(String(key)))) throw new Error("ACT! unavailable");
+  return call(method,path,value,0,20000);
+}
+module.exports = { qualityRequest, syncRole, configured, logContactActivity, resolveLoggedContact, activityStaff, activityStaffName, logCall, logEmail, historyFor, diagnose, contactStatus,
   markDoNotEmail, markHardBounce, actFields, actContact, setMailCode, MAIL_CODE_RANK,
   addressRecord, findContactDuplicates, addContact,
                    RESULTS, PURPOSES };

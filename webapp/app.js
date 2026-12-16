@@ -293,7 +293,7 @@ function listActContactPassesFilters(contact,ignoreSelected=false){
     && (ignoreSelected || !selectedFirms.length || selectedFirms.includes(String(contact.firmCrd)))
     && !excludedFirms.has(contact.firmCrd)
     && (!contactableOnly || contact.contactable || contact.phone || contact.emailApproved)
-    && passesTargeting({ sg:firm?.[4], ra:firm?.[3] })
+    && passesRaum({ra:firm?.[3]})
     && !rankedOnly && !ownerOnly && !roleSel.size && passesHasAssets({ id:contact.contactKey })
     && passesContinental({ _state:state })
     && matchesOutreach(mapOutreach,contact.contactKey) && !lastCalled && !lastEmailed && !joinedFirm && reg === "all"
@@ -1069,7 +1069,17 @@ function loadContacts(signal=null){
 }
 
 function contactFor(advisorId){
-  return (CONTACTS && CONTACTS.advisors[String(advisorId)]) || null;
+  const c=CONTACTS?.advisors[String(advisorId)], u=window.ActQuality?.updates.get(String(advisorId));
+  if(!u||!c)return c||null;
+  if("businessPhone" in u && (u.direct || !["direct","extension"].includes(c.wk))){
+    c.w=u.businessPhone?"+1"+u.businessPhone:"";c.wd=u.businessPhone;c.wk=u.direct?"direct":"office";
+    c.wx=u.businessExtension||"";
+  }
+  if(u.emailAddress)c.e=u.emailAddress;
+  if("jobTitle" in u)c.ti=u.jobTitle;
+  if("salutation" in u)c.sal=u.salutation;
+  if("mobilePhone" in u)c.c=u.mobilePhone;
+  return c;
 }
 
 /* Per-user activity is deliberately a late, compact overlay. It changes far
@@ -1521,6 +1531,10 @@ function openPersonActions(trigger){
     for (const row of rows) row.hidden=!row.querySelector("span").textContent.toLowerCase().includes(q);
     back.querySelector(".person-action-status").textContent=rows.some(row=>!row.hidden)?"":"No matching lists";
   };
+  const report=document.createElement("button");
+  report.type="button";report.className="ask-btn";report.textContent="Flag for review";
+  report.onclick=()=>{closePersonActions();window.ActQuality.flag(crd,name);};
+  back.querySelector("[data-map-pick]").after(report);
   personActionBack = back;
   trigger.setAttribute("aria-expanded", "true");
   document.body.appendChild(back);
@@ -5771,6 +5785,8 @@ function settingsIcon(name){
     docs:"M3 6h7l2 2h9v12H3zM3 6V4h7l2 2",
     health:"M2 12h5l3-8 4 16 3-8h5",
     caps:"M4 19v-5m8 5V9m8 10V4M2 20h20",
+    quality:"M4 3h16v18H4zM8 11l3 3 5-6",
+    bounces:"M3 5h18v14H3zM3 6l9 7 9-7",
     freshness:"M4 10a8 8 0 1 1 1 7M4 4v6h6M12 8v5l3 2",
     next:"M9 6l6 6-6 6",
   };
@@ -5885,6 +5901,7 @@ function paintSettings(){
       + settingsTool("health","Sender health","Check mailbox connections, reply tracking and sending activity.")
       + settingsTool("caps","Email sending limits","Adjust daily limits and pacing for each sender.")
       + `</div><div class="set-row set-block"><h4>Map data</h4>`
+      + settingsTool("quality","Data quality","Review asset coverage, match CRDs and correct ACT! details.")
       + settingsTool("freshness","Data freshness","Check source dates, refresh results and the live release.")
       + `</div>` : "")
 
@@ -6050,6 +6067,7 @@ document.addEventListener("click", async e => {
   if (e.target.closest('[data-set="freshness"]')) { closeSettings(); if(!setBack)openDataFreshness(); return; }
   // Confirmed, because this signs out of Microsoft in this browser, not just the
   // app -- a mis-click costs a sign-in everywhere, and that is worth one question.
+  if(e.target.closest('[data-set="quality"]')){closeSettings();window.ActQuality.dashboard();return;}
   const adm = e.target.closest('[data-set="templates"], [data-set="docs"], [data-set="health"], [data-set="bounces"], [data-set="caps"]');
   // Back from an admin list returns to Settings, the panel it was opened from,
   // rather than closing outright -- otherwise Back and Close do the same thing.
@@ -6849,6 +6867,11 @@ function loadFirmProfiles(){
 const detailsDrawer = document.getElementById("firmOverview");
 const detailsBack = document.getElementById("detailsBack");
 let detailsCurrent = null;
+window.addEventListener("act-updated",({detail:{key}})=>{
+  contactFor(key);
+  if(detailsCurrent?.type==="advisor" && String(detailsCurrent.feature.properties.id)===key && !detailsDrawer.hidden)
+    openAdvisorDetails(detailsCurrent.feature,false);
+});
 let detailsHistory = [];
 
 function detailKey(entry){
@@ -8405,7 +8428,8 @@ function passesRaum(p){
   return inAumBands(p.ra * 1e6);
 }
 function passesTargeting(p){
-  if (selectsOnly && p.sg !== 1) return false;   // 5.G(7): hires outside managers
+  // Include CRM relationships without changing the firm’s reported filing.
+  if (selectsOnly && p.sg !== 1 && !(p.id && linkedToAct(p.id))) return false;
   return passesRaum(p);                           // unknown RAUM drops out when bounded
 }
 function linkedToAct(id){
@@ -10524,7 +10548,7 @@ function relaxFiltersForAdvisor(features, advisorName, announce=true){
     selectedFirms = []; firmColor = {}; document.getElementById("clearFirms").hidden = true;
     add("the selected-firm filter");
   }
-  if (selectsOnly && !props.some(p => p.sg === 1)){
+  if (selectsOnly && !props.some(p => p.sg === 1 || linkedToAct(p.id))){
     selectsOnly = false; selectsBox.checked = false;
     selectsBox.closest(".switch").classList.remove("on"); add("Reports selecting outside managers");
   }
@@ -11348,9 +11372,9 @@ function locationRosterSections(rows, sort, prioritize){
   ];
 }
 
-function hasLocationFilters(location){
+function hasLocationFilters(location, includeOutside=true){
   return !!(directoryIds || selectedFirms.length || excludedFirms.size || lassoPolygon || mapListFilter
-    || AUM_BOUNDS.length || selectsOnly || roleSel.size || reg !== "all" || ownerOnly
+    || AUM_BOUNDS.length || (includeOutside && selectsOnly) || roleSel.size || reg !== "all" || ownerOnly
     || mapOutreach || lastEmailed || lastCalled || joinedFirm || contactableOnly || quickDirect || quickEmail || quickPhone || quickAct || assetsOnly || rankedOnly
     || (continentalOnly && location.feats.some(f => !passesContinental(f.properties))));
 }
@@ -11453,9 +11477,9 @@ function refreshLocationRoster(){
     const contact = contactFor(p.id) || {ti:act?.title};
     if (location.view && (act || contact.aid)) roster.actStatuses.set(String(p.id),"linked");
     return { feature, contact, name:p.n, firm:p.f, firmCrd:p.fc,
-      team:String(contact.tn || teamFor(contact)?.n || practiceFor(contact)?.n || "").trim(),
+      team:String(contact.tn || teamFor(contact)?.n || practiceFor(contact)?.n || act?.teamName || act?.team || (location.team && location.addr) || "").trim(),
       matching:location.view ? true : act ? (!mapListFilter || mapListFilter.ids.has(p.id)) && listActContactPassesFilters(act)
-        : feature.external ? !filtersActive : passesFilters(p) };
+        : feature.external ? !filtersActive || (linkedToAct(p.id) && !hasLocationFilters(location,false)) : passesFilters(p) };
   });
   const matches = rows.filter(row => row.matching).length;
   const countLabel = (n, label) => `${n.toLocaleString()} ${label}${n === 1 ? "" : "s"}`;
@@ -11722,8 +11746,11 @@ locationBody.addEventListener("click", event => {
     const entry=detailsCurrent;
     const action=event.target.closest("button").dataset.rosterAction || "list";
     const name=entry.location.addr || "Building";
-    const rows=entry.roster.shown.map(({feature:f,name})=>f.actContact
-      ? ActAddresses.snapshot(f.actContact) : {crd:String(f.properties.id),name});
+    const audience=members=>Dial.rosterName(!!entry.location.team,name,entry.location.city,members);
+    const rows=entry.roster.shown.map(({feature:f,name,team,firm})=>({
+      ...(f.actContact ? ActAddresses.snapshot(f.actContact) : {crd:String(f.properties.id),name}),
+      team,firm,state:f.properties._state
+    }));
     if (action==="list" && rows.length===1) return openMapListAction({name,items:rows});
     return Dial.chooseRoster(rows,name,action).then(async selection=>{
       if (!selection || entry!==detailsCurrent) return;
@@ -11734,7 +11761,7 @@ locationBody.addEventListener("click", event => {
       if (entry!==detailsCurrent) return;
       if (action==="email") {
         const recipients=prepareListEmail({items},null,currentAct);
-        recipients.sourceList={name,size:items.length,excludedIds:selection.excludedIds};
+        recipients.sourceList={name:audience(selection.rows),size:items.length,excludedIds:selection.excludedIds};
         return openPreparedEmail(recipients);
       }
       const callable=items.filter(callableContact);
@@ -11743,7 +11770,8 @@ locationBody.addEventListener("click", event => {
       if (!confirm("Start a temporary queue for "+callable.length+" of "+items.length+" selected advisors?")) return;
       if (!await Dial.confirmCallSwitch(undefined,{resumeCurrent:true})) return;
       Dial.cancelAuto();
-      await Dial.startTemporaryQueue(callable,name);
+      const queued=new Set(callable.map(item=>String(item.crd)));
+      await Dial.startTemporaryQueue(callable,audience(selection.rows.filter(row=>queued.has(row.crd))));
       renderDialer();
     }).catch(error=>showNotice(error.message));
   }
@@ -11905,8 +11933,7 @@ function openAdvisorDetails(f, detailPush=true){
   const at = ADDR.get(addrKey(p));
   document.getElementById("detailsKind").textContent = "Advisor";
   const nameEl=document.getElementById("firmOverviewName");
-  const warning=p.dr?.length ? `<button class="desk-warning" type="button" aria-label="Show ${p.dr.length} disclosure categories" title="${esc(p.dr.join(", "))}">⚠ ${p.dr.length}</button>` : "";
-  nameEl.innerHTML=`<span class="desk-name">${esc(p.n)} ${warning}</span><span class="desk-marks">${flagMarks(p.id)}${ActAddresses.badgeSlot(p.id)}</span>`;
+  nameEl.innerHTML=`<span class="desk-name">${esc(p.n)}</span><span class="desk-marks">${flagMarks(p.id)}${ActAddresses.badgeSlot(p.id)}</span>`;
   const title=contactFor(p.id)?.ti;
   const place=[[p.c,p._state].filter(Boolean).join(", "),p.z].filter(Boolean).join(" ");
   document.getElementById("firmOverviewMeta").innerHTML=
@@ -12020,13 +12047,6 @@ function openAdvisorDetails(f, detailPush=true){
         <button type="button" data-profile-advisors-scope="${esc(scope)}" data-profile-crd="${esc(p.fc)}">Show this firm's advisors</button>
       </div>
     </details>`;
-  const disclosureButton=nameEl.querySelector(".desk-warning");
-  if (disclosureButton) disclosureButton.onclick=()=>{
-    const panel=locationBody.querySelector(".desk-disclosures");
-    panel.open=true;
-    panel.querySelector("summary").focus({preventScroll:true});
-    panel.scrollIntoView({block:"nearest"});
-  };
   selectBuilding(buildingForRecord(at));
   const directions=document.querySelector("#firmOverviewBody .desk-directions");
   if (directions) {
@@ -12489,14 +12509,7 @@ document.addEventListener("click", e => {
   }
 });
 
-function firmLabel(name){
-  const clean=String(name||"").replace(/\s*\((?:[A-Z]{2},\s*)?CRD\s*#?\d+\)\s*$/i,"").replace(/,?\s+(?:llc|incorporated|inc|corp|corporation|l\.l\.c)\.?$/i,"");
-  const brand={"morgan stanley smith barney":"Morgan Stanley","morgan stanley wealth management":"Morgan Stanley",
-    "merrill lynch, pierce, fenner & smith":"Merrill Lynch","ubs financial services":"UBS",
-    "raymond james & associates":"Raymond James","j.p. morgan securities":"J.P. Morgan",
-    "edward d. jones & co., l.p.":"Edward Jones","ameriprise financial services":"Ameriprise"};
-  return Object.hasOwn(brand,clean.toLowerCase())?brand[clean.toLowerCase()]:clean;
-}
+function firmLabel(name){return Dial.firmLabel(name);}
 function setupDesktopFilters(group){
   const get=id=>document.getElementById(id);
   const header=get("panel").querySelector("header");
@@ -12588,13 +12601,14 @@ document.getElementById("activityHistory").onclick=async event=>{
     <input type="search" placeholder="Search history" aria-label="Search history">
     <div class="seg" role="group" aria-label="Activity type"></div>
     <div class="history-range"><select aria-label="Date range">${[7,30,60,90,180,365].map(n=>`<option value="${n}" ${n===30?"selected":""}>Last ${n} days</option>`).join("")}</select>
-    <label><input type="checkbox"> Show discarded</label></div>
+    <label><input type="checkbox"> Show discarded</label>
+    <button class="mini" data-browse-templates hidden>Browse templates</button></div>
     <div role="status">Loading history…</div><div class="activity-stream"></div>`;
   document.body.append(dialog);
   const find=q=>dialog.querySelector(q), stream=find(".activity-stream"), status=find('[role="status"]');
-  dialog.onclose=()=>{dialog.remove();if(!document.querySelector("dialog[open],#emailBack:not([hidden])"))opener.focus()};
+  dialog.onclose=()=>{dialog.remove();if(!document.querySelector("dialog[open],#emailComposerBack:not([hidden])"))opener.focus()};
   find(".settings-btn").onclick=()=>dialog.close();
-  dialog.onclick=e=>{if(e.target.closest("[data-email]"))dialog.close()};
+  find("[data-browse-templates]").onclick=()=>window.EmailComposer.browseTemplates();
   dialog.showModal();
   let data,kind="all",entries=[],request=0,page=0;
   const pageSize=50;
@@ -12632,6 +12646,7 @@ document.getElementById("activityHistory").onclick=async event=>{
     return [delivery,state,follow?"Follow-up "+(follow==="review"?"in review":String(follow).replace(/_/g," ")):""].filter(Boolean).join(" · ");
   }
   function paint(){
+    find("[data-browse-templates]").hidden=kind!=="email";
     if(!data)return;
     const today=new Date();today.setHours(0,0,0,0);
     const since=new Date(today),yesterday=new Date(today);
