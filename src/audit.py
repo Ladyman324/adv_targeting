@@ -490,11 +490,15 @@ def _bulk_destination():
     paths = len(re.findall(r"\bawait bulkQueue\(", src))
     picker = src.split("async function openMapListAction(", 1)[-1].split("\n}", 1)[0]
     outreach = src.split("async function openMapOutreach(", 1)[-1].split("\n}", 1)[0]
+    review = outreach.find("const checked=await mobileTerritoryReview(prepared,")
     confirm = outreach.find("if (!await Dial.confirmCallSwitch(")
-    start = outreach.find("await Dial.startTemporaryQueue(prepared, name)")
+    eligible = outreach.find("if (!checked.every(callableContact))")
+    start = outreach.find("await Dial.startTemporaryQueue(checked, name)")
     scoped = ("groups[choice].slice()" in picker and "groups[picker.value]" in outreach
-              and 0 <= confirm < start and "return;" in outreach[confirm:start]
-              and "prepared.every(callableContact)" in outreach[confirm:start])
+              and 0 <= review < confirm < eligible < start
+              and "if(!checked||!host.open)return;" in outreach[review:confirm]
+              and "return;" in outreach[confirm:eligible]
+              and "return;" in outreach[eligible:start])
     return (guarded and paths >= 2 and scoped,
             f"guarded={guarded}, {paths} call-list shortcuts, scoped map selection={scoped}")
 
