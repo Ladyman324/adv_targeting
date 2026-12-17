@@ -69,6 +69,8 @@ test('Field failed extras clear an active EIC Assets filter', async () => {
   click();
   let assetCardRefreshes = 0;
   Object.assign(c, { dataUrl: x => x, fetch: async () => ({ ok: false }), BOOK: null, TERR: null,
+    ME: null, fieldGuide: null, territorySetting() {}, refreshTerritoryBadges() {},
+    Dial: { territoryGuide(territories) { assert.equal(territories, null); return { own: null }; } },
     ActAddresses: { refreshAssetDisplay: () => { assetCardRefreshes++; } } });
   vm.runInContext(between('async function loadExtras(){', 'const bookFor ='), c);
   await c.loadExtras();
