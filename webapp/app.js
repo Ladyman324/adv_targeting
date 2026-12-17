@@ -2606,6 +2606,21 @@ function callableContact(item){
   return item.phone && !item.unconfirmed && !Dial.isDnc(item.crd) && Dial.routeStatus(item).ok;
 }
 
+async function mobileTerritoryReview(items,action){
+  if(items.length<2||!matchMedia("(max-width:760px)").matches)return items;
+  if(!SALES_TERRITORY)await loadTerritories();
+  if(!ME)ME=await Dial.whoAmI().catch(()=>null);
+  if(!ME?.userDetails||!SALES_TERRITORY)return items;
+  const personal=Dial.territoryGuide(SALES_TERRITORY,ME);
+  const guide=personal.own?personal:Dial.territoryGuide(SALES_TERRITORY,ME,listOwners.length?listOwners:await Dial.listOwners().catch(()=>[]));
+  const keep=await guide.review(items,action,item=>{
+    const key=String(item.crd||item.contactId);
+    const act=ActAddresses.isContactKey(key)&&ActAddresses.current(key);
+    return {owner:act?.owner||contactFor(key)?.o,state:act?.primary?.state||item.state};
+  });
+  return action==="email"?Dial.territoryRecipients(items,keep):keep;
+}
+
 async function openMapOutreach(channel){
   if (document.querySelector(".map-list-action[open]")) return;
   if (listWorkspace?.owner) return showNotice("Return to your own lists to start outreach from the map.");
@@ -2671,18 +2686,20 @@ async function openMapOutreach(channel){
     submit.disabled = picker.disabled = cancel.disabled = true;
     try {
       if (listWorkspace?.owner) throw new Error("Return to your own lists first.");
+      const checked=await mobileTerritoryReview(prepared,calling?"call":"email");
+      if(!checked||!host.open)return;
       if (calling) {
         if (!await Dial.confirmCallSwitch(undefined, {resumeCurrent:true})) { host.close(); return; }
-        if (!prepared.every(callableContact)) { await preview(); return; }
+        if (!checked.every(callableContact)) { await preview(); return; }
         const name = `${origin} · ${picker.selectedOptions[0].text.split(" · ")[0]} · Temporary ${Dial.temporaryLists().length + 1}`;
         if (!quickTarget && quickList()) quickTarget = {id:Dial.state.listId, members:new Set(Dial.state.items.map(item=>String(item.crd)))};
-        if (!await Dial.startTemporaryQueue(prepared, name)) throw new Error("No callable contacts remain.");
+        if (!await Dial.startTemporaryQueue(checked, name)) throw new Error("No callable contacts remain.");
         closeListManager(false);
         renderDialer();
         host.close();
       } else {
         host.close();
-        await openPreparedEmail(prepared);
+        await openPreparedEmail(checked);
       }
     } catch (error) {
       if (host.open) status.textContent = error.message || "Unable to start outreach.";
@@ -11760,9 +11777,12 @@ locationBody.addEventListener("click", event => {
       if (action==="email") {
         const recipients=prepareListEmail({items},null,currentAct);
         recipients.sourceList={name:audience(selection.rows),size:items.length,excludedIds:selection.excludedIds};
-        return openPreparedEmail(recipients);
+        const checked=await mobileTerritoryReview(recipients,"email");
+        if(checked&&entry===detailsCurrent)return openPreparedEmail(checked);
+        return;
       }
-      const callable=items.filter(callableContact);
+      const callable=await mobileTerritoryReview(items.filter(callableContact),"call");
+      if(!callable||entry!==detailsCurrent)return;
       if (!callable.length || callable.length>Dial.MAX_QUEUE) return showNotice("Choose 1 to "+Dial.MAX_QUEUE+" callable contacts.");
       if (dialSaving || Dial.state.saving) return showNotice("Finish saving the current call first.");
       if (!confirm("Start a temporary queue for "+callable.length+" of "+items.length+" selected advisors?")) return;

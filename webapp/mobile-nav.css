@@ -1,3 +1,29 @@
+
+/* Mobile territory guidance, shared by Field and the mobile map. */
+.territory-review {
+  box-sizing:border-box;width:min(100%,460px);max-width:100%;max-height:88dvh;overflow:auto;
+  margin:auto auto 0;padding:0;border:1px solid var(--hair,#30404b);border-radius:20px 20px 0 0;
+  background:var(--panel,#172129);color:var(--ink,#edf4f5);font:14px/1.45 system-ui,sans-serif
+}
+.territory-review::backdrop{background:#03090ebb}
+.territory-review form{padding:18px 18px calc(18px + env(safe-area-inset-bottom))}
+.territory-review header{display:flex;align-items:center;justify-content:space-between}
+.territory-review small,.territory-review p,.territory-review li{color:var(--muted,#a4b7c1);font-size:13px}
+.territory-review h2{font-size:18px;margin:4px 0;line-height:1.25}
+.territory-review ul{list-style:none;padding:0;margin:0 0 14px}
+.territory-review li{padding:8px 0;border-top:1px solid var(--hair,#30404b);overflow-wrap:anywhere}
+.territory-review strong{display:block;color:var(--ink,#edf4f5);font-size:14px}
+.territory-review section{display:grid;gap:8px}
+.territory-review button,.territory-review select{min-height:44px;background:none;border:0;color:inherit;font:600 14px system-ui;border-radius:10px}
+.territory-review select{width:100%;margin-top:10px;padding-inline:10px;font-size:16px}
+.territory-review button[value=all],.territory-review select{border:1px solid var(--hair,#30404b)}
+.territory-review button[value=exclude]{background:var(--accent,#50d4bc);color:var(--accent-ink,#09201c)}
+.territory-review header button{min-width:44px;font-size:24px;color:var(--muted,#a4b7c1)}
+.territory-review button[hidden],.contact-badges .territory-tag[hidden],#fieldTerritorySetting[hidden]{display:none!important}
+.contact-badges .badge.territory-tag{color:var(--muted,#aabac4);background:transparent;padding-inline:2px}
+.contact-badges .badge.territory-tag.outside{color:#f4c482;background:#d9983620;padding-inline:6px;border-radius:6px}
+@media(prefers-color-scheme:light){.contact-badges .badge.territory-tag.outside{color:#854b0d;background:#ffedd2}}
+
 :root{
   --field-nav-size:58px;
   --field-nav-bottom:var(--field-viewport-bottom, 0px);

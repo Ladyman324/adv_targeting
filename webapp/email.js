@@ -5888,7 +5888,8 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       button.textContent = "Loading contacts…";
       try {
         const selected = global.AdvisorEmailData ? await global.AdvisorEmailData.list() : [];
-        return await open(selected);
+        const reviewed=global.AdvisorEmailData?.reviewTerritory?await global.AdvisorEmailData.reviewTerritory(selected):selected;
+        if(reviewed)return await open(reviewed);
       } catch (error){
         global.alert(error.message || "Contact data is unavailable. Please click Email list again to retry.");
       } finally {

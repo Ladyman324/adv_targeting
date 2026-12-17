@@ -442,6 +442,39 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       for (const box of [callBox, emailBox]) assert.ok(box.width >= 44 && box.height >= 44);
       const badges = row.locator(".contact-badges .badge");
       assert.equal(await badges.count(), 4);
+      // The same signed-in account can support multiple reps without taking on their identity.
+      await page.evaluate(()=>{
+        window.priorGuide=fieldGuide;
+        const mk={n:"Matt K.",c:"MK",e:"mk@example.test"},kt={n:"Keith T.",c:"KT",e:"kt@example.test"};
+        const data={states:{GA:mk,PA:kt}},grants=[{email:mk.e},{email:kt.e}];
+        window.repGuide=Dial.territoryGuide(data,{userDetails:mk.e},grants);
+        window.singleGuide=Dial.territoryGuide(data,ME,grants.slice(1));
+        fieldGuide=Dial.territoryGuide(data,ME,grants,refreshTerritoryBadges);
+        fieldGuide.select("KT");
+      });
+      assert.equal(await row.locator(".territory-tag").textContent(),"Outside KT · MK");
+      assert.equal(await page.evaluate(()=>repGuide.badge("KT","GA").text),"Outside territory · KT");
+      assert.equal(await page.evaluate(()=>repGuide.badge("MK","PA")),null);
+      assert.equal(await page.evaluate(()=>singleGuide.badge("","GA").text),"Outside KT · MK");
+      const startCheck=()=>page.evaluate(()=>{
+        const people=[{crd:"11",state:"GA",name:"Jane"},{crd:"12",state:"PA",name:"Joe"}];
+        people.sourceList={id:"fixture",excludedIds:["13"]};
+        window.territoryResult=fieldEmailReview(people).then(r=>r&&[r.length,r.sourceList.excludedIds]);
+      });
+      await startCheck();
+      const review=page.locator("dialog.territory-review");
+      await review.waitFor();
+      assert(await review.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+      await review.locator('[value="exclude"]').tap();
+      assert.deepEqual(await page.evaluate(()=>territoryResult),[1,["13","11"]]);
+      await startCheck();
+      await review.locator('[value="all"]').tap();
+      assert.deepEqual(await page.evaluate(()=>territoryResult),[2,["13"]]);
+      await startCheck();
+      await review.locator('section [value="cancel"]').tap();
+      assert.equal(await page.evaluate(()=>territoryResult),null);
+      assert.equal(await page.evaluate(async()=> (await fieldReview([{state:"GA"}],"call")).length),1);
+      await page.evaluate(()=>{fieldGuide.select("");fieldGuide=priorGuide;refreshTerritoryBadges();});
       const [badgeBox,groupBox] = await Promise.all([row.locator(".contact-badges").boundingBox(),
         row.locator(".field-row-actions").boundingBox()]);
       assert.equal(groupBox.width,76);

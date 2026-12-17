@@ -353,7 +353,9 @@ def main() -> None:
     # round trips on a phone is a slow "near me" for no reason.
     write_json_gz(WEB / "tile_index.json",
                   {"cell": CELL, "columns": COLUMNS,
-                   "cells": sorted(buckets)},
+                   "cells": sorted(buckets),
+                   # Saved lists can span many tiles. Resolve ownership without fetching each one.
+                   "owners": {key: c["o"] for key, c in advisors.items() if c.get("o")}},
                   separators=(",", ":"))
 
     # WHO ELSE IS ON THAT TEAM, for the field view.

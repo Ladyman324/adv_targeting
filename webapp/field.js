@@ -140,6 +140,13 @@ async function loadExtras(){
   BOOK_STATE = BOOK ? "ready" : "failed";
   ActAddresses.refreshAssetDisplay();
   TERR = territories;
+  fieldGuide=Dial.territoryGuide(TERR,ME,[],refreshTerritoryBadges);
+  if(!fieldGuide.own && ME?.userDetails && Object.keys(TERR?.states||{}).length){
+    const grants=await Dial.listOwners().catch(()=>[]);
+    fieldGuide=Dial.territoryGuide(TERR,ME,grants,refreshTerritoryBadges);
+  }
+  territorySetting();
+  refreshTerritoryBadges();
   const clearedAssets = BOOK_STATE === "failed" && CHIPS.assets;
   if (BOOK_STATE === "failed") CHIPS.assets = false;
   syncAssetChip();
@@ -499,11 +506,82 @@ function isActiveMemberList() {
   return fieldList?.smart ? standingKindOf(Dial.state.listId) === fieldList.smart : fieldList?.id === Dial.state.listId;
 }
 
+let fieldGuide, territoryReady;
+function fieldAssignment(item){
+  const id=String(item.crd||item.contactId);
+  const row=item.row;
+  const act=ActAddresses.isContactKey(id) && ActAddresses.current(id);
+  return {owner:act?.owner || (row && row[COL.owner]) || INDEX?.owners?.[id] || item.owner,
+    state:act?.primary?.state || (row && row[COL.state]) || item.state};
+}
+function refreshTerritoryBadges(){
+  for(const node of document.querySelectorAll("[data-territory-id]")){
+    const badge=fieldGuide?.badge(node.dataset.owner||INDEX?.owners?.[node.dataset.territoryId],node.dataset.state);
+    const owner=node.dataset.owner||INDEX?.owners?.[node.dataset.territoryId]||"";
+    node.hidden=!badge&&!owner;
+    node.textContent=badge?.text||owner;
+    node.title=badge?.title||"EIC relationship owner";
+    node.className=badge?"badge territory-tag"+(badge.outside?" outside":""):owner?"badge owned":"territory-tag";
+  }
+}
+function territoryBadge(r){
+  const id=r[COL.crd],owner=r[COL.owner]||INDEX?.owners?.[id],state=r[COL.state];
+  const badge=fieldGuide?.badge(owner,state);
+  return `<span class="${badge?"badge territory-tag"+(badge.outside?" outside":""):owner?"badge owned":"territory-tag"}" data-territory-id="${esc(id)}" data-owner="${esc(owner||"")}" data-state="${esc(state||"")}" title="${esc(badge?.title||"EIC relationship owner")}" ${badge||owner?"":"hidden"}>${esc(badge?.text||owner||"")}</span>`;
+}
+function territorySetting(){
+  const slot=$("fieldTerritorySetting");
+  if(!slot||!fieldGuide?.choices.length)return;
+  slot.hidden=false;
+  slot.replaceChildren("Supporting");
+  if(fieldGuide.choices.length>1)slot.append(fieldGuide.selector());
+  else slot.append(" · "+fieldGuide.active.n);
+  const note=document.createElement("small");
+  note.className="set-sub";
+  note.textContent="Territory guidance only. Calls and emails stay under your account.";
+  slot.append(note);
+}
+async function fieldReview(items,action){
+  if(items.length<2)return items;
+  await territoryReady;
+  if(!fieldGuide)return items;
+  await loadIndex();
+  if(items.some(i=>ActAddresses.isContactKey(i.crd)&&!ActAddresses.current(i.crd)))await ActAddresses.loadListContacts(items);
+  return fieldGuide.review(items,action,fieldAssignment);
+}
+async function fieldEmailReview(recipients){
+  return Dial.territoryRecipients(recipients,await fieldReview(recipients,"email"));
+}
+async function reviewFieldQueue(items,name){
+  const eligible=items.filter(it=>it.phone&&!it.unconfirmed&&!Dial.isDnc(it.crd));
+  const keep=await fieldReview(eligible,"call");
+  if(!keep)return false;
+  if(keep===eligible)return true;
+  // Refresh stale numbers only for a new, reduced queue. Never bypass the dialer's checks.
+  const callable=[];
+  for(let i=0;i<keep.length;i+=8){
+    const chunk=await Promise.all(keep.slice(i,i+8).map(async item=>{
+      if(Dial.routeStatus(item).ok)return item;
+      const row=await resolveFieldRow(item);
+      return row && Dial.currentRoute(item,snapshotOf(row));
+    }));
+    callable.push(...chunk.filter(it=>it&&Dial.routeStatus(it).ok&&!Dial.isDnc(it.crd)));
+  }
+  if(!callable.length)throw Error("No verified phone numbers remain.");
+  if(!await Dial.confirmCallSwitch(undefined,{resumeCurrent:true}))return false;
+  Dial.cancelAuto();
+  await Dial.startTemporaryQueue(callable,name.slice(0,55)+" · "+callable.length+" selected");
+  sessCollapsed=false;
+  selectFieldSection("advisors");
+  renderDial();
+  return false;
+}
+
 function advisorBadges(r, suppressMembership = false) {
   const assetBook = bookFor(r[COL.crd]);
   const total = assetBook && ["acv","lcv","mf","midcap"].reduce((sum,key) => sum + (assetBook[key] || 0),0);
   return [
-    r[COL.owner] ? `<span class="badge owned" title="EIC relationship owner">${esc(r[COL.owner])}</span>` : "",
+    territoryBadge(r),
     assetBook ? `<span class="badge money" title="${assetBook.t === "high" ? "Inferred ACT economic link; contact identity is evaluated separately" : "EIC account book on file"}">${total > 0 ? esc(money(total)) : "EIC book"}</span>` : "",
     isRanked(r) ? `<span class="badge rank" title="Barron's or Forbes ranked">★ ${esc(rankedYear(r) || "")}</span>` : "",
     r.actContact ? '<span class="badge owned">ACT! · No CRD</span>' : "",
@@ -664,12 +742,16 @@ async function openRoster(trigger, row, neighbors = null, single = false) {
         const recipients = await AdvisorEmailData.list({items});
         if (pane !== rosterStack.at(-1)) return;
         recipients.sourceList = {name:audience(selection.rows),size:items.length,excludedIds:selection.excludedIds};
+        const reviewed=await fieldEmailReview(recipients);
+        if(!reviewed||pane!==rosterStack.at(-1))return;
         closeRoster();
-        return await EmailComposer.open(recipients);
+        return await EmailComposer.open(reviewed);
       }
       if (!Dial.state.ready || Dial.state.problem || Dial.state.saving) throw Error(Dial.state.problem || "Wait for the call queue to finish loading or saving.");
       if (selection.action === "call") {
-        const callable = items.filter(it => it.phone && !it.unconfirmed && !Dial.isDnc(it.crd) && Dial.routeStatus(it).ok);
+        const eligible=items.filter(it => it.phone && !it.unconfirmed && !Dial.isDnc(it.crd) && Dial.routeStatus(it).ok);
+        const callable=await fieldReview(eligible,"call");
+        if(!callable||pane!==rosterStack.at(-1))return;
         if (!callable.length || callable.length > Dial.MAX_QUEUE) throw Error("Choose 1 to "+Dial.MAX_QUEUE+" contacts with verified phone numbers.");
         if (!confirm("Start a temporary queue for "+callable.length+" of "+items.length+" selected advisors?")) return;
         if (!await Dial.confirmCallSwitch(undefined,{resumeCurrent:true})) return;
@@ -1099,7 +1181,7 @@ function territoryRow(r){
   if (r[COL.owner]) return "";
   const t = territoryFor(r[COL.state]);
   if (!t) return "";
-  const mine = ME && String(ME.userDetails || "").toLowerCase() === String(t.e).toLowerCase();
+  const mine = fieldGuide?.active?.c===t.c || (ME && String(ME.userDetails || "").toLowerCase() === String(t.e).toLowerCase());
   if (mine) return "";        // silent in your own patch, which is most of what you look at
   return `<p class="sheet-row"><span class="sheet-lab">Territory</span>
       ${esc(r[COL.state])} &mdash; ${esc(t.n)}</p>`;
@@ -1409,6 +1491,7 @@ window.AdvisorEmailData = {
              materialStrategies: materialStrategiesFor(crd),
              teammates: mates.map((m) => m.email), teammatesFull: mates };
   },
+  reviewTerritory:fieldEmailReview,
   list: async (savedList = { id:Dial.state.listId, name:Dial.state.listName, items:Dial.state.items }) => {
     const actContacts = await ActAddresses.loadListContacts(savedList.items);
     const currentAct = new Map(actContacts.map(contact => [contact.contactKey, contact]));
@@ -2742,11 +2825,14 @@ async function handleFieldListAction(button){
         }))} : {...saved,items};
         const recipients = await AdvisorEmailData.list(subset);
         if (recipients.sourceList) recipients.sourceList.size = saved.items.length;
-        return await EmailComposer.open(recipients);
+        const reviewed=await fieldEmailReview(recipients);
+        if(reviewed)return await EmailComposer.open(reviewed);
+        return;
       }
       if (!Dial.state.ready || Dial.state.problem) throw Error(Dial.state.problem || "Queue is loading.");
       const contacts = list.smart ? await dialableFlagged(list.smart,items) : items;
-      const callable = contacts.filter(it => it.phone && !it.unconfirmed && !Dial.isDnc(it.crd) && Dial.routeStatus(it).ok);
+      const callable = await fieldReview(contacts.filter(it => it.phone && !it.unconfirmed && !Dial.isDnc(it.crd) && Dial.routeStatus(it).ok),"call");
+      if(!callable)return;
       if (!callable.length) throw Error("No verified phone numbers in this selection.");
       if (callable.length > Dial.MAX_QUEUE) throw Error("Select at most "+Dial.MAX_QUEUE.toLocaleString()+" callable contacts. Narrow the list using filters.");
       if (!confirm(`Start a new call list for ${callable.length} of ${items.length} shown contacts with verified numbers? The original list stays unchanged.`)) return;
@@ -2762,10 +2848,14 @@ async function handleFieldListAction(button){
     if (action === "call" || action === "flag-call") {
       if (!Dial.state.ready) throw new Error("The call queue is loading. Try again in a moment.");
       if (Dial.state.problem) throw new Error(Dial.state.problem);
+      const target=action==="flag-call"?list:id===Dial.state.listId?{name:Dial.state.listName,items:Dial.state.items}:await Dial.readList(id);
+      const smartCalls=action==="flag-call"?(await dialableFlagged(kind,list.items)).filter(item=>!item.unconfirmed&&!Dial.isDnc(item.crd)):null;
+      const pending=action==="call"&&id===Dial.state.listId?target.items.filter(i=>!Dial.isDone(i.crd)):target.items;
+      if(!await reviewFieldQueue(smartCalls||pending,target.name||"List"))return;
       if (!await Dial.confirmCallSwitch(action === "call" ? id : undefined)) return;
       if (action === "flag-call" || id !== Dial.state.listId) Dial.cancelAuto();
       if (action === "flag-call") {
-        const contacts = (await dialableFlagged(kind, list.items)).filter(item => !item.unconfirmed && !Dial.isDnc(item.crd));
+        const contacts = smartCalls;
         if (!contacts.length || contacts.length > Dial.MAX_QUEUE)
           throw new Error(`This view has ${contacts.length} callable contacts. A queue needs 1 to ${Dial.MAX_QUEUE}.`);
         const saved = await Dial.saveNewList(list.name, contacts);
@@ -2781,8 +2871,9 @@ async function handleFieldListAction(button){
         const row = item.row || rowByCrd(item.crd) || await locateFlagged(item.crd, item.name);
         return row ? snapshotOf(row) : item;
       })) } : await Dial.readList(list.id);
-      const recipients = await window.AdvisorEmailData.list(saved);
-      return await EmailComposer.open(recipients);
+      const recipients = await fieldEmailReview(await window.AdvisorEmailData.list(saved));
+      if(recipients)return await EmailComposer.open(recipients);
+      return;
     } else {
       const saved = await Dial.readList(list.id);
       if (action === "rename") {
@@ -3294,6 +3385,7 @@ function renderSettings(){
   $("settingsInner").innerHTML = `
     <button id="settingsClose" aria-label="Close">&times;</button>
     <h2>Settings</h2>
+    <label class="set-row" hidden id="fieldTerritorySetting"></label>
     <p class="set-note">Saved to your account, so the desk and the phone agree.</p>
     <p class="set-actions"><button type="button" class="set-btn" data-field-work-open>Needs attention</button></p>
 
@@ -3361,6 +3453,7 @@ function renderSettings(){
 
     <p class="set-saved" id="setSaved"></p>`;
 
+  territorySetting();
   if (window.EmailComposer?.mountSignatureSettings) EmailComposer.mountSignatureSettings($("settingsInner").querySelector("[data-signature-settings]"));
 
   // Asked after the panel is painted so opening Settings never blocks on a
@@ -4456,13 +4549,20 @@ document.addEventListener("click", (e) => {
     Dial.back().then(renderDial);
     return;
   }
-  if (e.target.closest("#qStart")) { Dial.start(); renderDial(); return; }
+  if (e.target.closest("#qStart")) {
+    reviewFieldQueue(Dial.state.items.filter(i=>!Dial.state.done.has(String(i.crd))),Dial.state.listName||"List").then(ok=>{
+      if(ok){Dial.start();renderDial();}
+    }).catch(reportFieldListError);
+    return;
+  }
   if (e.target.closest("#qPause")) { Dial.cancelAuto(); Dial.pause(); renderDial(); return; }
   if (e.target.closest("#autoCancel")) { Dial.cancelAuto(); return; }
   if (e.target.closest("#qCycle")) {
     // The list is untouched; only the clock moves. Everyone becomes pending
     // again without deleting the history that says they were called last month.
-    Dial.startCycle().then(() => { Dial.start(); renderDial(); });
+    reviewFieldQueue(Dial.state.items,Dial.state.listName||"List").then(async ok=>{
+      if(ok){await Dial.startCycle();Dial.start();renderDial();}
+    }).catch(reportFieldListError);
     return;
   }
   if (e.target.closest("#fieldListActions")) {
@@ -5075,7 +5175,7 @@ document.addEventListener("keydown", (e) => {
   await loadIndex();
   // Not awaited into the critical path: the map and the call list must not wait
   // on the book, and both render correctly without it.
-  loadExtras().catch(() => {});
+  territoryReady=loadExtras().catch(() => {});
   // Same treatment for the queue badge. It is worth knowing three people
   // replied, and not worth a millisecond of "Near me".
   loadWork().catch(() => {});

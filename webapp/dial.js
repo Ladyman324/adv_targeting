@@ -1769,7 +1769,109 @@ function firmLabel(name){
     });
   }
 
+  // Outreach guidance only. The signed-in sender, list rights and eligibility never change.
+  function territoryGuide(data, user, grants=[], changed=()=>{}) {
+    const norm=s=>String(s||"").trim().toLowerCase();
+    const states=data?.states||{};
+    const reps=new Map(Object.values(states).filter(t=>t.e).map(t=>[norm(t.e),t]));
+    const email=norm(user?.userDetails);
+    const own=reps.get(email);
+    const choices=own||!email ? [] : [...new Set(grants.map(g=>reps.get(norm(g.email))).filter(Boolean))];
+    const key="field-territory:"+email;
+    let active=own || (choices.length===1?choices[0]:null);
+    if(!active)try{active=choices.find(t=>t.c===sessionStorage.getItem(key))||null;}catch{}
+    function select(code){
+      if(own||choices.length<2)return;
+      active=choices.find(t=>t.c===code)||null;
+      try{sessionStorage.setItem(key,active?.c||"");}catch{}
+      changed();
+    }
+    function assigned(owner,state){
+      if(!owner)return states[String(state||"").trim().toUpperCase()];
+      return [...reps.values()].find(t=>[t.c,t.n,t.e].some(v=>norm(v)===norm(owner)));
+    }
+    function badge(owner,state){
+      const rep=assigned(owner,state);
+      if(!rep||rep===active)return null;
+      if(!active&&owner)return null;
+      const label=active?(own?"Outside territory":"Outside "+active.c):"Territory";
+      return {text:label+" · "+rep.c,outside:!!active,
+        title:(owner?"ACT! owner":"Territory")+" · "+rep.n+(active&&!own?" · Supporting "+active.n:"")};
+    }
+    function selector(){
+      const pick=document.createElement("select");
+      pick.setAttribute("aria-label","Territory reference");
+      pick.add(new Option("Show assignments",""));
+      for(const t of choices)pick.add(new Option(t.n,t.c));
+      pick.value=active?.c||"";
+      pick.onchange=()=>select(pick.value);
+      return pick;
+    }
+    async function review(items,action,info){
+      if(items.length<2||(!active&&!choices.length))return items;
+      const rows=items.map(item=>{
+        const {owner,state}=info(item);
+        return {item,rep:assigned(owner,state),owner};
+      });
+      if(!rows.some(r=>r.rep&&r.rep!==active))return items;
+      const dialog=document.createElement("dialog");
+      dialog.className="territory-review";
+      dialog.setAttribute("aria-labelledby","territory-heading");
+      dialog.innerHTML='<form method="dialog"><header><div><small></small><h2 id="territory-heading"></h2></div><button value="cancel" aria-label="Cancel" autofocus>×</button></header><div class="territory-select"></div><p></p><ul></ul><section><button value="exclude"></button><button value="all"></button><button value="cancel">Cancel</button></section></form>';
+      const el=s=>dialog.querySelector(s),list=el("ul"),exclude=el('[value="exclude"]');
+      let keep=items;
+      function paint(){
+        const outside=rows.filter(r=>active&&r.rep&&r.rep!==active);
+        const skip=new Set(outside.map(r=>r.item));
+        keep=items.filter(i=>!skip.has(i));
+        const unknown=rows.filter(r=>!r.rep).length;
+        el("small").textContent=(action==="call"?"Call list":"Email review")+(active?" · "+active.n:"");
+        el("h2").textContent=active?outside.length+" of "+items.length+" outside territory":"Whose territory are you supporting?";
+        el("p").textContent=active?"ACT! ownership takes priority over state."+(own?"":" You’re signed in as "+email+".")+(unknown?" "+unknown+" unassigned will stay included.":""):"Select a salesperson to check this group. Your account stays the same.";
+        list.replaceChildren();
+        for(const t of new Set(outside.map(r=>r.rep))){
+          const group=document.createElement("li"),label=document.createElement("strong");
+          const members=outside.filter(r=>r.rep===t);
+          label.textContent=t.n+" · "+members.length;
+          group.append(label,document.createTextNode(members.slice(0,3).map(r=>r.item.name||r.item.recipientName||r.item.crd).join(", ")+(members.length>3?" +"+(members.length-3)+" more":"")));
+          list.append(group);
+        }
+        exclude.hidden=!outside.length||!keep.length;
+        exclude.textContent="Exclude "+outside.length+" · Keep "+keep.length;
+        el('[value="all"]').textContent="Continue with all "+items.length;
+      }
+      if(choices.length>1){
+        const pick=selector();
+        pick.addEventListener("change",paint);
+        el(".territory-select").append(pick);
+      }
+      paint();
+      document.body.append(dialog);
+      return new Promise(resolve=>{
+        dialog.onclose=()=>{
+          dialog.remove();
+          resolve(dialog.returnValue==="all"?items:dialog.returnValue==="exclude"&&keep.length?keep:null);
+        };
+        dialog.showModal();
+      });
+    }
+    return {choices,select,selector,badge,review,get active(){return active;},own};
+  }
+
+  // Preserve review metadata on the array. Prevent omitted advisors returning via saved CCs.
+  function territoryRecipients(original,kept){
+    if(!kept||kept===original)return kept;
+    const selected=new Set(kept);
+    const removed=original.filter(item=>!selected.has(item));
+    const source=original.sourceList||{name:"Selected advisors",size:original.length};
+    kept.sourceList={...source,excludedIds:[...new Set([...(source.excludedIds||[]),...removed.map(i=>String(i.contactId||i.crd))])]};
+    const summary=original.eligibilitySummary;
+    if(summary)kept.eligibilitySummary={...summary,selected:summary.selected-removed.length,included:kept.length};
+    return kept;
+  }
+
   global.Dial = {
+    territoryGuide, territoryRecipients,
     chooseRoster, rosterName, firmLabel,
     init, state, OUTCOMES, outcomeLabel, actNotice, PURPOSES, purposeLabel,
     onChange: (fn) => { listeners.push(fn); return () => {
