@@ -399,7 +399,9 @@
     const panel = host.closest(".firm-overview-body, #sheetInner, .act-dialog-body") || host;
     host.innerHTML = `<div class="ca-heading"><h3>Activity</h3><span data-ca-last${inline ? " hidden" : ""}></span></div>
       <div class="ca-actions" role="group" aria-label="Log activity">
-        ${["meeting","call","email"].map(kind=>`<button type="button" data-ca-open="${kind}" aria-label="Log ${kind}" aria-pressed="false">${inline ? "+ " : icon(kind)}${kind[0].toUpperCase()+kind.slice(1)}</button>`).join("")}
+        <button type="button" data-ca-open="meeting" aria-label="Log meeting" aria-pressed="false">${inline ? "+ " : icon("meeting")}Meeting</button>
+        <button type="button" data-ca-open="call" aria-label="Log call" aria-pressed="false">${inline ? "+ " : icon("call")}Call</button>
+        <button type="button" data-ca-open="email" aria-label="Log email" aria-pressed="false">${inline ? "+ " : icon("email")}Email</button>
         <span class="ca-action-divider" aria-hidden="true"></span>
         <span class="ca-action-divider" aria-hidden="true"></span>
       </div>
