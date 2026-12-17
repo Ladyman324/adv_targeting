@@ -1,16 +1,16 @@
 {
-  "descriptorHash": "8dd37ff7c04fad84cb4de50a7f59a79628d9d255f0c5c070b795909df8943ce8",
+  "descriptorHash": "727b03ab938212a17229eebc6b8afe3dbc01691ca8161321ce1e467e075da2d1",
   "ineligibleCount": 13836,
   "provenance": {
     "actSource": "act_contacts_2026-12-15T184910Z.json",
     "actSourceSha256": "d84fbba2aab1c4b0e155c48afc26688e0dd7cb50b3dd52034c892214bb316862",
-    "contactsSha256": "b1e92ff5d052f5d6a955e27b59c0aeb8a412c9fe0aec941736b3c7953a0921f1",
+    "contactsSha256": "2ada0e81366cc630b87325a5ada73c83f617d70f3284574de4c37520dd719aaf",
     "identityLinksSha256": "2805499be0f4fdd9072ea8ba556703188db918f8a25a64cbb24ec202b5639373",
-    "identityManifestHash": "ea3fe12872294b0a0d66d22d9d760d2ed968c7444c3981a7d8d508b4f134df83"
+    "identityManifestHash": "9d122f90c0333049350f3494d295bcd67ddda01a51120589ee6d319954fa8dbd"
   },
   "recipientCount": 112105,
-  "registryContentHash": "4bd699aa2de6d5ab840aa7e32ab28aafadda58b5be2a7683d053856449f4e2e5",
+  "registryContentHash": "fb540baa5375e98ad4cbe0f2dbf5c518fdb3c858f2019a7a469ec02147c68b1f",
   "registrySchemaVersion": 1,
   "schemaVersion": 1,
-  "shardManifestHash": "3993d8ed9dee6c956721779600b58bc09b282c56a20cf037b01da366dd9d1c75"
+  "shardManifestHash": "ba3fc53d9dcd3912a71da31d6ad2b71a28c9ac58e524c4ff885b8bbf7a351ba4"
 }
