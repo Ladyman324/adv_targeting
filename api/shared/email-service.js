@@ -196,6 +196,7 @@ async function catalog(who, opts) {
   ]);
   return { connection,
     templates: visibleTemplates(templates, !!(opts && opts.isAdmin)), documents, materialRoutes,
+    materialSeries:documents.map(materials.seriesDocument),
     materialAvailability: materials.materialAvailability(documents),
     // Addresses a rep may copy, straight from the App Setting. Sent with the
     // catalog so the Settings picker cannot offer anything the server would
@@ -536,6 +537,7 @@ async function validateBatch(who, batchId, options = {}) {
   }
   const protectedRecipients=await remaining.previous(store,who.id,batch.remainingFrom);
   const currentDocsById = new Map((await store.getDocuments(batch.attachmentIds)).map((d) => [d.id, d]));
+  const materialPolicy=currentDocsById.size ? await store.materialRoutes() : null;
   const tpl = await store.getTemplate(batch.templateId);
   const images = (tpl && tpl.images) || [];
   const knownImageIds = tpl ? new Set(images.map((i) => String(i.id).toLowerCase())) : null;
@@ -608,6 +610,10 @@ async function validateBatch(who, batchId, options = {}) {
     const available = knownImageIds && message.inlineImages
       ? new Set(message.inlineImages.filter(i=>i.kind!=="signature-photo" && knownImageIds.has(i.id)).map(i=>i.id))
       : knownImageIds;
+    if(materialPolicy) {
+      try { materials.checkMerrill(candidate,(candidate.attachments||[]).map(d=>currentDocsById.get(d.id)||d),materialPolicy); }
+      catch(e) { if(e.code!=="material_variant_unavailable")throw e; identityErrors.push({code:e.code,message:e.message}); }
+    }
     const validation = await validateMessage(candidate, duplicates, cfg, currentDocsById,
       Number(batch.commonRevision) || 0, available, identityErrors);
     return store.patchMessage(who.id, batchId, message.id, { ...identityPatch, reviewed, validation,
@@ -1068,6 +1074,7 @@ async function previewMaterials(who, input, deps = {}) {
       try {
         const resolved = materials.resolveFamilies(all, [familyId], recipient.email, policy,
           { strategies: recipient.materialStrategies });
+        materials.checkMerrill({recipientEmail:recipient.email,companyName:recipient.firm,teammateCc:recipient.teammateCc},resolved.documents,policy);
         channel = resolved.channel;
         documents.push(...resolved.documents);
       } catch (error) {
@@ -1086,7 +1093,7 @@ async function previewMaterials(who, input, deps = {}) {
   });
   // The selected audience may all route to the same older edition.
   // Keep the original batch-relative comparison for existing follow-up flows.
-  const availability = materials.materialAvailability(all.filter(doc => familyIds.includes(doc.familyId)));
+  const availability = materials.materialAvailability(all.filter(doc => familyIds.includes(doc.familyId) || familyIds.includes(materials.seriesDocument(doc).familyId)));
   const olderIds = new Set(Object.values(availability).flatMap(routes =>
     Object.values(routes).flatMap(route => route.documents.filter(d => d.older).map(d => d.id))));
   for (const row of rows) row.behindCurrent = row.documents.some(d => olderIds.has(d.id) || d.freshness === "stale");
@@ -1475,11 +1482,12 @@ async function updateMessage(who, input) {
   if (input.ubsChoice!==undefined) {
     const strategies=ubs.choice(input.ubsChoice);
     const old=message.attachments||[];
-    const families=[...new Set(old.filter(d=>d.familyId&&materials.quarterly(d.familyId,old)).map(d=>d.familyId))];
+    const families=[...new Set(old.filter(d=>d.familyId&&(materials.paired(d.familyId)||materials.quarterly(d.familyId,old))).map(d=>d.familyId))];
     if(!strategies||!message.commentaryReason||batch.parentBatchId||!families.length)
-      throw httpError(400,"Choose a valid UBS commentary version.");
+      throw httpError(400,"Choose an available strategy for these materials.");
     const policy=await store.materialRoutes();
-    if(materials.resolveChannel(message.recipientEmail,policy)!=="ubs")throw httpError(409,"The recipient platform changed. Review materials again.");
+    const channel=materials.resolveChannel(message.recipientEmail,policy);
+    if(channel==="ml"||(!families.some(materials.paired)&&channel!=="ubs"))throw httpError(409,"The recipient platform changed. Review materials again.");
     const resolved=materials.resolveFamilies(await store.listDocuments(),families,message.recipientEmail,policy,{strategies});
     patch.attachments=[...old.filter(d=>!families.includes(d.familyId)),...resolved.documents];
     patch.materialStrategies=strategies;

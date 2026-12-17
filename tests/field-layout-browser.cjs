@@ -621,9 +621,21 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const fieldHistory = detail.locator("[data-contact-activity]");
       const logCallBox=await fieldHistory.locator('[data-ca-open="call"]').boundingBox();
       const meetingBox=await fieldHistory.locator('[data-ca-open="meeting"]').boundingBox();
-      assert.equal(logCallBox.width,meetingBox.width);
+      assert.ok(Math.abs(logCallBox.width-meetingBox.width)<0.1,"equal columns within browser subpixel rounding");
       assert.equal(logCallBox.height,meetingBox.height);
       assert.ok(logCallBox.height>=44);
+      const logEmail=fieldHistory.locator('[data-ca-open="email"]');
+      assert.equal((await logEmail.boundingBox()).height,meetingBox.height);
+      await logEmail.click();
+      const logPane=page.locator(".ca-sheet[open]");
+      await logPane.locator("[data-ca-note]").fill("Discussed portfolio priorities");
+      assert.equal(await logPane.locator(".ca-save").isEnabled(),true);
+      assert.equal(await logPane.locator(".ca-save").innerText(),"Log to ACT!");
+      assert.equal(await logPane.locator("[data-ca-product]").count(),0);
+      await logPane.locator("[data-ca-note]").fill("");
+      assert.equal(await logPane.locator(".ca-save").isDisabled(),true);
+      await logPane.locator(".ca-cancel").click();
+      await logPane.waitFor({state:"hidden"});
       const tabs = fieldHistory.getByRole("group",{name:"Filter activity"});
       assert.equal(await tabs.evaluate(node => getComputedStyle(node).borderBottomWidth),"0px");
       assert.equal(await tabs.getByRole("button",{name:/^All /}).evaluate(node =>

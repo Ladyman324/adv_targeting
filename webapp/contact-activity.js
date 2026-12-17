@@ -226,7 +226,7 @@
       const captured = row.kind === "email" && String(row.source || "").startsWith("Outlook");
       let type = label;
       if (row.kind === "meeting") type = "Meeting";
-      if (row.kind === "email") type = "Email";
+      if (row.kind === "email") type = row.exchange ? "Email exchange" : "Email";
       if (row.kind === "call") {
         const result = callOutcome(label);
         type = result ? "Call · " + result : "Call";
@@ -272,7 +272,7 @@
     const inbound = row.direction === "inbound" || /^(?:e-?mail|call) received/i.test(row.label);
     const outbound = row.direction === "outbound" || /^(?:e-?mail sent|call made)/i.test(row.label)
       || (row.kind === "call" && row.source === "Map" && !inbound);
-    const kind = (inbound ? "Inbound " : outbound ? "Outbound " : "")
+    const kind = row.exchange ? "Email exchange" : (inbound ? "Inbound " : outbound ? "Outbound " : "")
       + (row.kind === "meeting" ? "Meeting" : inbound || outbound ? row.kind : row.kind === "call" ? "Call" : "Email");
     const result = row.kind === "call" ? callOutcome(row.label) : "";
     const subject = plainText(row.subject);
@@ -399,8 +399,8 @@
     const panel = host.closest(".firm-overview-body, #sheetInner, .act-dialog-body") || host;
     host.innerHTML = `<div class="ca-heading"><h3>Activity</h3><span data-ca-last${inline ? " hidden" : ""}></span></div>
       <div class="ca-actions" role="group" aria-label="Log activity">
-        <button type="button" data-ca-open="call" aria-pressed="false">${inline ? "+ Call" : icon("call")+" Log call"}</button>
-        <button type="button" data-ca-open="meeting" aria-pressed="false">${inline ? "+ Meeting" : icon("meeting")+" Log meeting"}</button>
+        ${["meeting","call","email"].map(kind=>`<button type="button" data-ca-open="${kind}" aria-label="Log ${kind}" aria-pressed="false">${inline ? "+ " : icon(kind)}${kind[0].toUpperCase()+kind.slice(1)}</button>`).join("")}
+        <span class="ca-action-divider" aria-hidden="true"></span>
         <span class="ca-action-divider" aria-hidden="true"></span>
       </div>
       <div data-ca-form></div><p class="ca-status" role="status" hidden></p>
@@ -486,13 +486,13 @@
 
     function begin(kind, dial, connected = false) {
       if (!state || state.kind !== kind || dial || connected) {
-        const shared = state?.mode === "form" && !dial ? state : null;
+        const shared = state?.mode === "form" && !dial && kind!=="email" && state.kind!=="email" ? state : null;
         state = { id: crypto.randomUUID(), kind, mode: !connected && (dial || (field && kind === "call")) ? "prompt" : "form",
           result: connected ? "connected" : "", products: shared?.products || new Set(), attendees: shared?.attendees || new Map(),
           follow:shared?.follow || "", followDay:shared?.followDay || "", materials:shared?.materials || new Set(), day:shared?.day || "", note: shared?.note || "", dialedAt: dial?.at,
           phone: dial?.phone || config.phone || "", source: dial ? "dialer_prompt" : "manual",
           omittedDefaults: shared?.omittedDefaults || new Set(), more: false };
-        if (kind === "meeting") state.phone = "";
+        if (kind !== "call") state.phone = "";
         drafts.set(crd, state);
       } else if (!field) {
         state.mode = "form";
@@ -554,7 +554,7 @@
 
     function fieldHeading(prompt) {
       const kind = state.kind;
-      const title = prompt ? "How did the call go?" : kind === "meeting" ? "Log meeting"
+      const title = kind==="email" ? "Log email exchange" : prompt ? "How did the call go?" : kind === "meeting" ? "Log meeting"
         : "Call · " + results[state.result];
       const dialTime = state.dialedAt ? "Dialed " + clockText.format(state.dialedAt) : "";
       return `<header class="ca-sheet-heading">
@@ -589,8 +589,8 @@
         if (sheet && !sheet.open && host.isConnected) sheet.showModal();
         if (saving) region.querySelectorAll("button, textarea, input").forEach(el => { el.disabled = true; });
       };
-      saveButton.textContent = saving ? "Saving…" : "Save " + state.kind;
-      saveButton.disabled = saving || (state.kind === "call" && !state.result);
+      saveButton.textContent = saving ? "Saving…" : state.kind==="email" ? "Log to ACT!" : "Save " + state.kind;
+      saveButton.disabled = saving || (state.kind==="email" && !state.note.trim()) || (state.kind === "call" && !state.result);
       cancelButton.disabled = saving;
       if (state.mode === "prompt") {
         region.innerHTML = sheet ? `<div class="ca-form ca-sheet-prompt">
@@ -606,6 +606,20 @@
         return;
       }
       const selected = [...state.attendees.values()];
+      if(state.kind==="email"){
+        region.innerHTML=`<form class="ca-form ca-exchange" id="${formId}">
+          ${sheet ? fieldHeading(false) : ""}
+          <div class="ca-log-fields"><label class="ca-inline"><span class="ca-label">Date</span>
+            <input required type="date" data-ca-day value="${state.day || localDay()}" max="${localDay()}" min="${localDay(-14)}">
+          </label></div>
+          <textarea class="ca-note" rows="3" required maxlength="4000" data-ca-note aria-label="Email exchange summary" placeholder="What did you discuss?">${escape(state.note)}</textarea>
+          <small>ACT! result &middot; E-mail Sent. This only saves a note.</small>
+        </form>`;
+        const day=region.querySelector("[data-ca-day]");
+        day.onchange=()=>{state.day=day.value;};
+        showSheet();
+        return;
+      }
       const placeholder = state.kind === "meeting" ? "Note on meeting" : "Note on call";
       region.innerHTML = `<form class="ca-form" id="${formId}">
         ${sheet ? fieldHeading(false)
@@ -987,6 +1001,7 @@
     async function save(confirmedDoNotCall = false) {
       if (saving || !state || (state.kind === "call" && !state.result)) return;
       const chosen = state;
+      if(chosen.kind==="email" && !chosen.note.trim())return;
       if (chosen.result === "wrong-number" && chosen.phone.replace(/\D/g, "").length < 5) {
         showStatus("There’s no phone number on this activity to flag.", true); return;
       }
@@ -1053,9 +1068,9 @@
           if (inline) historyExpanded = false;
           const name = chosen.omittedDefaults.has("contact") ? "" : shortName(card.name, config.usedName);
           savedPreview = { id:"activity:" + activity.id, kind:chosen.kind, at:activity.at, occurredOn:activity.occurredOn, materials:[...chosen.materials], by:selfName(),
-            label:chosen.kind === "call" ? results[chosen.result] : "Meeting", note:chosen.note,
+            exchange:chosen.kind==="email", label:chosen.kind === "call" ? results[chosen.result] : chosen.kind==="email"?"Email exchange":"Meeting", note:chosen.note,
             products:discussionProducts.filter(([code]) => chosen.products.has(code)).map(([code]) => code), attendees, contactLabel:name, source:"Map", status:activity.syncStatus };
-          const logged = chosen.kind === "call" ? "Call logged" : "Meeting logged";
+          const logged = chosen.kind==="email"?"Email exchange logged":chosen.kind === "call" ? "Call logged" : "Meeting logged";
           showStatus(activity.syncStatus === "written" ? logged : logged + " · " + syncMessage);
           const check = document.createElement("span");
           check.setAttribute("aria-hidden", "true");
@@ -1175,7 +1190,10 @@
         return;
       }
       if (saving) return;
-      if (d.caOpen) { begin(d.caOpen); return; }
+      if (d.caOpen) {
+        if (state && state.kind!==d.caOpen && [state.kind,d.caOpen].includes("email") && !canDismiss()) return;
+        begin(d.caOpen); return;
+      }
       if (!state) return;
       if ("caCancel" in d) { if(!canDismiss())return; closeForm(); showStatus(""); return; }
       if ("caChange" in d) {
@@ -1300,6 +1318,7 @@
       const target = event.target;
       if (target.matches("[data-ca-note]")) {
         state.note = target.value;
+        if(state.kind==="email")saveButton.disabled=saving || !state.note.trim();
         sizeNote(target);
       }
     });

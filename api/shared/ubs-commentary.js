@@ -42,15 +42,21 @@ async function recent(client,keys,now=new Date()){
 let books;
 async function routes(rows,families,docs,policy,mode,deps={}){
   const result=new Map();
-  if(!families.some(f=>materials.quarterly(f,docs)))return result;
-  const targets=rows.filter(r=>materials.resolveChannel(r.email,policy)==="ubs");
+  const paired=families.some(materials.paired);
+  const commentary=families.some(f=>materials.quarterly(f,docs));
+  if(!paired&&!commentary)return result;
+  const targets=rows.filter(r=>{
+    const channel=materials.resolveChannel(r.email,policy);
+    return channel==="ubs" || (paired && channel!=="ml");
+  });
+  const modeFor=r=>commentary&&materials.resolveChannel(r.email,policy)==="ubs"?mode:"auto";
   if(!targets.length)return result;
   const holdings=deps.holdings || (books??=require("./act_contacts.json").commentary_holdings);
-  if(!holdings)throw Object.assign(new Error("Refresh the advisor holdings before preparing UBS commentary."),{statusCode:409});
-  const keys=new Set(targets.filter(r=>mode!=="both"&&!choice(r.ubsOverride)&&!holdings[r.contactId]?.individual).map(r=>r.contactId).filter(Boolean));
+  if(!holdings)throw Object.assign(new Error("Refresh the advisor holdings before selecting SMA materials."),{statusCode:409});
+  const keys=new Set(targets.filter(r=>modeFor(r)!=="both"&&!choice(r.ubsOverride)&&!holdings[r.contactId]?.individual).map(r=>r.contactId).filter(Boolean));
   const hits=keys.size?await recent(await (deps.activityStore||require("./store")).contactActivityTable(),keys):new Map();
   for(const r of targets){
-    const decision=select(holdings[r.contactId],hits.get(r.contactId),r.ubsOverride,mode);
+    const decision=select(holdings[r.contactId],hits.get(r.contactId),r.ubsOverride,modeFor(r));
     result.set(r.email,decision);
     r.materialStrategies=decision.strategies;
   }

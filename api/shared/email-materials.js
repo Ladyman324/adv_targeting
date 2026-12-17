@@ -61,7 +61,7 @@ function validateRoutes(input) {
   const core = { schemaVersion: 1, rules, ...(seedVersion ? { seedVersion } : {}) };
   return { ...core, hash: hash(core) };
 }function loadSeed() { try { const p = path.resolve(__dirname, "material-domain-seed.json"), j = JSON.parse(fs.readFileSync(p, "utf8")); return validateRoutes({ seedVersion: j.seedVersion, rules: (j.rules || []).filter((r) => String(r.status || "").toLowerCase() === "active") }); } catch { return validateRoutes([]); } }
-function resolveChannel(email, policy) { const host = emailDomain(email); if (!host) throw error("A canonical recipient email is required for material routing.", "material_recipient_invalid"); const hits = validateRoutes(policy).rules.filter((r) => r.status === "active" && !r.disabled && (host === r.domain || host.endsWith(`.${r.domain}`))).sort((a, b) => b.domain.length - a.domain.length); return hits.length ? hits[0].channel : "generic"; }
+function resolveChannel(email, policy) { const host = emailDomain(email); if (!host) throw error("A canonical recipient email is required for material routing.", "material_recipient_invalid"); if (/(^|\.)(ml|merrill|bofa)\.com$/.test(host)) return "ml"; const hits = validateRoutes(policy).rules.filter((r) => r.status === "active" && !r.disabled && (host === r.domain || host.endsWith(`.${r.domain}`))).sort((a, b) => b.domain.length - a.domain.length); return hits.length ? hits[0].channel : "generic"; }
 function cleanId(v) { return String(v || "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 80); }
 function normalizeMetadata(input = {}) {
   const periodKind = String(input.periodKind || "").trim().toLowerCase();
@@ -136,20 +136,49 @@ function quarterly(familyId, docs=[]) {
   return /^(?:eic-)?(?:quarterly-)?commentary$/i.test(familyId) ||
     docs.some(d=>d.familyId===familyId && /quarterly commentary/i.test([d.category,d.familyName].join(" ")));
 }
+// Group existing PDFs for outreach without rewriting approved documents or
+// broadening a template explicitly pinned to a single strategy.
+const seriesNames = new Map([["eic-fact-sheet","EIC Fact Sheets"],["eic-presentation","EIC Presentations"]]);
+function paired(id) { return seriesNames.has(id); }
+function seriesDocument(d) {
+  // Merrill has an ACV edition. The other platform books cover both strategies.
+  if (d.familyId==="eic-update-positioning" && (d.strategy||"general")==="general")
+    return {...d,strategy:d.channel==="ml"?"acv":"combined"};
+  const match = /^eic-(acv|lcv)-(fact-sheet|presentation)$/.exec(d.familyId);
+  if (!match) return d;
+  const familyId = "eic-" + match[2];
+  return {...d, familyId, familyName:seriesNames.get(familyId), strategy:match[1]};
+}
+function merrillAllowed(doc) {
+  const d=seriesDocument(doc);
+  if(d.channel!=="ml" || /\b(lcv|large[- ]?cap|eicix|mutual fund|combined)\b/i.test([doc.familyId,d.name,d.fileName,d.familyName].join(" ")))return false;
+  if(d.familyId==="eic-the-case-for-value-vs-growth" && (d.strategy||"general")==="general")return true;
+  return d.strategy==="acv" && !["lcv","combined"].includes(doc.strategy);
+
+}
+function merrillError() {
+  return error("No eligible Merrill edition. Use approved ACV materials or Case for Value.", "material_variant_unavailable");
+}
+function checkMerrill(message, documents, policy) {
+  if(!documents.length)return;
+  const addresses=[message.recipientEmail,...(message.teammateCc||[])].filter(Boolean);
+  if((addresses.some(email=>resolveChannel(email,policy)==="ml") || /\bMerrill\b/i.test(message.companyName||""))
+      && documents.some(d=>!merrillAllowed(d)))throw merrillError();
+}
 function strategySelection(matches, target, held, familyId) {
   const available = new Set(matches.map((d) => strategy(d.strategy)));
   const hasSpecific = [...available].some((value) => value !== "general");
   const split=target==="ubs" && quarterly(familyId,matches);
-  if (!hasSpecific && !split) return [bestDocument(matches)];
+  if (!hasSpecific && !split && !paired(familyId)) return [bestDocument(matches)];
   const pick = (value) => {
     const doc = bestDocument(matches.filter((d) => strategy(d.strategy) === value));
     if (!doc) throw error(`No current approved ${target.toUpperCase()} ${value.toUpperCase()} material is available for ${familyId}.`, "material_variant_unavailable");
     return doc;
   };
-  if (split) {
+  if (split || paired(familyId)) {
     const chosen=["acv","lcv"].filter(s=>!held.size||held.has(s)).map(pick);
     if(new Set(chosen.map(d=>d.periodKey||d.asOfDate||"")).size>1)
-      throw error("UBS ACV and LCV commentaries cover different periods. Wait for matching editions or choose one.", "material_variant_unavailable");
+      throw error("ACV and LCV materials cover different periods. Wait for matching editions or choose one.", "material_variant_unavailable");
     return chosen;
   }
   if (target === "ubs") return [pick("combined")];
@@ -160,15 +189,25 @@ function strategySelection(matches, target, held, familyId) {
     if (!desired.length) desired.push("lcv");
     return desired.map(pick);
   }
-  if (target === "ml" && available.has("acv")) return [pick("acv")];
   if (available.has("general")) return [pick("general")];
   if (available.has("combined")) return [pick("combined")];
   throw error(`No general current approved ${target.toUpperCase()} material is available for ${familyId}.`, "material_variant_unavailable");
 }
 function selectForChannel(candidates, target, held, familyId) {
   let matches = candidates.filter((d) => d.channel === target);
+  if (familyId==="eic-update-positioning") {
+    const editions=matches.map(seriesDocument).filter(d=>target==="ml" ? merrillAllowed(d) : d.strategy==="combined");
+    if(!editions.length && target==="ml")throw merrillError();
+    if(!editions.length)throw error("No approved Update & Positioning edition for this platform.", "material_variant_unavailable");
+    return [bestDocument(editions)];
+  }
+  if (target === "ml") {
+    const eligible=matches.filter(merrillAllowed);
+    if(!eligible.length)throw merrillError();
+    return [seriesDocument(bestDocument(eligible))];
+  }
   let selectedTarget = target;
-  if (!matches.length && target !== "generic" && !(target==="ubs" && quarterly(familyId,candidates))) {
+  if (!matches.length && familyId!=="eic-the-case-for-value-vs-growth" && target !== "generic" && !(target==="ubs" && quarterly(familyId,candidates))) {
     matches = candidates.filter((d) => d.channel === "generic" && (d.genericFallbackChannels || []).includes(target));
     selectedTarget = "generic";
   }
@@ -181,7 +220,8 @@ function resolveFamilies(documents, familyIds, recipientEmail, policy, options =
   const target = resolveChannel(recipientEmail, policy), chosen = [];
   const held = new Set((options.strategies || []).map(strategy).filter((value) => value === "acv" || value === "lcv"));
   for (const familyId of wanted) {
-    const candidates = documents.filter((d) => d.familyId === familyId && sendableDocument(d));
+    const pool = paired(familyId) ? documents.map(seriesDocument) : documents;
+    const candidates = pool.filter((d) => d.familyId === familyId && sendableDocument(d));
     chosen.push(...selectForChannel(candidates, target, held, familyId));
   }
   return { channel: target, documents: [...new Map(chosen.map((doc) => [doc.id, doc])).values()] };
@@ -189,7 +229,7 @@ function resolveFamilies(documents, familyIds, recipientEmail, policy, options =
 
 function materialAvailability(documents, at = Date.now()) {
   const families = new Map();
-  for (const doc of documents) {
+  for (const doc of documents.flatMap(d=>{const series=seriesDocument(d);return series.familyId===d.familyId?[d]:[d,series];})) {
     if (!doc.familyId) continue;
     if (!families.has(doc.familyId)) families.set(doc.familyId, []);
     if (sendableDocument(doc, at)) families.get(doc.familyId).push(doc);
@@ -205,7 +245,7 @@ function materialAvailability(documents, at = Date.now()) {
       const docs = new Map(), unavailable = [];
       // The default Raymond James route is LCV. Account evidence can also
       // select ACV, so show both before an actual recipient's route is known.
-      const strategies = target === "rj" || (target==="ubs" && quarterly(familyId,candidates)) ? ["lcv", "acv"] : [""];
+      const strategies = (paired(familyId) && target!=="ml") || target === "rj" || (target==="ubs" && quarterly(familyId,candidates)) ? ["lcv", "acv"] : [""];
       for (const held of strategies) {
         try {
           for (const doc of selectForChannel(candidates, target, new Set(held ? [held] : []), familyId))
@@ -272,7 +312,7 @@ function templatesRequiringDocument(templates = [], documentId) {
   });
 }
 
-module.exports = { CHANNELS, AUDIENCES, STRATEGIES, channel, audience, strategy, materialAvailability,
+module.exports = { paired, seriesDocument, checkMerrill, CHANNELS, AUDIENCES, STRATEGIES, channel, audience, strategy, materialAvailability,
   domain, emailDomain, hash, validateRoutes, loadSeed, resolveChannel,
   normalizeMetadata, materialSlotKey, replacementMetadata, latestCompletedQuarter,
   freshnessOf, currentDocument, sendableDocument, quarterly, resolveFamilies, templateRequirements,

@@ -380,6 +380,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE),fs=require('fs'),path=re
  assert.equal(await page.locator("#deskfixture .ca-compact-item").count(),0);
  const sizes=await page.locator("#deskfixture [data-ca-open]").evaluateAll(buttons=>buttons.map(b=>[b.offsetWidth,b.offsetHeight]));
  assert.deepEqual(sizes[0],sizes[1]);
+ assert.deepEqual(sizes[1],sizes[2]);
+ await page.locator('#deskfixture [data-ca-open="email"]').click();
+ await page.locator('#deskfixture [data-ca-note]').fill("Sent the requested commentary");
+ assert.equal(await page.locator('#deskfixture .ca-save').isEnabled(),true);
+ await page.locator('#deskfixture [data-ca-note]').fill("");
+ await page.locator('#deskfixture .ca-cancel').click();
  await page.locator('#deskfixture [data-ca-open="call"]').click();
  await page.locator("#deskfixture textarea").first().waitFor();
  const logSizes=await page.locator("#deskfixture .ca-log-fields :is(select,input)").evaluateAll(nodes=>nodes.map(el=>{

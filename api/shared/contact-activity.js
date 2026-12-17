@@ -48,7 +48,7 @@ function occurrenceDate(body, now) {
     catch { throw error("Enter a valid activity time zone."); }
     if (day > today) throw error("Choose a date on or before today.");
     if (Date.parse(today) - Date.parse(day) > ACTIVITY_LOOKBACK_DAYS * DAY_MS)
-      throw error("Calls and meetings can only be logged for the past 14 days.");
+      throw error("Activities can only be logged for the past 14 days.");
     return { at: new Date(at).toISOString(), occurredOn: day };
   }
   const at = timestamp(body.occurredAt);
@@ -56,7 +56,7 @@ function occurrenceDate(body, now) {
   // Older clients still submit a timestamp. Apply the same calendar limit in EIC's time zone.
   if (Date.parse(isoDay(now, ACTIVITY_TIME_ZONE)) -
       Date.parse(isoDay(at, ACTIVITY_TIME_ZONE)) > ACTIVITY_LOOKBACK_DAYS * DAY_MS)
-    throw error("Calls and meetings can only be logged for the past 14 days.");
+    throw error("Activities can only be logged for the past 14 days.");
   return { at: new Date(at).toISOString() };
 }
 
@@ -65,10 +65,14 @@ function validate(who, body, now = Date.now()) {
   const key = text(body.crd);
   const kind = text(body.activityType);
   const result = text(body.result);
-  if (!UUID.test(id) || !CONTACT.test(key) || !["call", "meeting"].includes(kind))
-    throw error("Choose a contact and a call or meeting.");
+  if (!UUID.test(id) || !CONTACT.test(key) || !["call", "meeting", "email"].includes(kind))
+    throw error("Choose a contact and an activity.");
   const occurrence = occurrenceDate(body, now);
-  if (kind === "meeting" ? result !== "" : !Object.hasOwn(RESULTS, result) || result === "attempted" || result === "gatekeeper")
+  const exchange = kind==="email";
+  if(exchange && !text(body.note,4000)) throw error("Enter a summary of the email exchange.");
+  if(exchange && (body.attendees?.length || body.omitDefaultAttendees?.length || body.products?.length || body.materials?.length || body.remindAt))
+    throw error("Log an email exchange for the current contact only.");
+  if (kind !== "call" ? result !== "" : !Object.hasOwn(RESULTS, result) || result === "attempted" || result === "gatekeeper")
     throw error("Choose a valid call result.");
   if (result === "do-not-call" && body.confirmedDoNotCall !== true)
     throw error("Confirm Do not call before saving.");
@@ -82,7 +86,7 @@ function validate(who, body, now = Date.now()) {
   const omissions = body.omitDefaultAttendees ?? [];
   if (!Array.isArray(omissions) || omissions.length > 2 || omissions.some(value => value !== "contact" && value !== "self"))
     throw error("Choose valid default attendees to remove.");
-  const phone = text(body.phone, 40);
+  const phone = kind==="call" ? text(body.phone, 40) : "";
   if (result === "wrong-number" && phone.replace(/\D/g, "").length < 5)
     throw error("Choose the phone number that should be reviewed.");
   const attendees = new Map();
@@ -203,7 +207,8 @@ function legacyRow(row) {
 function cardRow(activity, contactKey) {
   return { id: "activity:" + activity.id, kind: activity.kind, at: activity.at,
     occurredOn: activity.occurredOn, by: act.activityStaffName(activity.by),
-    label: activity.kind === "meeting" ? "Meeting held" : RESULTS[activity.result],
+    ...(activity.kind==="email"?{exchange:true}:{}),
+    label: activity.kind==="email" ? "Email exchange" : activity.kind === "meeting" ? "Meeting held" : RESULTS[activity.result],
     note: activity.note, products: activity.products, materials:activity.materials || [], source: "Map", status: activity.syncStatus, syncReason: SYNC_REASONS[activity.syncReason] || "",
     attendees: activity.attendees.map(({ id, kind, name }) => ({
       id, kind, name: kind === "internal_user" ? act.activityStaffName(id, name) : name,

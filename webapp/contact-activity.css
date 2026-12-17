@@ -34,7 +34,7 @@
 }
 .ca-actions, .ca-result-grid, .ca-product-grid { display:grid; }
 .ca-actions {
-  position:relative; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; padding:4px;
+  position:relative; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:4px;
   border:1px solid var(--ca-track-border); border-radius:12px; background:var(--ca-track);
 }
 .ca-result-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
@@ -68,9 +68,11 @@
   color:var(--ca-bright); box-shadow:0 1px 2px #0006;
 }
 .ca-action-divider {
-  position:absolute; inset-inline-start:50%; top:50%; transform:translate(-50%,-50%);
+  position:absolute; inset-inline-start:33.333%; top:50%; transform:translate(-50%,-50%);
   width:1px; height:18px; pointer-events:none; background:var(--ca-divider);
 }
+.ca-action-divider + .ca-action-divider { inset-inline-start:66.667%; }
+.ca-exchange small { color:var(--ca-muted); font-size:12px; }
 .ca-actions:has(button[aria-pressed="true"]) .ca-action-divider { display:none; }
 .ca svg {
   width:16px; height:16px; flex:none; fill:none; stroke:currentColor;
@@ -455,7 +457,7 @@
 .ca-inline-activity .ca-history-tabs button{min-height:36px;font-size:13px;font-weight:500}
 .ca-inline-activity .ca-history-tabs button[aria-pressed="true"]{border-bottom-color:#50d4bc}
 .ca-inline-activity .ca-actions svg{color:var(--ca-teal)}
-.ca-inline-activity .ca-heading .ca-actions{display:grid;grid-template-columns:repeat(2,minmax(max-content,1fr)); gap:8px; background:none; border:0; padding:0; box-shadow:none}
+.ca-inline-activity .ca-heading .ca-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; background:none; border:0; padding:0; box-shadow:none}
 .ca-inline-activity .ca-heading .ca-actions button[data-ca-open]{color:var(--ca-teal); border:1px solid currentColor; border-radius:8px; padding:0 10px; font-size:13px; background:transparent}
 .ca-inline-activity .ca-action-divider{display:none}
 .ca-skeleton{height:144px; background:repeating-linear-gradient(transparent 0 12px,var(--ca-divider) 12px 26px,transparent 26px 48px); border-radius:5px}
@@ -515,7 +517,7 @@ button.ca-sync-chip { cursor:pointer; }
 
 .ca-sheet-heading h4:focus { outline:none; }
 
-.field-app .ca-inline-activity .ca-heading .ca-actions button[data-ca-open]{min-height:44px;min-width:88px}
+.field-app .ca-inline-activity .ca-heading .ca-actions button[data-ca-open]{min-height:44px;min-width:0;padding:0 5px}
 
 .ca-log-fields {display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:8px}
 .ca-log-fields .ca-inline,.ca-sheet .ca-log-fields .ca-inline {
@@ -570,3 +572,8 @@ dialog.outreach-picker{box-sizing:border-box;width:min(420px,96vw);max-height:88
 
 .queue-reminder{display:flex;gap:8px;align-items:center;margin:6px 0;color:#a4b5bf;font-size:12px}
 .queue-reminder select{min-width:0;max-width:100%;border:1px solid #324552;border-radius:7px;padding:5px;background:#17222b;color:#e2ebf0;font:inherit}
+
+.ca-inline-activity .ca-heading {flex-wrap:wrap;gap:6px}
+.ca-inline-activity .ca-heading .ca-actions {width: min(100%, 256px);flex:1 1 225px}
+.ca-inline-activity .ca-heading .ca-actions button[data-ca-open] {padding-inline:3px;white-space:nowrap}
+.ca-actions button[data-ca-open] {min-width:0; gap:4px}

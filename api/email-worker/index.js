@@ -690,6 +690,8 @@ async function draft(work, deps) {
           `${frozen.name || "An attachment"} is no longer the currently approved version.`,
           "attachment_unavailable");
     }
+    // Recheck the current approved metadata even for drafts prepared before a policy change.
+    if(currentAttachments.length) materials.checkMerrill(claimed,currentAttachments,await deps.store.materialRoutes());
     let found = claimed.graphMessageId ? await deps.graph.getMessage(token.accessToken, claimed.graphMessageId).catch((e) => {
       if (e.statusCode === 404) return null; throw e;
     }) : await deps.graph.findByAppId(token.accessToken, claimed.id);
@@ -870,6 +872,9 @@ async function send(work, deps) {
         return;
       }
       const identity = await verifyIdentity(claimed, latestBatch, deps, { force: true });
+      // A queued draft may predate the Merrill restriction.
+      if(claimed.attachments?.length)
+        materials.checkMerrill(claimed,claimed.attachments,await deps.store.materialRoutes());
       const copies = deps.core.extraRecipients(claimed,
         { copySelf: latestBatch.copySelf, copyInternal: latestBatch.copyInternal,
           copyInternalTo: latestBatch.copyInternalTo, ccColleague: latestBatch.ccColleague },

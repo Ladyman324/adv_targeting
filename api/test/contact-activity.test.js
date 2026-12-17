@@ -89,7 +89,7 @@ test("do-not-call requires explicit confirmation, and Wrong number requires an a
   assert.throws(() => validate(user,draft(call)), /Confirm/);
   assert.equal(validate(user,draft({ ...call,confirmedDoNotCall:true })).result,"do-not-call");
   assert.throws(() => validate(user,draft({ ...call,result:"wrong-number" })), /phone number/);
-  assert.throws(() => validate(user,draft({ activityType:"email" })), /call or meeting/);
+  assert.throws(() => validate(user,draft({ activityType:"email",attendees:[],products:[],note:" " })), /summary/);
 });
 
 test("Wrong number flags only the specific number and never sets do-not-call", async () => {
@@ -395,4 +395,32 @@ test("one optional follow-up in the same transaction survives a retried meeting"
   assert.equal(tasks[0].advisorKey,body.crd);
   assert.equal(tasks[0].partitionKey,user.id);
   await assert.rejects(save(user,draft({remindAt:"invalid"}),deps),/follow-up/);
+});
+
+test("manual email summary logs one verified ACT history entry without sending mail",async()=>{
+  const table=fakeTable(),deps={store:{contactActivityTable:async()=>table}};
+  const body=draft({activityType:"email",products:[],attendees:[],note:"Requested next quarter numbers"});
+  const {activity}=await save(user,body,deps);
+  await save(user,body,deps);
+  assert.equal(table.data.size,2);
+  assert.equal(activity.syncStatus,"pending");
+  assert.equal(activity.phone,"");
+  assert.throws(()=>validate(user,{...body,result:"connected"}),/result/);
+  let task,clear;
+  const request=async(method,path,payload)=>{
+    if(method==="POST"){task=payload;return {id:"task"};}
+    if(method==="PUT"){clear=payload;return {};}
+    if(path.endsWith("/history"))return [{id:"h",historyType:{id:16},recordManager:"Rep",details:task.details}];
+    throw Error(path);
+  };
+  const result=await logContactActivity(user,activity,{configured:()=>true,request,
+    activityTarget:async()=>"crm",userIdFor:async()=>({id:"r",name:"Rep"})});
+  assert.equal(result.status,"written");
+  assert.equal(task.activityTypeId,0);
+  assert.match(task.subject,/Email exchange/);
+  assert.ok(task.details.includes(body.note));
+  assert.deepEqual(clear.result,{id:16,name:"E-mail Sent"});
+  const entries=merge(body.crd,[{...activity,actHistoryIds:["h"]}],[],[{id:"h",details:task.details}],[]);
+  assert.equal(entries.length,1);
+  assert.equal(entries[0].label,"Email exchange");
 });

@@ -732,6 +732,7 @@ test("23-message campaign recovers read and throttle failures with one confirmed
     f.message.id = "campaign-" + index;
     f.message.attachments = [{ id: "pdf", version: 1, sha256: "hash", size: 493321, approved: true }];
     f.store.getDocuments = async () => f.message.attachments;
+    f.store.materialRoutes = async () => ({rules:[]});
     f.core.extraRecipients = require("../shared/email-core").extraRecipients;
     const copies = f.core.extraRecipients(f.message);
     const draftView = () => routedDraft("draft-" + index, {

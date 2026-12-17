@@ -16,6 +16,11 @@ const doc = { id: "series-june", familyId: "commentary", familyName: "Quarterly 
   channel: "generic", approved: true };
 const documents = [doc, { ...doc, id: "ms-march", channel: "mswm", name: "March commentary",
   periodKey: "2026-Q1", asOfDate: "2026-03-31" }];
+for(const kind of ["fact-sheet","presentation"])for(const s of ["acv","lcv"]){
+  const id="eic-"+s+"-"+kind;
+  documents.push({...doc,id,familyId:id,familyName:id});
+}
+const materialSeries=documents.map(require("../api/shared/email-materials").seriesDocument);
 const materialAvailability = require("../api/shared/email-materials")
   .materialAvailability(documents, Date.UTC(2026, 7, 10));
 
@@ -58,7 +63,7 @@ const materialAvailability = require("../api/shared/email-materials")
           {id:"a",batchId:"a",group:"Due",batchName:"Reminder",reasonLabel:"Follow-up due"},
           {id:"b",batchId:"b",group:"Ready",batchName:"Ready list",reasonLabel:"Two ready"}]}});
         if (op === "notification_preference") return route.fulfill({json:{ok:true}});
-        if (op === "catalog") return route.fulfill({ json: { signatureHtml:"<strong>Sample sender</strong>",templates: [template], documents, materialAvailability,
+        if (op === "catalog") return route.fulfill({ json: { signatureHtml:"<strong>Sample sender</strong>",templates: [template], documents, materialSeries, materialAvailability,
           connection: { connected: true, mailbox: "rep@example.test", profile: {} }, limits: {dailyExternalLimit:50}, policy: {directSendAvailable:true}, isAdmin: true } });
         if (op === "daily_caps") return route.fulfill({ json: {
           defaultLimit: 50, maxLimit: 300, defaultIntervalSeconds: 10, maxIntervalSeconds: 300,
@@ -177,6 +182,10 @@ const materialAvailability = require("../api/shared/email-materials")
       assert.equal(await chips.nth(2).getAttribute("data-status"), "older");
       assert.equal(await chips.nth(4).getAttribute("data-status"), "unavailable");
       assert.equal(await chips.first().evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+      for(const kind of ["fact-sheet","presentation"]){
+        assert.equal(await page.locator('.email-material-row [data-family="eic-'+kind+'"]').count(),1);
+        assert.equal(await page.locator('.email-material-row [data-family="eic-acv-'+kind+'"]').count(),0);
+      }
       const matrix=page.locator(".email-material-row").first();
       const selected=await matrix.locator("input").isChecked();
       const columns=page.locator(".paper-columns span");
@@ -286,7 +295,7 @@ const materialAvailability = require("../api/shared/email-materials")
       assert.equal(calls.some((item) => item.op === "save_list" || item.op === "create_batch"), false);
 
       // A change to attachments invalidates the selection while keeping the user's choices.
-      const material = page.locator(".email-family");
+      const material = page.locator('.email-family[value="commentary"]');
       await material.uncheck();
       assert.equal(await page.locator(".platform-count").count(),0);
       await review.waitFor({ state: "hidden" });

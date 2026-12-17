@@ -51,9 +51,8 @@ test("availability reflects current, older, partial, fallback and missing routes
   ];
   const availability = m.materialAvailability(docs, Date.UTC(2026, 10, 18)).case;
   assert.deepEqual(Object.fromEntries(Object.entries(availability).map(([key, row]) => [key, row.status])),
-    { generic: "current", ml: "current", mswm: "older", rj: "partial", ubs: "unavailable" });
-  assert.equal(availability.ml.documents[0].channel, "generic");
-  assert.equal(availability.ml.documents[0].asOfDate, "2026-09-30");
+    { generic: "current", ml: "unavailable", mswm: "older", rj: "partial", ubs: "unavailable" });
+  assert.deepEqual(availability.ml.documents, [], "Merrill never falls back to generic");
   assert.deepEqual(availability.rj.unavailable, ["acv"]);
   assert.deepEqual(availability.ubs.documents, []);
 });
@@ -85,7 +84,7 @@ test("Raymond James commentary follows holdings and defaults only no-holding RJ 
   assert.deepEqual(ids(["acv", "lcv"]), ["rj-acv", "rj-lcv"]);
 });
 
-test("Merrill commentary uses the All-Cap client version", () => {
+test("Merrill commentary uses only the All-Cap client version", () => {
   const docs = [
     { id: "ml-acv", familyId: "commentary", channel: "ml", strategy: "acv", audience: "client", freshness: "current", approved: true },
     { id: "ml-lcv", familyId: "commentary", channel: "ml", strategy: "lcv", audience: "client", freshness: "current", approved: true },

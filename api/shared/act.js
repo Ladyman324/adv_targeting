@@ -524,7 +524,8 @@ async function logContactActivity(who, entry, deps = {
   if (!deps.configured()) return { status: "off" };
   const request = deps.request;
   const meeting = entry.kind === "meeting";
-  const resultInfo = meeting ? await meetingTypes(request) : { type: 0, result: RESULTS[entry.result] };
+  const exchange = entry.kind==="email";
+  const resultInfo = exchange ? {type:0,result:{id:16,name:"E-mail Sent"}} : meeting ? await meetingTypes(request) : { type: 0, result: RESULTS[entry.result] };
   if (!resultInfo?.result) return { status: "result-unavailable" };
   const rep = await deps.userIdFor(who.name);
   if (!rep || !rep.name) return { status: "no-act-user" };
@@ -544,12 +545,12 @@ async function logContactActivity(who, entry, deps = {
   if (!linked.length) return { status: "no-contact" };
   const when = new Date(entry.at);
   const end = new Date(when.getTime() + 60000);
-  const subject = (meeting ? "Meeting" : "Call") + " — " + (primary?.name || entry.key);
+  const subject = exchange ? ("Email exchange - "+(primary?.name || entry.key)).slice(0,160) : (meeting ? "Meeting" : "Call") + " — " + (primary?.name || entry.key);
   const marker = "AdvisorMapActivity:" + entry.id;
   const details = [resultInfo.result.note, entry.note,
     entry.products.length && "Products discussed: " + entry.products.join(", "),
     entry.materials?.length && "Materials discussed: " + entry.materials.join(", "),
-    entry.attendees.length && "Attendees: " + entry.attendees.map(person => person.name).join(", "),
+    !exchange && entry.attendees.length && "Attendees: " + entry.attendees.map(person => person.name).join(", "),
     entry.phone && !meeting && "Number dialed: " + entry.phone,
     marker].filter(Boolean).join("\n");
   const times = { startTime: when.toISOString(), endTime: end.toISOString() };

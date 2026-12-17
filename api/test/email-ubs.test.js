@@ -46,3 +46,49 @@ test("History library exposes only approved published templates even to admins",
  assert.equal(ctx.res.status,200);
  assert.deepEqual(JSON.parse(ctx.res.body).templates.map(t=>t.id),["live"]);
 });
+
+test("SMA series route independently of firm, retain pinned editions, and respect missing versions",async()=>{
+  const docs=["generic","ubs","rj","mswm","ml"].flatMap(channel=>["fact-sheet","presentation"].flatMap(kind=>
+    ["acv","lcv"].map(s=>({channel,id:channel+s+kind,familyId:"eic-"+s+"-"+kind,strategy:"general",approved:true}))));
+  const rules=["ubs","rj","mswm","ml"].map(channel=>({channel,domain:channel+".example"}));
+  const deps={store:{listDocuments:async()=>docs,materialRoutes:async()=>({rules})},
+    holdings:{1:{individual:["acv"]},2:{team:["lcv"]}},activityStore:{contactActivityTable:async()=>({listEntities:()=>[]})}};
+  const recipients=["generic","ubs","rj","mswm","ml"].map((channel,i)=>({contactId:String(i+1),email:"a@"+channel+".example",ubsOverride:i>=3?"acv":undefined}));
+  const result=await require("../shared/email-service").previewMaterials({}, {materialFamilyIds:["eic-fact-sheet","eic-presentation"],recipients},deps);
+  assert.deepEqual(result.rows.map(r=>r.documents.map(d=>d.strategy)),[["acv","acv"],["lcv","lcv"],["acv","lcv","acv","lcv"],["acv","acv"],["acv","acv"]]);
+  const prior=docs.find(d=>d.id==="genericacvpresentation");
+  prior.periodKey="2026-Q2";
+  docs.find(d=>d.id==="ubsacvpresentation").periodKey="2026-Q3";
+  const older=await require("../shared/email-service").previewMaterials({}, {materialFamilyIds:["eic-presentation"],recipients:recipients.slice(0,1)},deps);
+  assert.equal(older.rows[0].behindCurrent,true);
+  assert.equal(m.resolveFamilies(docs,["eic-acv-presentation"],"a@generic.example",{rules}).documents[0].id,"genericacvpresentation");
+  assert.throws(()=>m.resolveFamilies(docs.filter(d=>d.id!=="genericlcvpresentation"),["eic-presentation"],"a@generic.example",{rules}),/LCV/);
+});
+test("Merrill accepts ACV and Case for Value, including for CCs and old batches",()=>{
+  const addresses=["a@ml.com","a@bofa.com","a@sub.merrill.com"];
+  const doc={id:"case",familyId:"eic-the-case-for-value-vs-growth",channel:"ml",strategy:"general"};
+  for(const email of addresses){
+    assert.equal(m.resolveFamilies([doc],[doc.familyId],email,{}).documents[0].id,doc.id);
+    const update={...doc,familyId:"eic-update-positioning"};
+    assert.equal(m.resolveFamilies([update],[update.familyId],email,{}).documents[0].strategy,"acv");
+    for(const bad of [{...update,strategy:"lcv"},{...doc,name:"LCV"},{...doc,channel:"generic"},{...doc,familyId:"case"},{...doc,strategy:"combined"},{...doc,familyId:"eic-lcv-fact-sheet"}]){
+      assert.throws(()=>m.checkMerrill({recipientEmail:"a@example.org",teammateCc:[email]},[bad],{}),/Merrill/);
+      assert.throws(()=>m.resolveFamilies([bad],[bad.familyId],email,{}),/Merrill/);
+    }
+  }
+});
+
+test("Case for Value is strategy-neutral but approval editions stay separate even when another platform is newer",()=>{
+  const familyId="eic-the-case-for-value-vs-growth";
+  const docs=["generic","ubs","ml","mswm","rj"].map(channel=>({
+    familyId,id:channel,channel,strategy:"general",periodKind:"month",approved:true,
+    periodKey:channel==="ml"?"2026-10":"2026-11",genericFallbackChannels:channel==="generic"?["ml","ubs","mswm","rj"]:[]
+  }));
+  const policy={rules:docs.slice(1).map(d=>({domain:d.channel+".example",channel:d.channel}))};
+  for(const doc of docs.slice(1)){
+    const resolve=(catalog,strategies)=>m.resolveFamilies(catalog,[familyId],"rep@"+doc.channel+".example",policy,{strategies});
+    for(const strategies of [["acv"],["lcv"],["acv","lcv"],[]])
+      assert.deepEqual(resolve(docs,strategies).documents.map(d=>d.id),[doc.id]);
+    assert.throws(()=>resolve(docs.filter(d=>d!==doc),[]),e=>e.code==="material_variant_unavailable");
+  }
+});

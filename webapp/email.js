@@ -1011,7 +1011,7 @@
     const panel = document.getElementById("emailMaterialReview");
     if (!panel) return;
     materialReviewSnapshot = key;
-    const names = new Map(((catalog && catalog.documents) || []).filter((doc) => doc.familyId)
+    const names = new Map([...seriesPicker(),...(catalog?.documents||[])].filter((doc) => doc.familyId)
       .map((doc) => [doc.familyId, doc.familyName || doc.name]));
     const held = (preview.rows || []).filter((row) => row.older || (row.unavailable || []).length);
     const stale = (preview.rows || []).filter((row) =>
@@ -1298,7 +1298,7 @@
       rows.append(families.querySelector(".paper-columns"),...families.querySelectorAll(".email-material-row"));
       families.append(rows);
       for(const label of families.querySelectorAll("label[data-family]")){
-        const editions=catalog.documents.filter(x=>x.familyId===label.dataset.family)
+        const editions=seriesPicker([label.dataset.family]).filter(x=>x.familyId===label.dataset.family)
           .map(x=>x.periodKey||x.asOfDate).filter(Boolean).sort((a,b)=>editionTime(a)-editionTime(b));
         if(editions.length) label.querySelector("small").textContent=editionLabel(editions.at(-1));
       }
@@ -1450,7 +1450,7 @@
       return '<label class="ubs-line"><span>'+esc(r.name||r.email)+' · '+(choice==="both"?"Both":choice.toUpperCase())+
         '<small>'+esc(r.unavailable?.[0]?.reason||r.commentary.reason)+'</small></span><select data-ubs="'+esc(r.email)+'">'+commentaryOptions(value,true)+'</select></label>';
     });
-    group.innerHTML='<summary>UBS commentary · ACV only '+counts.acv+' · LCV only '+counts.lcv+' · Both '+counts.both+
+    group.innerHTML='<summary>Strategy selection · ACV only '+counts.acv+' · LCV only '+counts.lcv+' · Both '+counts.both+
       ' · Waiting '+counts.waiting+'</summary><div>'+lines.join("")+'</div>';
     group.onchange=e=>{
       e.stopPropagation();
@@ -1479,7 +1479,7 @@
     const { held, ready } = preparationSelection(review, newerOnly);
     const older = (review.preview?.rows || []).filter((row) => !row.unavailable.length
       && olderEdition(row));
-    const materialNames = new Map((catalog?.documents || []).filter((doc) => doc.familyId)
+    const materialNames = new Map([...seriesPicker(),...(catalog?.documents||[])].filter((doc) => doc.familyId)
       .map((doc) => [doc.familyId, doc.familyName || doc.name]));
     const domains = new Map();
     for (const row of ready) {
@@ -1767,9 +1767,9 @@
   function renderAttachmentReadiness() {
     const host = document.getElementById("emailTemplateReadiness");
     const { templateId, materialFamilyIds, attachmentIds } = preparationInputs();
-    const docs = catalog.documents || [];
     const chosen = (catalog.templates || []).find((template) => template.id === templateId);
-    const suggestions = templateRequirements(chosen, docs);
+    const suggestions = templateRequirements(chosen, catalog.documents);
+    const docs = seriesPicker([...materialFamilyIds,...suggestions.familyIds]);
     const families = new Map(docs.filter((doc) => doc.familyId)
       .map((doc) => [doc.familyId, doc.familyName || doc.name]));
     const missing = suggestions.familyIds.filter((id) => !families.has(id));
@@ -1810,7 +1810,7 @@
 
   function setupView(){
     preparationReview = null;
-    const templates = catalog.templates || [], docs = catalog.documents || [];
+    const templates = catalog.templates || [], docs = seriesPicker(templates.flatMap(t=>templateRequirements(t,catalog.documents).familyIds));
     const legacyDocs = docs.filter((d) => !d.familyId && materialSendable(d));
 
     const familyMap = new Map();
@@ -1893,6 +1893,11 @@
       for (const label of document.querySelectorAll(".email-families label[data-family]")) {
         const box = label.querySelector("input");
         const isSuggested = suggestedFamilies.has(label.dataset.family);
+        const id=label.dataset.family;
+        const pinned=/^eic-(acv|lcv)-(fact-sheet|presentation)$/.test(id);
+        const hasPinned=/^eic-(fact-sheet|presentation)$/.test(id) && ["acv","lcv"].some(s=>suggestedFamilies.has(id.replace(/^eic-/,"eic-"+s+"-")));
+        const row=label.closest(".email-material-row");
+        if(row)row.style.display=(pinned&&!isSuggested)||hasPinned?"none":"";
         box.disabled = label.dataset.current !== "1";
         box.checked = isSuggested && !box.disabled;
         label.classList.toggle("recommended", isSuggested);
@@ -2270,6 +2275,12 @@ function suggestMaterial(file) {
         .replace(/\s+/g, " ").trim();
     }
     if (category === "Quarterly Commentary") familyName = "EIC Quarterly Commentary";
+    if (["Fact Sheet","Presentation"].includes(category) && !/\b(EICIX|fund|ETF|MCV)\b/i.test(raw)) {
+      const acv=/\b(ACV|All[- ]Cap)\b/i.test(raw), lcv=/\b(LCV|Large[- ]Cap)\b/i.test(raw);
+      if (acv!==lcv) familyName="EIC "+(acv?"ACV":"LCV")+" "+category;
+    }
+
+    if(category==="Update & Positioning" && !/\\b(LCV|Large[- ]Cap)\\b/i.test(raw))strategy="acv";
     const familyId = category === "Quarterly Commentary" ? "eic-commentary" : (familyName || displayName).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     const logicalId = (displayName + "-" + channel + "-" + strategy + "-" + (periodKey || asOfDate || "current"))
       .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
@@ -2614,6 +2625,13 @@ function routesHtml() {
     clearTimeout(lintTimer);
     editing=null;
     return true;
+  }
+  // Group the approved strategy editions without changing library or pinned template IDs.
+  function seriesPicker(keep=[]) {
+    const docs=catalog?.documents||[];
+    if(!catalog?.materialSeries)return docs;
+    const ids=new Set(keep);
+    return [...catalog.materialSeries,...docs.filter(d=>ids.has(d.familyId)&&/^eic-(acv|lcv)-(fact-sheet|presentation)$/.test(d.familyId))];
   }
   function templateRequirements(template, docs) {
     const t = template || {}, byId = new Map((docs || []).map((d) => [String(d.id), d]));
@@ -3114,7 +3132,7 @@ function routesHtml() {
     const req = new Set(requirements.documentIds);
     const reqFamilies = new Set(requirements.familyIds);
     const familyMap = new Map();
-    docs.filter((d) => d.familyId).forEach((d) => {
+    seriesPicker(reqFamilies).filter((d) => d.familyId).forEach((d) => {
       const family = familyMap.get(d.familyId) || {
         id: d.familyId, name: d.familyName || d.name, category: d.category, channels: new Set(),
       };
@@ -4591,7 +4609,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       const section=document.createElement("label");
       section.className="ubs-line";
       const current=m.materialStrategies?.length===1?m.materialStrategies[0]:"both";
-      section.innerHTML='<span>UBS commentary<small>'+esc(m.commentaryReason)+'</small></span><select '+(locked?"disabled":"")+'>'+commentaryOptions(current)+'</select>';
+      section.innerHTML='<span>Strategy selection<small>'+esc(m.commentaryReason)+'</small></span><select '+(locked?"disabled":"")+'>'+commentaryOptions(current)+'</select>';
       bar.title=m.commentaryReason;
       bar.append(section);
       section.onchange=async e=>{
@@ -4825,7 +4843,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
 
   function followUpView(){
     const f = followUp, existingChild = followUpChild, rows = f.originalMessages || [];
-    const currentDocs = ((catalog && catalog.documents) || []).filter(materialSendable);
+    const currentDocs = seriesPicker().filter(materialSendable);
     const families = [...new Map(currentDocs.filter((doc) => doc.familyId)
       .map((doc) => [doc.familyId, doc.familyName || doc.name])).entries()]
       .sort((a, b) => a[1].localeCompare(b[1]));
