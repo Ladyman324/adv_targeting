@@ -78,10 +78,11 @@ async function edit(key,create=null,after=null){
     <section id="dqMatch"></section><form>
     <h3>Contact details</h3><div class="dq-grid">${fields.map(k=>input(k,f[k],create&&k==="emailAddress")).join("")}</div>
     <h3>Business address</h3><div class="dq-grid">${addressKeys.map(k=>input(k,f.businessAddress?.[k])).join("")}</div>
-    <h3>Relationship</h3><div class="dq-grid"><label>Program Type<select name="user5"><option value="">Choose program</option>
+    <h3>Relationship</h3><div class="dq-grid dq-relationship"><label>Program Type<select name="user5"><option value="">Choose program</option>
     ${program&&!programs.some(([v])=>v===program)?'<option selected>'+esc(program)+'</option>':""}
     ${programs.map(([code,name])=>`<option value="${esc(code)}" ${program===code?"selected":""}>${esc(code)} · ${esc(name)}</option>`).join("")}</select></label>
-    <details><summary>Interest</summary>${interests.map(([code,name])=>`<label><input type="checkbox" name="interest" value="${esc(code)}" ${chosen.includes(code)?"checked":""}>${esc(name)}</label>`).join("")}</details>
+    <div class="dq-interest"><span id="dq-interest-label">Interest</span><button type="button" aria-expanded="false" aria-controls="dq-interest-list" aria-labelledby="dq-interest-label dq-interest-value"><span id="dq-interest-value"></span></button></div>
+    <div hidden class="dq-full dq-options" id="dq-interest-list" role="group" aria-labelledby="dq-interest-label">${interests.map(([code,name])=>`<label><input type="checkbox" name="interest" value="${esc(code)}" ${chosen.includes(code)?"checked":""}>${esc(name)}</label>`).join("")||"<small>No interest choices available.</small>"}</div>
     <label class="dq-full">Comments<textarea name="comments" maxlength="100" rows="2">${esc(f.comments)}</textarea><small></small></label></div>
     ${create?`<p>Mail Code · ${esc(f.email__y_n==="2"?"Email only":f.email__y_n)}</p>`:""}
     </form>`;
@@ -98,9 +99,22 @@ async function edit(key,create=null,after=null){
     control("businessPhone").value=direct;
     control("businessPhone").parentNode.firstChild.textContent="Direct phone";
   }
+  const toggle=form.querySelector(".dq-interest button"),options=form.querySelector(".dq-options");
+  toggle.onclick=()=>{
+    options.hidden=!options.hidden;
+    toggle.setAttribute("aria-expanded",String(!options.hidden));
+  };
+  options.onkeydown=e=>{
+    if(e.key==="Escape"){e.preventDefault();e.stopPropagation();toggle.click();toggle.focus();}
+  };
   const hint=()=>{control("comments").nextElementSibling.textContent=control("comments").value.length+" / 100";
     const interest=new FormData(form).getAll("interest");
-    form.querySelector("summary").textContent="Interest · "+(interests.filter(([k])=>interest.includes(k)).map(([,v])=>v).join(", ")||"Choose");};
+    const names=interests.filter(([k])=>interest.includes(k)).map(([,v])=>v);
+    toggle.firstElementChild.textContent=names.length>1?names.length+" selected":names[0]||"Choose";
+    toggle.title=names.join(", ");
+    toggle.classList.toggle("dq-unfilled",!!create&&!names.length&&!!interests.length);
+    control("user5").classList.toggle("dq-unfilled",!!create&&!control("user5").value&&!!programs.length);
+  };
   form.oninput=hint;hint();
   let link="",dirty=false;
   form.addEventListener("input",()=>dirty=true);

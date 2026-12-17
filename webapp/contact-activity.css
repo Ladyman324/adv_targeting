@@ -537,6 +537,13 @@ button.ca-sync-chip { cursor:pointer; }
 @media(pointer:coarse), (max-width:760px){
   .ca-form .ca-log-fields :is(select,input[type=date]) {height:44px;min-height:44px;font-size:16px}
   .ca-form .ca-materials button {min-height:44px;font-size:13px}
+  .ca-form .ca-log-fields input[type=date] {
+    display:flex;align-items:center;padding-block:0;line-height:normal
+  }
+  .ca-form .ca-log-fields input[type=date]::-webkit-date-and-time-value {
+    display:flex;align-items:center;height:100%;padding:0;margin:0
+  }
+  .ca-form .ca-log-fields input[type=date]::-webkit-datetime-edit {padding-block:0}
 }
 
 /* Shared team and building selection */

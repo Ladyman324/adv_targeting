@@ -26,8 +26,24 @@
 .dq label>*{margin-top:4px}
 .dq input[type=checkbox]{accent-color:var(--accent,#50d4bc)}
 .dq-grid,.dq-compare,.dq-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
-.dq-grid details{padding-top:20px}
-.dq-grid details label{padding:4px}
+.dq-interest{min-width:0;font-size:12px;color:var(--dq-dim)}
+.dq .dq-relationship :is(select,.dq-interest button){
+  height:38px;width:100%;margin-top:4px;padding:0 10px;font:400 13px system-ui;
+  color:var(--dq-text);text-align:left;text-overflow:ellipsis
+}
+.dq .dq-interest button{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.dq-interest button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dq-interest button::after{content:"";width:6px;height:6px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+.dq-interest button[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
+.dq .dq-relationship :is(select,button).dq-unfilled{border-color:color-mix(in srgb,var(--accent,#50d4bc) 48%,var(--dq-rule))}
+.dq-options:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:4px;padding:6px;border-radius:10px;border:1px solid var(--dq-rule)}
+.dq .dq-options label{display:flex;align-items:center;gap:8px;min-height:36px;padding:6px 8px;border-radius:6px;cursor:pointer;color:var(--dq-text);font-size:13px;overflow-wrap:anywhere}
+.dq-options label:has(:checked),.dq-options label:hover{background:var(--dq-tint)}
+.dq .dq-options input{margin:0;flex:none;width:16px;height:16px}
+@media(max-width:680px){
+ .dq .dq-relationship :is(select,.dq-interest button){height:44px;font-size:16px}
+ .dq .dq-options label{min-height:44px}
+}
 .dq-full{grid-column:1/-1}
 .dq-compare>*{overflow-wrap:anywhere;text-align:left}
 .dq-compare div{padding:6px}

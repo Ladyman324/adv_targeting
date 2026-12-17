@@ -3897,15 +3897,16 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       defaults.innerHTML='<button type="button">Remember these Ccs</button><button type="button">Clear default</button><small role="status"></small>';
       tools.after(defaults);
       for (const btn of defaults.querySelectorAll("button")) btn.onclick=async()=>{
-        if (busy || saving) return;
-        const teammates=btn===defaults.firstElementChild?[...selected]:[];
         const status=defaults.querySelector("small");
+        if (busy || saving) {status.textContent="Still saving this email. Try again in a moment.";return;}
+        const teammates=btn===defaults.firstElementChild?[...selected]:[];
         if (!teammates.length && btn===defaults.firstElementChild) {status.textContent="Choose teammates first.";return;}
         if (!confirm(teammates.length?"Copy these teammates on your future new batches to "+m.recipientName+" when eligible? Their separate messages will be removed.":"Clear your default copies for this advisor? This batch stays unchanged.")) return;
+        status.textContent="Saving preference…";
         for (const el of defaults.querySelectorAll("button")) el.disabled=true;
         try {
           const result=await api("update_message_cc",{batchId:b.id,messageId:m.id,teammates,saveDefault:true});
-          status.textContent=result.saved?"Saved for future new batches.":"Default cleared.";
+          status.textContent=result.saved?"Saved for future eligible batches. No send needed.":"Default cleared.";
         } catch(err){status.textContent=err.message;}
         finally{for (const el of defaults.querySelectorAll("button")) el.disabled=false;}
       };
@@ -3914,6 +3915,13 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     let busy=false;
     const paint=()=>{
       paintCopies();
+      const prefs=picker.querySelector(".mate-defaults");
+      if(prefs){
+        for(const el of prefs.querySelectorAll("button"))el.disabled=busy;
+        const status=prefs.querySelector("small");
+        if(busy)status.textContent="Saving this batch’s Ccs…";
+        else if(status.textContent.startsWith("Saving this batch"))status.textContent="";
+      }
       button.textContent=picker.open?"Done":selected.size?"Edit teammates":"+ Add teammate";
       button.setAttribute("aria-expanded",String(picker.open));
       const query=filter.value.trim().toLowerCase();

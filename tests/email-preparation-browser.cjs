@@ -28,7 +28,7 @@ const materialAvailability = require("../api/shared/email-materials")
       const calls = [], errors = [], dialogs = [];
       let missing = 4, failSave = false, batch;
       page.on("pageerror", (error) => errors.push(error.message));
-      page.on("dialog", async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+      page.on("dialog", async (dialog) => { if(dialog.message().startsWith("Copy these teammates on your future"))return dialog.accept(); dialogs.push(dialog.message()); await dialog.dismiss(); });
       await page.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         assert.equal(url.origin, origin);
@@ -90,12 +90,14 @@ const materialAvailability = require("../api/shared/email-materials")
             commonBodyText: "Hello", heldCount:input.held?.length, attachmentIds: [], attachmentSummary:[], commonRevision: 1 }, messages, approvedText: template };
           if(messages[4])messages[4].teammatesAvailable=[{name:"Batch Mate",email:messages[1].recipientEmail},
             ...Array.from({length:20},(_,i)=>({name:"Person "+i,email:"mate"+i+"@example.test"}))];
+          messages[0].contactId="12345";
           messages[0].commentaryReason="Individual holdings";
           messages[0].materialStrategies=["acv"];
           messages[0].teammatesAvailable=[{name:"Dana Adams",email:"dana@example.test"},{name:"Lee Patel",email:"lee@example.test"}];
           return route.fulfill({json:batch});
         }
         if(op==="update_message_cc"){
+          if(input.saveDefault)return route.fulfill({json:{saved:input.teammates.length}});
           const m=batch.messages.find(m=>m.id===input.messageId);
           await new Promise(resolve=>setTimeout(resolve,125));
           m.cc=m.teammateCc=input.teammates;
@@ -336,6 +338,11 @@ const materialAvailability = require("../api/shared/email-materials")
       await page.getByRole("button",{name:"Remove Lee Patel from Cc"}).click();
       await settled();
       assert.deepEqual(batch.messages[0].teammateCc,["dana@example.test"]);
+      await page.locator(".paper-team").click();
+      await page.getByRole("button",{name:"Remember these Ccs"}).click();
+      await page.getByText("Saved for future eligible batches. No send needed.").waitFor();
+      assert.deepEqual(calls.find(c=>c.input?.saveDefault)?.input.teammates,["dana@example.test"]);
+      await page.locator(".paper-team").click();
       await page.locator('.email-jump [data-index="4"]').click();
       await page.locator(".paper-team").click();
       const options=page.locator(".email-mates-list");

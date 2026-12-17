@@ -1708,6 +1708,8 @@ button.batch-discard:focus-visible{outline:2px solid currentColor;outline-offset
   .template-library .email-small,.admin-tools select{min-height:40px}
 }
 
+.mate-defaults button:disabled{opacity:.55;cursor:wait}
+.mate-defaults [role=status]:not(:empty){flex-basis:100%;font-size:12px;line-height:1.4}
 .mate-defaults{display:flex;gap:8px;flex-wrap:wrap;padding:6px 10px}.mate-defaults button{color:#5fd3c0;font:500 12px system-ui;border:0;background:none;cursor:pointer}
 
 .bounce-review{max-width:900px;margin:auto;padding:16px;color:#d8e3eb}

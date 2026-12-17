@@ -231,6 +231,23 @@ test("only applied copies replace separate messages, and clearing Cc does not re
   assert.deepEqual((await update([])).messages.map(m => m.id), ["a","c"]);
 });
 
+test("remembering teammate copies in an unsent draft applies to a fresh batch",async t=>{
+  const db=require("../shared/email-store"),registry=require("../shared/recipient-registry");
+  const mate={crd:"222",email:"mate@example.test"},who={id:"rep"};
+  const message={id:"a",state:"editing",contactId:"111",recipientEmail:"advisor@example.test",teammateCc:[mate.email]};
+  const prefs=[];
+  t.mock.method(db,"getBatch",async()=>({id:"batch",status:"editing"}));
+  t.mock.method(db,"getMessage",async()=>message);
+  t.mock.method(registry,"verifyTeammates",async()=>[mate]);
+  t.mock.method(require("../shared/email-suppress"),"blockedAmong",async()=>new Map());
+  t.mock.method(db,"table",async()=>({upsertEntity:async row=>prefs.push(row),listEntities:()=>prefs}));
+  const saved=await service.updateMessageCc(who,{batchId:"batch",messageId:"a",teammates:[mate.email],saveDefault:true});
+  assert.equal(saved.saved,1);
+  assert.equal(prefs[0].partitionKey,"copy-rep");
+  const next=await service.rememberedCopies(who,[{contactId:"111",email:message.recipientEmail,teammatesFull:[mate]}],[],false);
+  assert.deepEqual(next.teamCc.get("111"),[mate.email]);
+});
+
 test("saved copies bind sender, primary, teammate id and address across list orderings",async t=>{
   const db=require("../shared/email-store"),suppress=require("../shared/email-suppress");
   const mate={crd:"222",email:"mate@example.test"};

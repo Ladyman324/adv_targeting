@@ -519,6 +519,8 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
         return [box.x,box.width,box.height,getComputedStyle(el).fontSize];
       }));
       assert.equal(sizesLog.length,4);
+      assert.deepEqual(await logSheet.locator(".ca-log-fields input[type=date]").evaluateAll(nodes=>
+        nodes.map(n=>getComputedStyle(n).alignItems)),["center","center"]);
       assert(sizesLog.every(([x,w,h,f])=>x===sizesLog[0][0] && w===sizesLog[0][1] && h===44 && f==="16px"),JSON.stringify(sizesLog));
       assert(await logSheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       await logSheet.locator("[data-remove-material]").tap();

@@ -55,7 +55,7 @@ for(const width of [1440,390,320]){
  await page.locator('[data-use="businessPhone"]').click();
  await page.locator('[data-use="businessAddress"]').click();
  await page.locator("[data-link]").check();
- await page.locator("form details summary").click();
+ await page.locator(".dq-interest button").click();
  await page.getByLabel("Large Cap").check();
  page.once("dialog",d=>d.accept());
  await page.getByText("Save to ACT!",{exact:true}).click();
@@ -67,6 +67,16 @@ for(const width of [1440,390,320]){
  await page.keyboard.press("Escape");
  await page.evaluate(()=>ActQuality.edit("12345",{firstName:"James",lastName:"Test",fullName:"James Test",salutation:"Jay",company:"Raymond James",customFields:{email__y_n:"2"}}));
  assert.equal(await page.locator('[name="user5"]').inputValue(),"RJ");
+ const program=page.locator('[name="user5"]'),interest=page.locator(".dq-interest button");
+ const p=await program.boundingBox(),i=await interest.boundingBox();
+ assert.equal(p.y,i.y);assert.equal(p.height,i.height);
+ assert.equal(await program.evaluate(el=>el.classList.contains("dq-unfilled")),false);
+ assert.equal(await interest.evaluate(el=>el.classList.contains("dq-unfilled")),true);
+ await interest.click();
+ await page.getByLabel("Large Cap").check();
+ await page.getByLabel("All Cap").check();
+ assert.equal(await interest.textContent(),"2 selected");
+ assert.equal(await interest.evaluate(el=>el.classList.contains("dq-unfilled")),false);
  await fit();
  assert.deepEqual(errors,[]);
  console.log("PASS",width);
