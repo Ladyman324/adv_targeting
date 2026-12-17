@@ -1,6 +1,9 @@
 "use strict";
 const crypto=require("node:crypto"), zlib=require("node:zlib");
 const addresses=require("./act-address-review"), core=require("./email-core");
+const phoneDigits=value=>String(value||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+const samePhone=(a,b)=>/^\d{10}$/.test(phoneDigits(a))&&phoneDigits(a)===phoneDigits(b);
+const phoneField=k=>["businessPhone","mobilePhone","2nd_phone"].includes(k);
 const norm=x=>String(x||"").trim().toLowerCase();
 const words=x=>norm(x).replace(/[^a-z0-9]+/g," ").trim();
 const hash=x=>crypto.createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -302,7 +305,7 @@ function service(lookup,act,journal){
           attempted=true;
           await act.qualityRequest(key,"PUT","api/contacts/"+encodeURIComponent(id),next);
           const saved=await read(key,id),fields=readFields(saved);
-          if(keys.some(k=>hash(fields[k])!==hash(after[k])) || String(saved.customFields?.crd||"")!==(link||crd))
+          if(keys.some(k=>hash(fields[k])!==hash(after[k])&&!(phoneField(k)&&samePhone(fields[k],after[k]))) || String(saved.customFields?.crd||"")!==(link||crd))
             fail("ACT! did not confirm every field. Reopen the contact to check.");
           await journal.finish(audit,"verified");
           const changes=Object.fromEntries(keys.map(k=>[k,fields[k]]));
@@ -310,7 +313,7 @@ function service(lookup,act,journal){
           const visible=Object.fromEntries(Object.entries(changes).filter(([k])=>!custom.includes(k)));
           if("businessPhone" in visible){
             const d=lookup.quality_candidates && getIndex()[link||crd]?.[4];
-            visible.direct=!!(d?.direct && d.businessPhone===visible.businessPhone);
+            visible.direct=!!(d?.direct && samePhone(d.businessPhone,visible.businessPhone));
           }
           if(Object.keys(visible).length) {
             const db=await journal.table();

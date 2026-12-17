@@ -111,3 +111,18 @@ test("broker conflicts restrict review to admins and reopen for a revised alloca
  book.discrepancies[0].copies[1].amounts=[900,399,501];
  assert.notEqual(q.discrepancies(book)[0].key,r.key);
 });
+
+test("phone verification accepts ACT! formatting while rejecting changed digits",async()=>{
+ for(const same of [true,false]){
+   const {api,act}=fixture(), original=act.qualityRequest;
+   act.qualityRequest=async(...args)=>{
+     const r=await original(...args);
+     if(r.businessPhone==="2125550199")r.businessPhone=same?"+1 (212) 555-0199":"212-555-0198";
+     return r;
+   };
+   const d=await api(who,{quality:"detail",key});
+   const save=api(who,{quality:"save",key,revision:d.revision,confirmed:true,fields:{businessPhone:"2125550199"}});
+   if(same)await save;
+   else await assert.rejects(save,/did not confirm/);
+ }
+});

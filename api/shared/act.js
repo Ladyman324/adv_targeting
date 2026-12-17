@@ -1150,11 +1150,38 @@ async function findContactDuplicates(crd, draft) {
   const email = literal(draft.emailAddress);
   const addresses = ["EmailAddress", "AltEmailAddress", "PersonalEmailAddress"].map(field => field + " eq " + email);
   const names = "(FirstName eq " + literal(draft.firstName) + " and LastName eq " + literal(draft.lastName) + ")";
-  const query = new URLSearchParams({ $top: "1", $filter: [...addresses, names].join(" or ") });
+  // One mismatched namesake must not hide a later match on any identifier.
+  if (!/^[1-9]\d{2,11}$/.test(String(crd))) throw new Error("Invalid contact CRD.");
+  const query = new URLSearchParams({ $top: "25", $filter: [...addresses, "customFields/crd eq " + crd, names].join(" or ") });
   const result = await call("GET", "api/contacts?" + query.toString(), undefined, 0, 20000);
   const rows = Array.isArray(result) ? result : result?.value;
   if (!Array.isArray(rows)) throw new Error("ACT! returned no usable duplicate check.");
-  return rows.length > 0;
+  if (rows.length >= 25 || result?.["@odata.nextLink"] || result?.["odata.nextLink"]) return true;
+  return rows.some(row => {
+    if (!row?.id || row.isPrivate || row.isUser) return true;
+    const emails = [row.emailAddress, row.altEmailAddress, row.personalEmailAddress].map(addressKey);
+    if (emails.includes(addressKey(draft.emailAddress))) return true;
+    const other = String(row.customFields?.crd ?? "").trim();
+    if (Number(other) === Number(crd)) return true;
+    // Only dismiss a positively identified name-only hit. Unknown response shapes need review.
+    if (addressKey(row.firstName) !== addressKey(draft.firstName) ||
+        addressKey(row.lastName) !== addressKey(draft.lastName) ||
+        !require("./email-core").validEmail(emails[0])) return true;
+    if (/^[1-9]\d{2,11}$/.test(other)) return false;
+    if (other && other !== "0") return true;
+
+    // Missing CRD: require independent differences in firm, state and phone.
+    const firm = value => addressKey(value).replace(/[^a-z0-9]/g, "");
+    const a = firm(draft.company), b = firm(row.company);
+    const state = value => addressKey(value?.businessAddress?.state);
+    const phone = value => String(value || "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+    const numbers = value => [value.businessPhone, value.mobilePhone, value.customFields?.["2nd_phone"]]
+      .map(phone).filter(n => /^\d{10}$/.test(n));
+    const existing = numbers(row), incoming = numbers(draft);
+    return !(a && b && !a.includes(b) && !b.includes(a) &&
+      /^[a-z]{2}$/.test(state(row)) && /^[a-z]{2}$/.test(state(draft)) && state(row) !== state(draft) &&
+      existing.length && incoming.length && !existing.some(n => incoming.includes(n)));
+  });
 }
 
 // Set only established boolean fields. Never use an email-only activity match.

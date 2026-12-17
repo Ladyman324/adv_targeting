@@ -22,6 +22,7 @@ for(const width of [1440,390,320]){
    if(b.quality==="accounts")return route.fulfill({json:{rows:[{key:"x",code:"Demo",spread:120,copies:[{name:"Advisor",amounts:[120,120,0]},{name:"Other",amounts:[0,0,0]}]}]}});
    if(b.quality==="reviewAccount")return route.fulfill({json:{reviewed:b.reviewed,by:"Tester",at:new Date().toISOString()}});
    if(b.quality==="report")return route.fulfill({json:{totals:[10000,9000,8000],owners:["MK"],firms:["ABC"],count:1,source:"December",rows:[{key:"test",name:item.name,firm:"ABC",owner:"MK",reason:"No CRD",review:{status:"Open"},value:10000,linked:0,gap:10000}]}});
+   if(b.quality==="detail"&&b.key==="67890")return route.fulfill({json:{admin:true,options,name:item.name,crd:b.key,fields:{businessPhone:"+1 (617) 555-0101"},match:item}});
    if(b.quality==="detail")return route.fulfill({json:{admin:true,options,name:item.name,fields:{firstName:"Example",lastName:"Advisor",businessPhone:"6175550123"},matches:{total:1,items:[item]}}});
    if(b.quality==="options")return route.fulfill({json:options});
    if(b.quality==="save"||b.action==="add_contact"){writes.push(b);return route.fulfill({json:{verified:true,fields:b.fields}});}
@@ -30,6 +31,10 @@ for(const width of [1440,390,320]){
  await page.goto("https://test.invalid/");
  for(const file of [width>600?"style":"field","act-quality"])await page.addStyleTag({content:fs.readFileSync("webapp/"+file+".css","utf8")});
  await page.addScriptTag({path:"webapp/act-quality.js"});
+ await page.evaluate(()=>ActQuality.edit("67890"));
+ await page.getByText("Compare with firm roster").waitFor();
+ assert.equal(await page.locator('[data-use="businessPhone"]').count(),0);
+ await page.keyboard.press("Escape");
  await page.evaluate(()=>ActQuality.dashboard());
  const fit=async()=>assert.ok(await page.locator(".dq main").last().evaluate(m=>m.scrollWidth<=m.clientWidth+1),"overflow "+width);
  await page.getByText("Flagged contacts",{exact:true}).click();

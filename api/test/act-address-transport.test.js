@@ -83,7 +83,8 @@ test("creation checks existing addresses and names, then verifies the created co
       assert.match(clause, /EmailAddress eq 'a\+test@example\.com'/);
       assert.match(clause, /AltEmailAddress eq/);
       assert.match(clause, /LastName eq 'O''Neil'/);
-      assert.equal(url.searchParams.get("$top"), "1");
+      assert.match(clause, /customFields\/crd eq 7654321/);
+      assert.equal(url.searchParams.get("$top"), "25");
       return Response.json({ value: [] });
     }
     if (options.method === "POST") {
@@ -93,5 +94,34 @@ test("creation checks existing addresses and names, then verifies the created co
     }
     assert.equal(url.pathname, "/api/contacts/" + id);
     return Response.json({ ...draft, id });
+  });
+});
+
+test("creation distinguishes namesakes but holds any identifier match or inconclusive result", async () => {
+  const draft = { firstName:"James", lastName:"Edwards", emailAddress:"jay@example.org",
+    businessPhone:"9015550100", company:"Example Firm", businessAddress:{state:"TN"} };
+  const other = { ...draft, id:"contact", emailAddress:"different@example.org", customFields:{crd:2518225},
+    businessPhone:"7135550101", company:"Another Firm", businessAddress:{state:"TX"} };
+  let response;
+  await harness(async act => {
+    const check = async (rows, expected) => {
+      response = rows;
+      assert.equal(await act.findContactDuplicates("6529137", draft), expected);
+    };
+    await check([other], false);
+    await check([other,{...other,firstName:"Jim",customFields:{crd:"6529137"}}], true);
+    for(const field of ["emailAddress","altEmailAddress","personalEmailAddress"])
+      await check([other,{...other,[field]:"JAY@example.org"}], true);
+    const unknown = {...other,customFields:{}};
+    await check([unknown],false);
+    await check([{...unknown,businessAddress:{state:"TN"}}],true);
+    await check([{...unknown,company:"Example Firm LLC"}],true);
+    await check([{...unknown,mobilePhone:"+1 (901) 555-0100"}],true);
+    await check([{...unknown,businessPhone:""}],true);
+    await check([{...other,emailAddress:""}],true);
+    await check({value:[other],"@odata.nextLink":"next"},true);
+  },{},(url,options)=>{
+    assert.equal(options.method,"GET");
+    return Response.json(response);
   });
 });

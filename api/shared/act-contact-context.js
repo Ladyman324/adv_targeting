@@ -148,7 +148,7 @@ function createService({ lookup, addressService, resolve, act, journal, mailCode
         throw failure("This contact or its ACT! status changed. Reopen the profile before continuing.");
       if (body.fields) Object.assign(state.draft, await require("./act-quality").apply(who,crd,state.draft,body.fields,act,true));
       if (await act.findContactDuplicates(crd, state.draft))
-        throw failure("ACT! found a contact with this name or email. Check the existing record before adding another.");
+        throw failure("ACT! found a matching CRD, email or possible same-name duplicate. Check the existing record before adding another.");
       await journal.reserveCreation(crd, who, state.draft);
       try {
         const record = await act.addContact(crd, state.draft);

@@ -1,6 +1,9 @@
 (() => {
 "use strict";
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const phoneDigits=value=>String(value||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+const samePhone=(a,b)=>/^\d{10}$/.test(phoneDigits(a))&&phoneDigits(a)===phoneDigits(b);
+const phoneField=k=>["businessPhone","mobilePhone","2nd_phone"].includes(k);
 const money=c=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(c/100);
 const opts=(items,value)=>items.map(v=>'<option '+(v===value?'selected':'')+'>'+esc(v)+'</option>').join("");
 const api=async(quality,params={})=>{
@@ -88,9 +91,9 @@ async function edit(key,create=null,after=null){
   choices.innerHTML=opts(data.teams||data.options.teams||[]);
   form.append(choices);control("department").setAttribute("list",choices.id);
   const direct=data.match?.details?.direct?data.match.details.businessPhone:data.options.directPhone;
-  if(direct&&direct===String(f.businessPhone||"").replace(/\D/g,"").slice(-10))
+  if(direct&&samePhone(direct,f.businessPhone))
     control("businessPhone").parentNode.firstChild.textContent="Direct phone";
-  if(create&&direct&&direct!==f.businessPhone&&!f["2nd_phone"]&&!f.businessExtension){
+  if(create&&direct&&!samePhone(direct,f.businessPhone)&&!f["2nd_phone"]&&!f.businessExtension){
     control("2nd_phone").value=f.businessPhone||"";
     control("businessPhone").value=direct;
     control("businessPhone").parentNode.firstChild.textContent="Direct phone";
@@ -103,7 +106,7 @@ async function edit(key,create=null,after=null){
   form.addEventListener("input",()=>dirty=true);
   const match=main.querySelector("#dqMatch");
   function compare(m){
-    const d=m.details||{},rows=["businessPhone","emailAddress","department","jobTitle","businessAddress"].filter(k=>d[k]&&display(d[k])!==display(f[k]));
+    const d=m.details||{},rows=["businessPhone","emailAddress","department","jobTitle","businessAddress"].filter(k=>d[k]&&display(d[k])!==display(f[k])&&!(phoneField(k)&&samePhone(d[k],f[k])));
     match.innerHTML=`<h3>${data.crd?"Compare with firm roster":"Review advisor match"}</h3>
       <strong>${esc(m.name)} · CRD ${esc(m.crd)}</strong>
       ${m.reasons?.length?'<small class="dq-exact">'+esc(m.reasons.join(" · "))+'</small>':""}<p>${esc([m.company,m.town,m.state].filter(Boolean).join(" · "))}</p>
@@ -154,7 +157,7 @@ async function edit(key,create=null,after=null){
   save.onclick=async()=>{
     if(!form.reportValidity())return;
     const values=new FormData(form),changes={};
-    for(const k of [...fields,"user5","comments"])if(values.get(k)!==(f[k]||""))changes[k]=values.get(k);
+    for(const k of [...fields,"user5","comments"])if(values.get(k)!==(f[k]||"")&&!(phoneField(k)&&samePhone(values.get(k),f[k])))changes[k]=values.get(k);
     const interestsNow=values.getAll("interest");
     const known=chosen.filter(v=>interests.some(([k])=>k===v));
     if(interestsNow.slice().sort().join(";")!==known.sort().join(";"))changes.product_interest=interestsNow.join(";");
