@@ -164,6 +164,15 @@ function checkMerrill(message, documents, policy) {
   const addresses=[message.recipientEmail,...(message.teammateCc||[])].filter(Boolean);
   if((addresses.some(email=>resolveChannel(email,policy)==="ml") || /\bMerrill\b/i.test(message.companyName||""))
       && documents.some(d=>!merrillAllowed(d)))throw merrillError();
+  for(const email of message.teammateCc||[]){
+    const target=resolveChannel(email,policy);
+    for(const d of documents){
+      const fallback=d.channel==="generic" && d.genericFallbackChannels?.includes(target)
+        && d.familyId!=="eic-the-case-for-value-vs-growth" && !(target==="ubs" && quarterly(d.familyId,[d]));
+      if(!sendableDocument(d) || (target!==d.channel && !fallback))
+        throw error("A copied advisor is not eligible for an attachment. Remove the copy or change the materials.", "material_variant_unavailable");
+    }
+  }
 }
 function strategySelection(matches, target, held, familyId) {
   const available = new Set(matches.map((d) => strategy(d.strategy)));

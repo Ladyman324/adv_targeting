@@ -425,7 +425,7 @@ async function validateMessage(message, duplicateEmails, cfg, currentDocsById, c
   const errors = [...identityErrors], warnings = [];
   try { fields.guard(message); } catch(e) { errors.push({code:e.code,message:e.message}); }
   if (!core.validEmail(message.recipientEmail)) errors.push({ code: "invalid_recipient", message: "Recipient email is missing or invalid." });
-  if (duplicateEmails.has(message.recipientEmail)) errors.push({ code: "duplicate_recipient", message: "This recipient appears more than once in the batch." });
+  if ([message.recipientEmail,...(message.teammateCc||[])].some(a=>duplicateEmails.has(a))) errors.push({ code: "duplicate_recipient", message: "This recipient appears more than once in the batch." });
   if (!String(message.subject || "").trim()) errors.push({ code: "missing_subject", message: "Subject is required." });
   if (!String(message.bodyText || "").trim()) errors.push({ code: "missing_body", message: "Body is required." });
   // Image placeholders legitimately survive in bodyText -- they are resolved
@@ -522,7 +522,8 @@ async function validateBatch(who, batchId, options = {}) {
   if (!batch) throw httpError(404, "Email batch not found.");
   const messages = await store.listMessages(who.id, batchId);
   const counts = new Map();
-  for (const m of messages) counts.set(m.recipientEmail, (counts.get(m.recipientEmail) || 0) + 1);
+  for(const m of messages)for(const a of [m.recipientEmail,...(m.teammateCc||[])])
+    counts.set(a,(counts.get(a)||0)+1);
   const duplicates = new Set([...counts].filter(([, n]) => n > 1).map(([email]) => email));
   const cfg = core.config();
   try {
@@ -556,7 +557,7 @@ async function validateBatch(who, batchId, options = {}) {
           crd: (message.teammateCcCrds || [])[index] || "", email,
         }));
         const approvedMates = await recipientRegistry.verifyTeammates(
-          message.contactId, requestedMates);
+          message.contactId, requestedMates,{copyMode:"stored"});
         const blockedMates = approvedMates.length
           ? await suppress.blockedAmong(approvedMates.map((mate) => ({
               email: mate.email, contactId: mate.crd,
@@ -833,7 +834,7 @@ async function createFollowUp(who, input, deps = {}, continuation) {
     const requestedCopies = (row.teammateCc || []).map((email, i) => ({
       email, crd: (row.teammateCcCrds || [])[i] || "",
     }));
-    const copies = requestedCopies.length ? await registry.verifyTeammates(row.crd, requestedCopies) : [];
+    const copies = requestedCopies.length ? await registry.verifyTeammates(row.crd, requestedCopies,{copyMode:"default"}) : [];
     if (copies.length !== requestedCopies.length)
       throw httpError(409, "An original copied teammate is no longer eligible. Review the copied recipients.", "original_copy_unavailable");
     if (copies.length && (await suppress.blockedAmong(copies.map((m) => ({ email: m.email, contactId: m.crd })))).size)
@@ -1186,7 +1187,7 @@ async function createBatch(who, input, continuation, intent) {
       .map((x) => String(x || "").trim()).filter(Boolean),
   ])];
   const allDocuments = materialFamilyIds.length ? catalogDocuments : documents;
-  const routePolicy = materialFamilyIds.length ? await store.materialRoutes() : { rules: [] };
+  const routePolicy = materialFamilyIds.length || documents.length ? await store.materialRoutes() : { rules: [] };
   const noncurrentDocs = documents.filter((doc) => !materials.sendableDocument(doc));
   if (noncurrentDocs.length) throw httpError(409,
     `${noncurrentDocs[0].name || "An attachment"} is not current approved material.`, "attachment_unavailable");
@@ -1228,7 +1229,9 @@ async function createBatch(who, input, continuation, intent) {
   }
   const {teamCc,ids:copyIds,kept,removed:copiedInstead} =
     await rememberedCopies(who,notBlocked,[...(input.held || []),
-      ...(Array.isArray(input.excludeCopies)?input.excludeCopies:[]).map(crd=>({crd}))],selfTest || !!continuation || !!input.remainingFrom);
+      ...(Array.isArray(input.excludeCopies)?input.excludeCopies:[]).map(crd=>({crd}))],selfTest || !!continuation || !!input.remainingFrom,
+      (r,mate)=>materials.checkMerrill({recipientEmail:r.email,teammateCc:[mate.email]},
+        [...documents,...(routedMaterials.get(r.email)?.documents||[])],routePolicy));
   if (!kept.length) throw httpError(400, dropped.length
     ? "Every recipient selected has asked not to receive email from us."
     : "Select at least one recipient.");
@@ -1538,10 +1541,10 @@ async function updateMessage(who, input) {
  * instruction, and the message it removes is named in the response so the
  * screen can say what happened rather than a number quietly changing.
  */
-async function rememberedCopies(who, recipients, held, skip) {
+async function rememberedCopies(who, recipients, held, skip, checkMaterials) {
   const teamCc=new Map(), ids=new Map(), prefs=new Map();
   const result={teamCc,ids,kept:recipients,removed:[]};
-  if (skip || !recipients.some(r=>r.teammatesFull?.length)) return result;
+  if (skip || !recipients.some(r=>r.contactId)) return result;
   const db=await store.table("campaigns");
   const {odata}=require("@azure/data-tables");
   const partition="copy-"+who.id;
@@ -1554,9 +1557,20 @@ async function rememberedCopies(who, recipients, held, skip) {
   for(const r of recipients){
     if(!prefs.has(r.contactId) || copied.has(r.email)) continue;
     const requested=prefs.get(r.contactId);
-    const current=r.teammatesFull.filter(m=>requested.some(item=>item.crd===m.crd && item.email===m.email)
+    const eligible=[];
+    for(const item of requested.slice(0,MAX_TEAMMATE_CC)){
+      if(r.teammatesFull?.some(m=>m.email===item.email&&m.crd!==item.crd))continue;
+      try{
+        const [mate]=await recipientRegistry.verifyTeammates(r.contactId,[item],{copyMode:"default"});
+        if(mate && mate.email===item.email && mate.crd===item.crd){
+          if(checkMaterials)checkMaterials(r,mate);
+          eligible.push(mate);
+        }
+      }catch(e){if(e.statusCode!==409&&e.code!=="material_variant_unavailable")throw e;}
+    }
+    const current=eligible.filter(m=>m.email
       && !excluded.has(m.email) && !heldIds.has(m.crd) && !primaries.has(m.email) && !copied.has(m.email)
-      && m.email!==r.email && m.email.split("@")[1]===r.email.split("@")[1]).slice(0,MAX_TEAMMATE_CC);
+      && m.email!==r.email).slice(0,MAX_TEAMMATE_CC);
     if(!current.length)continue;
     const blocked=await suppress.blockedAmong(current.map(m=>({contactId:m.crd,email:m.email})));
     const approved=current.filter(m=>!blocked.has(m.email));
@@ -1576,6 +1590,7 @@ async function updateMessageCc(who, input) {
   if (!["editing", "invalid"].includes(batch.status))
     throw httpError(409, "This batch can no longer be edited.");
 
+  if(input.teammates?.length>MAX_TEAMMATE_CC)throw httpError(400,"Choose up to eight advisors to copy.");
   const wanted = (Array.isArray(input.teammates) ? input.teammates : [])
     .slice(0, MAX_TEAMMATE_CC)
     .map((item) => typeof item === "object"
@@ -1590,7 +1605,9 @@ async function updateMessageCc(who, input) {
   if (!message.contactId && wanted.length) throw httpError(409,
     "A self-test message cannot copy advisor teammates.", "teammate_not_approved");
   const approved = message.contactId
-    ? await recipientRegistry.verifyTeammates(message.contactId, wanted, { force: true }) : [];
+    ? await recipientRegistry.verifyTeammates(message.contactId, wanted, { force:true, copyMode:input.saveDefault?"default":"edit",
+      confirmed:[...(Array.isArray(input.confirmedOtherFirms)?input.confirmedOtherFirms:[]),
+        ...(message.teammateCcCrds||[])] }) : [];
   if (wanted.length && approved.length !== wanted.length) throw httpError(409,
     "A requested teammate is no longer approved for this advisor.", "teammate_not_approved");
   const blocked = approved.length
@@ -1602,11 +1619,19 @@ async function updateMessageCc(who, input) {
       throw httpError(409,"That teammate was already handled in an earlier batch.");
   }
   const cc = selected.map((mate) => mate.email);
+  if(cc.length && message.attachments?.length){
+    const docs=await store.getDocuments(message.attachments.map(d=>d.id));
+    if(message.attachments.some(d=>!docs.some(doc=>doc.id===d.id&&doc.approved&&doc.version===d.version&&doc.sha256===d.sha256)))throw httpError(409,"Recheck the attachments before copying an advisor.");
+    materials.checkMerrill({...message,teammateCc:cc},docs,await store.materialRoutes());
+  }
+  if(cc.length && !input.saveDefault && (await store.listMessages(who.id,batch.id)).some(other=>
+    other.id!==message.id && other.teammateCc?.some(a=>cc.includes(a.toLowerCase()))))
+    throw httpError(409,"An advisor is already copied on another message in this batch.");
   if (input.saveDefault === true) {
     if (!message.contactId || !/^\d{3,12}$/.test(message.contactId) || selected.length!==wanted.length)
       throw httpError(409,"Recheck the selected teammates before saving a default.");
-    if (selected.some(m=>m.email.split("@")[1]!==message.recipientEmail.split("@")[1]))
-      throw httpError(409,"Only teammates at the same email domain can be copied automatically.");
+    if (selected.some(m=>m.sameFirm===false))
+      throw httpError(409,"Only advisors at the same firm can be copied automatically.");
     if (cc.some(a=>!message.teammateCc.includes(a))) throw httpError(409,"Finish saving your selections first.");
     await (await store.table("campaigns")).upsertEntity({partitionKey:"copy-"+who.id,rowKey:message.contactId,
       people:JSON.stringify(selected.map(({crd,email})=>({crd,email})))}, "Replace");

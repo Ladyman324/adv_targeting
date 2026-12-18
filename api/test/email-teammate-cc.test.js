@@ -251,6 +251,7 @@ test("remembering teammate copies in an unsent draft applies to a fresh batch",a
 test("saved copies bind sender, primary, teammate id and address across list orderings",async t=>{
   const db=require("../shared/email-store"),suppress=require("../shared/email-suppress");
   const mate={crd:"222",email:"mate@example.test"};
+  t.mock.method(require("../shared/recipient-registry"),"verifyTeammates",async()=>[mate]);
   const r={contactId:"111",email:"rep@example.test",teammatesFull:[mate]};
   const other={contactId:mate.crd,email:mate.email,teammatesFull:[]};
   const pref={rowKey:r.contactId,people:JSON.stringify([mate])};

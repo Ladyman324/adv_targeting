@@ -65,7 +65,11 @@ async function showConflicts(slot){
   }
  }catch{slot.textContent="Broker code review unavailable. Reopen Asset coverage to retry.";}
 }
-async function edit(key,create=null,after=null){
+function teamKey(value){
+ return String(value||"").normalize("NFKC").toLowerCase().replace(/&/g," and ")
+  .replace(/['\u2019.]/g,"").replace(/[^\p{L}\p{N}]+/gu," ").trim().replace(/^the /,"");
+}
+async function edit(key,create=null,after=null,suggestedTeam="",reviewCrd=""){
  const el=panel(create?"Add to ACT!":"Edit ACT! contact"),main=el.querySelector("main"),foot=el.querySelector("footer");
  try{
   const data=create?{name:create.fullName,company:create.company,crd:key,fields:{...create,...create.customFields},options:await api("options",{key,company:create.company})}:await api("detail",{key});
@@ -75,6 +79,8 @@ async function edit(key,create=null,after=null){
   const program=f.user5||(create&&/^raymond james\b/i.test(data.company)?"RJ":"");
   main.innerHTML=`<div class="dq-person"><strong>${esc(data.name)}</strong><span>${esc(data.company)} · ${data.crd?"CRD "+esc(data.crd):"No CRD"}</span></div>
     <small>${data.edited?"ACT! updated "+esc(new Date(data.edited).toLocaleDateString()):""}</small>
+    ${reviewCrd?`<p role="status">${data.crd ? (data.crd===reviewCrd?"ACT! already lists this CRD. The published map link may still be pending.":"ACT! lists a different CRD. Ask an administrator to review the identity.") :
+    "The published email matches, but ACT! has no CRD. Verify the name, firm and office against CRD "+esc(reviewCrd)+". "+(data.admin?"Select the matching advisor below to link the CRD.":"An administrator can confirm the link.")}</p>`:""}
     <section id="dqMatch"></section><form>
     <h3>Contact details</h3><div class="dq-grid">${fields.map(k=>input(k,f[k],create&&k==="emailAddress")).join("")}</div>
     <h3>Business address</h3><div class="dq-grid">${addressKeys.map(k=>input(k,f.businessAddress?.[k])).join("")}</div>
@@ -89,7 +95,29 @@ async function edit(key,create=null,after=null){
   const form=main.querySelector("form"),control=k=>form.elements.namedItem(k);
   const choices=document.createElement("datalist");
   choices.id="dqTeams";
-  choices.innerHTML=opts(data.teams||data.options.teams||[]);
+  const names=[...new Set(data.teams||data.options.teams||[])].sort();
+  choices.innerHTML=opts(names);
+  const team=control("department");
+  const note=document.createElement("small");
+  team.after(note);
+  if(suggestedTeam&&!team.value)team.value=suggestedTeam;
+  const suggest=()=>{
+    const k=teamKey(team.value);
+    const similar=names.filter(n=>k&&teamKey(n)===k);
+    note.textContent=similar.length>1?"Multiple similar names. Verify the team before saving.":similar.length&&team.value!==similar[0]?"Matches "+similar[0]:"";
+    const tokens=k.split(" ").filter(w=>w.length>2&&!["team","group","and","management","wealth"].includes(w));
+    const matches=names.filter(n=>!k||teamKey(n).includes(k)||tokens.some(w=>teamKey(n).split(" ").includes(w)));
+    choices.innerHTML=opts(matches);
+    if(!similar.length&&tokens.length&&matches.length){
+      note.textContent="Similar teams ";
+      for(const n of matches.slice(0,3)){
+        const b=document.createElement("button");b.type="button";b.textContent=n;
+        b.onclick=()=>{team.value=n;team.dispatchEvent(new Event("input",{bubbles:true}));};
+        note.append(b);
+      }
+    }
+  };
+  team.addEventListener("input",suggest);suggest();
   form.append(choices);control("department").setAttribute("list",choices.id);
   const direct=data.match?.details?.direct?data.match.details.businessPhone:data.options.directPhone;
   if(direct&&samePhone(direct,f.businessPhone))
@@ -187,6 +215,7 @@ async function edit(key,create=null,after=null){
         publish(key,result.visible||changes);
         if(result.canonical&&result.canonical!==key)publish(result.canonical,result.visible||changes);
       }
+      if("department" in changes)await refresh();
       el.close();after?.(result);
     }catch(e){error(e);save.disabled=false;}
   };
@@ -309,7 +338,7 @@ document.addEventListener("click",e=>{
  if(report){e.preventDefault();e.stopPropagation();flag(report.dataset.flagContact,report.dataset.name);return;}
  const b=e.target.closest("[data-dq]");if(!b)return;
  e.preventDefault();e.stopPropagation();
- if(b.dataset.dq==="admin")dashboard();else edit(b.dataset.dq);
+ if(b.dataset.dq==="admin")dashboard();else edit(b.dataset.dq,null,null,"",b.dataset.matchCrd);
 },true);
 const updates=new Map();
 function publish(key,fields){
@@ -326,6 +355,7 @@ function patchContact(c){
  if(u.businessAddress)c.primary=u.businessAddress;
  if("businessPhone" in u)c.phone=u.businessPhone;
  if("jobTitle" in u)c.title=u.jobTitle;
+ if("department" in u)c.teamName=c.team=u.department;
  if("salutation" in u)c.greeting=u.salutation;
  return c;
 }
@@ -334,11 +364,15 @@ async function refresh(){
    const response=await fetch("/api/contact-address?updates=1",{cache:"no-store"});
    if(!response.ok)return;
    const d=await response.json();
-   for(const [key,f] of Object.entries(d.changes||{}))publish(key,f);
+   for(const [key,f] of Object.entries(d.changes||{})){
+     if("liveKey" in f)f.liveTeam=d.teams?.[f.liveKey]||null;
+     publish(key,f);
+   }
  }
  catch{/* Static data remains available when offline. */}
 }
-window.ActQuality={flag,edit,dashboard,updates,patchContact};
+window.ActQuality={flag,edit,dashboard,updates,patchContact,refresh,
+  associate:(id,team,done)=>edit(id,null,done,team)};
 window.addEventListener("load",refresh);
 window.addEventListener("focus",refresh);
 })();

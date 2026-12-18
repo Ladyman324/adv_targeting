@@ -19,7 +19,7 @@ function keys() {
     for (const [crd, route] of Object.entries(payload.activity_contacts || {})) {
       if (route.email && route.id) exact.set(route.email, {crd,id:route.id});
     }
-    snapshot = { exact, manifest:payload.identity_manifest_hash, approved:payload.contacts||{}, roles:payload.act_roles || {}, assetHashes:payload.asset_email_hashes || {}, contacts: indexDirectory(payload.crm_directory),
+    snapshot = { teamData:require("./advisor-teams").teamData(payload), exact, manifest:payload.identity_manifest_hash, approved:payload.contacts||{}, roles:payload.act_roles || {}, assetHashes:payload.asset_email_hashes || {}, contacts: indexDirectory(payload.crm_directory),
       ids: payload.crm_contact_ids || {}, email: payload.crm_contact_emails || {} };
   }
   return snapshot;
@@ -53,6 +53,13 @@ function bounceContact(address) {
   return key ? {crd:key,id:idFor(key)} : direct || null;
 }
 
+function firmFor(crd){
+  const data=keys();
+  if(!data.teamData)return "";
+  data.teams ||= JSON.parse(require("node:zlib").gunzipSync(Buffer.from(data.teamData,"base64")));
+  return data.teams[crd]?.[0]||"";
+}
+
 function assetAddresses() {
   try { return keys().assetHashes; }
   catch { return {}; } // Missing proof always consumes capacity.
@@ -82,4 +89,4 @@ async function corrections(force=false) {
   recentlyRead={value,until:Date.now()+15000};
   try{return await value;}catch(e){recentlyRead=null;throw e;}
 }
-module.exports = { corrections, roles, bounceContact, assetAddresses, isContactKey, indexDirectory, get, idFor, observedAddress };
+module.exports = { firmFor, corrections, roles, bounceContact, assetAddresses, isContactKey, indexDirectory, get, idFor, observedAddress };

@@ -155,7 +155,7 @@
       element.innerHTML = render(value);
       if(root.ActQuality && isContactKey(value.matchKey)){
         element.querySelector(".act-match-review")?.remove();
-        element.insertAdjacentHTML("beforeend",'<button type="button" class="dq-edit" data-dq="'+esc(value.matchKey)+'">Review ACT! email match</button>');
+        element.insertAdjacentHTML("beforeend",'<button type="button" class="dq-edit" data-dq="'+esc(value.matchKey)+'" data-match-crd="'+esc(crd)+'">Review ACT! link</button><small class="act-link-note">Email matches ACT! &middot; Verify CRD '+esc(crd)+'</small>');
       }
       if(root.ActQuality && ["linked","added"].includes(value.status))
         element.insertAdjacentHTML("beforeend",'<button type="button" class="dq-edit" data-dq="'+esc(crd)+'">Edit ACT! contact</button>');

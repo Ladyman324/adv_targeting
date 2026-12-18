@@ -177,13 +177,17 @@ function createService({ lookup, addressService, resolve, act, journal, mailCode
       }
     });
   }
-  return { quality: () => require("./act-quality").service(lookup,act,journal), search, lookupContacts, officeCandidates, advisorStatuses, preview, change, draftFor };
+  return { async teamView(who) {
+    const {changes}=await require("./act-quality").service(lookup,act,journal)(who,{quality:"updates",internalView:true});
+    return require("./advisor-teams").view(lookup,changes);
+  }, quality: () => require("./act-quality").service(lookup,act,journal), search, lookupContacts, officeCandidates, advisorStatuses, preview, change, draftFor };
 }
 
 let installed;
 function service() {
   if (!installed) {
     const lookup = JSON.parse(fs.readFileSync(path.join(__dirname, "act_contacts.json"), "utf8"));
+    lookup.team_directory=require("./advisor-teams").teamData(lookup);
     installed = createService({ lookup, addressService: addresses.currentService(),
       resolve: require("./recipient-registry").resolve, act: require("./act"),
       journal: require("./address-change-store") });

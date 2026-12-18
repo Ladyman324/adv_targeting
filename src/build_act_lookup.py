@@ -163,6 +163,26 @@ def asset_email_hashes(assets, contacts, directory, groups=None):
     return output
 
 
+def team_directory(contacts, groups, mapping=None, rows=()):
+    import base64, gzip
+    result = {}
+    departments = {str(row.get("id")).lower(): str(row["department"]).strip()
+                   for row in rows if row.get("department") and not row.get("isPrivate")
+                   and not row.get("isUser") and row.get("isActive") is not False}
+    for crd, contact in contacts.items():
+        firm = str(contact.get("fc") or "").strip()
+        if not firm:
+            continue
+        key = contact.get("pk") or contact.get("tm") or ""
+        name = (groups.get(key) or {}).get("n") or contact.get("tn") or ""
+        act_name = departments.get(str((mapping or {}).get(crd, "")).lower())
+        result[crd] = [firm, name, key]
+        if act_name and act_name != name:
+            result[crd].append(act_name)
+    return base64.b64encode(gzip.compress(json.dumps(result, separators=(",", ":")).encode(),
+                                        mtime=0)).decode("ascii")
+
+
 def commentary_holdings(assets, contacts, groups):
     # Do not infer ACV from mutual fund ownership or ACT! Interest.
     out = {}
@@ -239,6 +259,8 @@ def main() -> None:
     for row in rows:
         if not row.get("isPrivate") and not row.get("isUser") and row.get("department") and row.get("company"):
             team_names[row["company"].strip().lower()].add(row["department"].strip())
+    # Small private index separate from the approved email registry. No addresses or emails.
+    payload["team_directory"] = team_directory(contacts, groups, mapping, rows)
     payload["team_choices"] = {firm: sorted(names) for firm, names in team_names.items()}
     payload["quality"] = act_quality.reconciliation(rows, owners, assets)
     payload["quality_roster_matches"] = {}

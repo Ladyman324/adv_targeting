@@ -1076,6 +1076,10 @@ function contactFor(advisorId){
     c.wx=u.businessExtension||"";
   }
   if(u.emailAddress)c.e=u.emailAddress;
+  if("liveTeam" in u){
+    c.liveTeam=u.liveTeam;
+    c.tn=c.pn=u.liveTeam?.n||u.department||"";
+  }
   if("jobTitle" in u)c.ti=u.jobTitle;
   if("salutation" in u)c.sal=u.salutation;
   if("mobilePhone" in u)c.c=u.mobilePhone;
@@ -1281,6 +1285,7 @@ const PHONE_KIND = {
 };
 
 function teamFor(c){
+  if(c && "liveTeam" in c)return c.liveTeam;
   return (c && c.tm && CONTACTS && CONTACTS.teams && CONTACTS.teams[c.tm]) || null;
 }
 /* Raw mailto is separate from the controlled composer. By explicit business
@@ -1301,6 +1306,7 @@ function mailtoLink(address, emailConfirmed, crd){
 }
 
 function practiceFor(c){
+  if(c && "liveTeam" in c)return c.liveTeam;
   return (c && c.pk && CONTACTS && CONTACTS.practices && CONTACTS.practices[c.pk]) || null;
 }
 
@@ -1314,7 +1320,7 @@ function teammateList(rec, selfId, heading){
 function openTeamRoster(id){
   const c=contactFor(id), rec=teamFor(c)||practiceFor(c);
   if (!rec?.m?.length) return;
-  const wanted=new Map(rec.m.map(([key,state])=>[String(key),state]));
+  const wanted=new Map(rec.m.map(([key,state])=>[String(key),rec.key?.startsWith("live:")?contactFor(key)?.cs:state]));
   wanted.set(String(id),c.cs);
   const found=new Map();
   for (const f of ALL){

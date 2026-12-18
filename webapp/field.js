@@ -289,6 +289,11 @@ function updateFromAct(row,u){
   if("mobilePhone" in u)row[COL.mobile]=u.mobilePhone;
   if(u.emailAddress)row[COL.email]=u.emailAddress;
   if("jobTitle" in u && COL.title!==undefined)row[COL.title]=u.jobTitle;
+  if("liveTeam" in u){
+    row[COL.team_key]=u.liveTeam?.key||"";
+    row[COL.team]=u.liveTeam?.n||u.department||"";
+    row[COL.team_size]=u.liveTeam?.m.length||0;
+  }
   if(row.actContact)window.ActQuality.patchContact(row.actContact);
 }
 window.addEventListener("act-updated",({detail:{key,fields}})=>{
@@ -1130,7 +1135,11 @@ async function practicesFor(state){
       .then((r) => (r.ok ? r.json() : {}))
       .catch(() => ({})));
   }
-  return PRACTICE_CACHE.get(key);
+  const book=await PRACTICE_CACHE.get(key);
+  for(const update of window.ActQuality?.updates.values()||[]){
+    if(update.liveTeam)book[update.liveTeam.key]=update.liveTeam;
+  }
+  return book;
 }
 
 function teammateHtml(rec, selfCrd){

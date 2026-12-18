@@ -165,7 +165,7 @@ async function verifyIdentity(message, batch, deps, options = {}) {
     crd: (message.teammateCcCrds || [])[index] || "", email,
   }));
   const teammates = await deps.recipientRegistry.verifyTeammates(
-    message.contactId, requestedMates);
+    message.contactId, requestedMates,{copyMode:"stored"});
   return { approved, teammates };
 }
 
@@ -873,8 +873,16 @@ async function send(work, deps) {
       }
       const identity = await verifyIdentity(claimed, latestBatch, deps, { force: true });
       // A queued draft may predate the Merrill restriction.
-      if(claimed.attachments?.length)
-        materials.checkMerrill(claimed,claimed.attachments,await deps.store.materialRoutes());
+      if(claimed.attachments?.length){
+        let docs=claimed.attachments;
+        if(claimed.teammateCc?.length){
+          const fresh=await deps.store.getDocuments(docs.map(d=>d.id));
+          if(docs.some(d=>!fresh.some(current=>current.id===d.id&&current.approved&&current.version===d.version&&current.sha256===d.sha256)))
+            throw Object.assign(Error("A copied attachment changed. Review the materials again."),{statusCode:409,code:"attachment_unavailable"});
+          docs=fresh;
+        }
+        materials.checkMerrill(claimed,docs,await deps.store.materialRoutes());
+      }
       const copies = deps.core.extraRecipients(claimed,
         { copySelf: latestBatch.copySelf, copyInternal: latestBatch.copyInternal,
           copyInternalTo: latestBatch.copyInternalTo, ccColleague: latestBatch.ccColleague },

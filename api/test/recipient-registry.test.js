@@ -220,3 +220,18 @@ test("ACT-only recipient keys resolve the verified primary address without a CRD
   contact.emailApproved = false;
   await assert.rejects(registry.resolve(key), { code:"recipient_not_approved" });
 });
+
+test("manual copies require a current map identity and cross-firm consent per message",async()=>{
+  registry.useIndex({recipients:{
+    "100":record("a@example.com","confirmed",{firm:"One"}),
+    "101":record("b@elsewhere.com","confirmed",{firm:"One"}),
+    "102":record("c@example.com","confirmed",{firm:"Two"})
+  }});
+  const check=(crd,email,copyMode="edit",confirmed=[])=>registry.verifyTeammates("100",[{crd,email}],{copyMode,confirmed});
+  assert.equal((await check("101","b@elsewhere.com","default")).length,1);
+  await assert.rejects(check("101","raw@example.com"));
+  await assert.rejects(check("","c@example.com"));
+  await assert.rejects(check("102","c@example.com"),/Confirm/);
+  await assert.rejects(check("102","c@example.com","default",["102"]),/Confirm/);
+  assert.equal((await check("102","c@example.com","edit",["102"])).length,1);
+});

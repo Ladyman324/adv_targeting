@@ -101,6 +101,12 @@ const materialAvailability = require("../api/shared/email-materials")
           messages[0].teammatesAvailable=[{name:"Dana Adams",email:"dana@example.test"},{name:"Lee Patel",email:"lee@example.test"}];
           return route.fulfill({json:batch});
         }
+        if(op==="advisor_cc_search"){
+          const m=batch.messages.find(x=>x.id===input.messageId);
+          const people=(m.teammatesAvailable||[]).map(t=>({...t,teammate:true,same:true}));
+          if(input.query==="Other")people.push({crd:"991",name:"Other Advisor",email:"other@example.test",firm:"Other Firm",same:false});
+          return route.fulfill({json:{people:people.filter(t=>t.name.toLowerCase().includes(input.query.toLowerCase()))}});
+        }
         if(op==="update_message_cc"){
           if(input.saveDefault)return route.fulfill({json:{saved:input.teammates.length}});
           const m=batch.messages.find(m=>m.id===input.messageId);
@@ -327,13 +333,19 @@ const materialAvailability = require("../api/shared/email-materials")
       await page.locator('.email-jump li.on [data-index="3"]').waitFor();
       await page.locator(".paper-to").getByText("No eligible teammates").waitFor();
       await page.locator('.email-jump [data-index="0"]').click();
-      await page.getByRole("button",{name:"+ Add teammate"}).click();
+      await page.getByRole("button",{name:"+ Add CC"}).click();
+      const advisorQuery=page.getByRole("searchbox",{name:"Search advisors or firms"});
+      await advisorQuery.fill("Other");
+      await page.getByRole("checkbox",{name:/Other Advisor/}).click();
+      assert.match(dialogs.pop(),/Other Firm/);
+      assert.equal(await page.getByRole("checkbox",{name:/Other Advisor/}).isChecked(),false);
+      await advisorQuery.fill("");
       await page.getByRole("checkbox",{name:/Dana Adams/}).check();
       await page.locator(".paper-cc").getByText("Dana Adams").waitFor();
       await page.waitForFunction(()=>!document.querySelector(".mate-tools span").textContent.includes("Saving"));
       await page.locator(".paper-team").click();
       assert.equal(await page.locator(".email-mates-list").isVisible(),false);
-      await page.getByRole("button",{name:"Edit teammates"}).click();
+      await page.getByRole("button",{name:"Edit CC"}).click();
       await page.getByRole("checkbox",{name:/Dana Adams/}).uncheck();
       await page.locator(".paper-cc").waitFor({state:"hidden"});
       await page.waitForFunction(()=>!document.querySelector(".mate-tools span").textContent.includes("Saving"));
@@ -364,7 +376,7 @@ const materialAvailability = require("../api/shared/email-materials")
       await settled();
       assert.equal(await options.evaluate(el=>el.scrollTop),offset);
       assert.equal(await page.locator(".paper-cc button").count(),2);
-      const filter=page.getByRole("searchbox",{name:"Find a teammate"});
+      const filter=page.getByRole("searchbox",{name:"Search advisors or firms"});
       await filter.fill("batch mate");
       const clash=page.getByLabel(/Batch Mate/);
       await clash.click();

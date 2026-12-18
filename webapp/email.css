@@ -1769,3 +1769,9 @@ button.batch-discard:focus-visible{outline:2px solid currentColor;outline-offset
 .library-body article h3{margin:0 0 14px;font-size:16px;line-height:1.4}
 .library-body aside{margin-bottom:12px}
 @media(max-width:650px){.library-body{grid-template-rows:minmax(0,auto) minmax(0,1fr);gap:8px}.library-body nav{max-height:18dvh}}
+
+.mail-paper .mate-section {grid-column:1/-1; color:var(--muted);font-size:12px;padding:6px 0 2px}
+.mail-paper .mate-status {display:block;color:var(--muted);font-size:12px}
+.mail-paper .mate-associate button {background:transparent;color:var(--accent);border:0;font:inherit;font-size:13px;padding:8px 0;text-align:left}
+.mail-paper .email-mate-addr {overflow-wrap:anywhere;white-space:normal}
+.mail-paper .mate-tools input {min-width:0;flex:1}

@@ -75,6 +75,8 @@ async function probe(context, req) {
       actContactsSha256: sha(path.join(ROOT, "shared/act_contacts.json")),
       actMailCodesSha256: sha(path.join(ROOT, "shared/act_mail_codes.json")),
       publication: data.publication };
+    const teamFile=path.join(ROOT,"shared/advisor-team-index.json");
+    if(fs.existsSync(teamFile))body.teamIndexSha256=sha(teamFile);
     if (req.query && req.query.window === "1") body.deploymentWindow = quiet(await workMetadata());
     context.res = { status: 200, headers, body };
   } catch {

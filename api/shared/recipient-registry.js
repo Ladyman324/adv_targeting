@@ -372,14 +372,27 @@ async function allowedTeammates(crd, options = {}) {
   return out;
 }
 async function verifyTeammates(crd, requested, options = {}) {
+  if(!requested?.length)return [];
   const allowed = await allowedTeammates(crd, options);
+  const primary = options.copyMode ? await resolve(crd, options) : null;
   const byEmail = new Map(allowed.map((r) => [r.email, r]));
   const byCrd = new Map(allowed.map((r) => [r.crd, r]));
   const selected = [];
   for (const item of requested || []) {
     const id = typeof item === "object" ? String(item.crd || "").trim() : "";
     const email = norm(typeof item === "object" ? item.email : item);
-    const record = (id && byCrd.get(id)) || (email && byEmail.get(email));
+    let record = id ? byCrd.get(id) : byEmail.get(email);
+    // A manual copy needs an independently resolved map identity. Never accept a raw address.
+    if(primary && !record && /^\d{3,12}$/.test(id) && id!==String(crd) && email)
+      record=await verify(id,email,options);
+    if(primary && record){
+      const directory=require("./act-directory");
+      const a=cache?"":directory.firmFor?.(primary.crd), b=cache?"":directory.firmFor?.(record.crd);
+      const same=a&&b ? a===b : !!primary.firm.trim() && primary.firm.trim().toLowerCase()===record.firm?.trim().toLowerCase();
+      if(!same && options.copyMode!=="stored" && !(options.copyMode==="edit" && options.confirmed?.includes(record.crd)))
+        throw failure(409,"cross_firm_confirmation","Confirm this other firm for this message only.");
+      record={...record,sameFirm:same};
+    }
     if (!record || (email && record.email !== email)) throw failure(409,
       "teammate_not_approved", "A requested teammate is no longer approved for this advisor.");
     if (!selected.some((r) => r.email === record.email)) selected.push(record);

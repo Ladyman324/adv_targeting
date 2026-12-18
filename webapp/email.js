@@ -853,7 +853,7 @@
    */
   function ccReason(address, m, b) {
     const a = String(address).toLowerCase();
-    if ((m.teammateCc || []).includes(a)) return " — on the advisor's team";
+    if ((m.teammateCc || []).includes(a)) return " — advisor copy";
     if (String(b.ccColleague || "").toLowerCase() === a) return " — the colleague you chose for this batch";
     if (String(b.copyInternalTo || "").toLowerCase() === a && b.copyInternal === "cc")
       return " — your standing setting: copy a colleague";
@@ -895,7 +895,7 @@
 
   function teammatePicker(m, b, locked) {
     const mates = (m.teammatesAvailable || []).filter((t) => t.email);
-    if (!mates.length && !m.teammateCc?.length) return "";
+    if (!mates.length && !m.teammateCc?.length && (!m.contactId||locked)) return "";
     const on = new Set((m.teammateCc || []).map((a) => String(a).toLowerCase()));
     const alsoWritten = new Set((detail.messages || [])
       .filter((x) => x.id !== m.id)
@@ -917,7 +917,7 @@
     const open = matesOpen.has(m.id) || chosen.length > 0;
     return `<details class="email-mates"${open ? " open" : ""}>
       <summary data-email="mates-open" data-id="${esc(m.id)}">
-        <span class="email-mates-title">Copy someone on their team</span>
+        <span class="email-mates-title">Copy an advisor</span>
         <span class="email-mates-count">${chosen.length
           ? `${chosen.length} copied`
           : `${mates.length} on this team`}</span>
@@ -3878,8 +3878,8 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     if(field){
       sheet=document.createElement("dialog");
       sheet.className="field-mate-sheet mail-paper";
-      sheet.setAttribute("aria-label","Copy teammates");
-      sheet.innerHTML='<header>Copy teammates<button type="button">Done</button></header>';
+      sheet.setAttribute("aria-label","Copy advisors");
+      sheet.innerHTML='<header>Copy advisors<button type="button">Done</button></header>';
       picker.before(sheet);
       sheet.append(picker);
       sheet.querySelector("button").onclick=()=>sheet.close();
@@ -3906,9 +3906,69 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     list.before(document.createElement("div"));
     const tools=list.previousElementSibling;
     tools.className="mate-tools";
-    tools.innerHTML=`<input type="search" placeholder="Find a teammate" aria-label="Find a teammate" ${options.size<=5?"hidden":""}>
+    tools.innerHTML=`<input type="search" placeholder="Search advisors or firms" aria-label="Search advisors or firms">
       <span role="status"></span><button type="button">Add all (${options.size})</button>`;
     const filter=tools.firstElementChild, all=tools.lastElementChild;
+    const teamOptions=new Set(options.keys());
+    const directory=new Map(), confirmed=new Set();
+    const ids=new Map((m.teammateCc||[]).map((a,i)=>[a.toLowerCase(),m.teammateCcCrds?.[i]]));
+    for(const t of m.teammatesAvailable||[])if(t.crd)ids.set(t.email.toLowerCase(),t.crd);
+    const payload=addresses=>addresses.map(email=>ids.get(email)?{email,crd:ids.get(email)}:email);
+    const feedback=document.createElement("small");
+    feedback.className="mate-status";feedback.setAttribute("role","status");list.after(feedback);
+    let version=0,timer,teamName="";
+    const heading=text=>`<strong class="mate-section">${text}</strong>`;
+    async function findCopies(){
+      const query=filter.value.trim(),ticket=++version;
+      if(!picker.open||!m.contactId)return;
+      if(query.length===1){list.inert=false;list.hidden=true;feedback.textContent="Type at least two characters.";return;}
+      list.hidden=false;
+      feedback.textContent="Searching...";
+      list.inert=true;all.disabled=true;
+      try{
+        const result=await api("advisor_cc_search",{batchId:b.id,messageId:m.id,query});
+        if(ticket!==version||!picker.isConnected||filter.value.trim()!==query||!picker.open)return;
+        if(!Array.isArray(result.people))throw Error("Search unavailable.");
+        teamName=result.teamName||"";
+        const rows=result.people.filter(t=>!fixed.has(t.email));
+        for(const t of rows){ids.set(t.email,t.crd);directory.set(t.email,t);people.set(t.email,t.name);}
+        if(!query){
+          teamOptions.clear();
+          for(const t of rows)if(t.teammate)teamOptions.add(t.email);
+          all.textContent="Add all ("+teamOptions.size+")";
+        }
+        const grouped=[[],[],[]];
+        for(const t of rows)grouped[t.teammate?0:t.same?1:2].push(t);
+        const rendered=grouped.map((group,i)=>group.length?heading(["Teammates","Same firm","Other firms"][i])+group.map(t=>
+          `<label class="email-mate"><input type="checkbox" data-address="${esc(t.email)}">
+          <span class="email-mate-name">${esc(t.name)}</span><span class="email-mate-addr">${esc([t.firm,t.city,t.state].filter(Boolean).join(" / "))}<br>${esc(t.email)}</span></label>`).join(""):"").join("");
+        list.innerHTML=rendered;
+        options.clear();
+        for(const box of list.querySelectorAll("[data-address]")){
+          const a=box.dataset.address;options.set(a,box);
+          box.onchange=()=>choose([a],box.checked);
+        }
+        feedback.textContent=rows.length?"":query?"No eligible advisors found.":"No teammates found. Search for an advisor.";
+        paint();
+      }catch(e){
+        if(ticket===version)feedback.textContent="Could not refresh advisor choices. Try again.";
+      }finally{
+        if(ticket===version){list.inert=false;paint();}
+      }
+    }
+    const associate=document.createElement("div");
+    associate.className="mate-associate";feedback.after(associate);
+    function offerTeam(){
+      associate.replaceChildren();
+      for(const a of selected){
+        const t=directory.get(a);
+        if(!t?.associate||!teamName||!window.ActQuality?.associate)continue;
+        const link=document.createElement("button");link.type="button";
+        link.textContent="Add "+t.name+" to "+teamName+" in ACT!";
+        link.onclick=()=>window.ActQuality.associate(t.crd,teamName,()=>{t.associate=false;findCopies();});
+        associate.append(link);
+      }
+    }
     if (/^\d{3,12}$/.test(m.contactId) && !b.parentBatchId) {
       const defaults=document.createElement("div");
       defaults.className="mate-defaults";
@@ -3923,13 +3983,13 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         status.textContent="Saving preference…";
         for (const el of defaults.querySelectorAll("button")) el.disabled=true;
         try {
-          const result=await api("update_message_cc",{batchId:b.id,messageId:m.id,teammates,saveDefault:true});
+          const result=await api("update_message_cc",{batchId:b.id,messageId:m.id,teammates:payload(teammates),saveDefault:true});
           status.textContent=result.saved?"Saved for future eligible batches. No send needed.":"Default cleared.";
         } catch(err){status.textContent=err.message;}
         finally{for (const el of defaults.querySelectorAll("button")) el.disabled=false;}
       };
     }
-    list.insertAdjacentHTML("afterend",'<div class="email-fine" hidden>No matching teammates</div>');
+
     let busy=false;
     const paint=()=>{
       paintCopies();
@@ -3940,24 +4000,35 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         if(busy)status.textContent="Saving this batch’s Ccs…";
         else if(status.textContent.startsWith("Saving this batch"))status.textContent="";
       }
-      button.textContent=picker.open?"Done":selected.size?"Edit teammates":"+ Add teammate";
+      button.textContent=picker.open?"Done":selected.size?"Edit CC":"+ Add CC";
       button.setAttribute("aria-expanded",String(picker.open));
       const query=filter.value.trim().toLowerCase();
       let visible=0;
       for(const [a,box] of options){
         box.checked=selected.has(a);
         box.disabled=!box.checked&&selected.size>=limit;
-        box.closest("label").hidden=!(a+" "+(people.get(a)||"").toLowerCase()).includes(query);
+        box.closest("label").hidden=!directory.has(a)&&!(a+" "+(people.get(a)||"").toLowerCase()).includes(query);
         if(!box.closest("label").hidden)visible++;
       }
-      list.nextElementSibling.hidden=visible>0;
-      all.hidden=!!query||options.size<2||new Set([...selected,...options.keys()]).size>limit;
-      all.disabled=[...options.keys()].every(a=>selected.has(a));
+
+      if(!busy)offerTeam();
+      if(prefs){
+        const oneOff=[...selected].some(a=>directory.get(a)?.same===false);
+        prefs.querySelector("button").disabled=busy||oneOff;
+        const tip=prefs.querySelector("small");
+        if(oneOff)tip.textContent="Other firms can only be copied on this message.";
+        else if(tip.textContent.startsWith("Other firms"))tip.textContent="";
+      }
+      all.hidden=!!query||teamOptions.size<2||new Set([...selected,...teamOptions]).size>limit;
+      all.disabled=list.inert||[...teamOptions].every(a=>selected.has(a));
       tools.querySelector("span").textContent=(busy?"Saving… · ":"")+selected.size+" selected"+(options.size>limit?" · max "+limit:"");
     };
-    filter.oninput=paint;
+    filter.oninput=()=>{
+      ++version;paint();clearTimeout(timer);
+      if(m.contactId)timer=setTimeout(findCopies,250);
+    };
     filter.onkeydown=e=>{if(e.key==="Enter")e.preventDefault();};
-    all.onclick=()=>choose([...options.keys()],true);
+    all.onclick=()=>choose([...teamOptions],true);
     cc.onclick=e=>{
       const remove=e.target.closest("[data-remove-copy]");
       if(remove)choose([remove.dataset.removeCopy],false);
@@ -3967,6 +4038,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       picker.open=!picker.open;
       if(picker.open){
         matesOpen.add(m.id);
+        findCopies();
         if(sheet)sheet.showModal();
         else (filter.hidden?button:filter).focus({preventScroll:true});
       }else{
@@ -3976,11 +4048,20 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       paint();
     };
     paint();
+    if(picker.open)findCopies();
     if(sheet&&picker.open)sheet.showModal();
 
     function choose(addresses,add){
       if(saving&&!busy){paint();notice("Finishing your edit. Try again in a moment.");return;}
       const changes=addresses.filter(a=>selected.has(a)!==add);
+      if(add && selected.size+changes.length>limit){paint();feedback.textContent="Choose up to eight advisors.";return;}
+      for(const addr of changes){
+        const t=directory.get(addr);
+        if(add&&t&&!t.same){
+          if(!confirm("Copy "+t.name+" at "+t.firm+" on this email to "+m.recipientName+"? They will see the addresses, message and attachments. This applies to this email only.")){paint();return;}
+          confirmed.add(t.crd);
+        }
+      }
       const clashes=add?detail.messages.filter(x=>x.id!==m.id&&changes.includes(String(x.recipientEmail||"").toLowerCase())):[];
       if(clashes.length&&!confirm("Move "+clashes.map(x=>x.recipientName||x.recipientEmail).join(", ")+
         " to Cc? This removes their separate emails from this batch. Removing them from Cc later won’t restore those emails.")){
@@ -4010,7 +4091,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         saving=true;
         while(detail?.batch.id===b.id){
           const sent=[...selected];
-          const r=await api("update_message_cc",{batchId:b.id,messageId:m.id,teammates:sent});
+          const r=await api("update_message_cc",{batchId:b.id,messageId:m.id,teammates:payload(sent),confirmedOtherFirms:[...confirmed]});
           if(detail?.batch.id!==b.id)return;
           detail=r;
           cursor=Math.max(0,r.messages.findIndex(x=>x.id===m.id));

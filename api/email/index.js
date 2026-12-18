@@ -407,6 +407,7 @@ module.exports = async function (context, req) {
     if (op === "create_follow_up") return ok(context, await service.createFollowUp(who, body), 201);
     if (op === "update_common") return ok(context, await service.updateCommon(who, body));
     if (op === "update_message") return ok(context, await service.updateMessage(who, body));
+    if (op === "advisor_cc_search") return ok(context, await require("../shared/advisor-teams").search(who,body));
     if (op === "update_message_cc") return ok(context, await service.updateMessageCc(who, body));
     if (op === "validate") return ok(context, await service.validateBatch(who, body.batchId));
     if (op === "remove_recipient") return ok(context, await service.removeRecipient(who, body));

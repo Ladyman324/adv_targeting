@@ -152,7 +152,7 @@ const statuses=["Open","Researching","Needs research","No match","Stale attribut
 let book,index;
 function service(lookup,act,journal){
   const getBook=()=>book||=(lookup.quality?unpack(lookup.quality):fail("Run the ACT! data refresh to enable reconciliation."));
-  const getIndex=()=>index||=(lookup.quality_candidates?unpack(lookup.quality_candidates):fail("Roster comparisons need the next data refresh."));
+  const getIndex=()=>index||=(lookup.quality_candidates?require("./advisor-teams").directory(lookup).people:fail("Roster comparisons need the next data refresh."));
   const read=async(key,id)=>{
     const record=await act.qualityRequest(key,"GET","api/contacts/"+encodeURIComponent(id));
     if(!id || norm(record?.id)!==norm(id)||record.isPrivate||record.isUser)fail("This record requires ACT! review.");
@@ -171,7 +171,14 @@ function service(lookup,act,journal){
         for(const k of [...Object.keys(limits),"businessAddress","direct"])if(!custom.includes(k)&&r[k])fields[k]=JSON.parse(r[k]);
         changes[r.rowKey]=fields;
       }
-      return {changes};
+      if(input.internalView||!lookup.team_directory)return {changes};
+      const roster=require("./advisor-teams").view(lookup,changes).update();
+      const teams={};
+      for(const [id,team] of Object.entries(roster)){
+        if(team)teams[team.key]=team;
+        (changes[id]??={}).liveKey=team?.key||null;
+      }
+      return {changes,teams};
     }
     if(op==="flag"){
       const allowed=["Email","Phone","Address","Firm or team","Name or title","ACT! or CRD match","Assets","Other"];
@@ -265,7 +272,7 @@ function service(lookup,act,journal){
     if(op==="options"){
       const values=await options(act,key);
       const detail=lookup.quality_candidates&&getIndex()[key]?.[4];
-      return {...values,teams:lookup.team_choices?.[norm(input.company)]||[],
+      return {...values,teams:[...new Set([...(lookup.team_choices?.[norm(input.company)]||[]),...require("./advisor-teams").view(lookup).choices(key)])],
         directPhone:detail?.direct?detail.businessPhone:""};
     }
     let id=lookup.contacts[key]||lookup.crm_contact_ids[key];
@@ -331,7 +338,7 @@ function service(lookup,act,journal){
       return link?journal.lock("create-"+link,write):write();
     }
     const {r,crd}=await current();
-    const profile={key,crd,teams:lookup.team_choices?.[norm(r.company)]||[],company:r.company,name:r.fullName,fields:readFields(r),admin:elevated,
+    const profile={key,crd,teams:[...new Set([...(lookup.team_choices?.[norm(r.company)]||[]),...require("./advisor-teams").view(lookup).choices(crd)])],company:r.company,name:r.fullName,fields:readFields(r),admin:elevated,
       revision:hash(r),inactive:r.isActive===false,edited:r.edited};
     if(op==="match" || op==="detail"){
       if(lookup.quality_candidates){
