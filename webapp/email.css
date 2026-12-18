@@ -1167,7 +1167,7 @@
 .mail-desktop[data-stage="1"]{grid-template-columns:30% minmax(0,1fr)}
 .mail-desktop[data-stage="2"] .email-list{display:none}
 .mail-desktop .email-editor,.mail-desktop #emailSetupPreview{background:color-mix(in srgb,var(--panel) 77%,black);padding:22px 24px}
-.mail-desktop :is(.mail-options,.paper-review,.email-list){padding:22px 24px;background:var(--panel);border-right:1px solid var(--hair);overflow:auto;min-width:0}
+.mail-desktop :is(.mail-options,.paper-review-panel,.email-list){padding:22px 24px;background:var(--panel);border-right:1px solid var(--hair);overflow:auto;min-width:0}
 .mail-desktop h3,.mail-desktop .email-section-head h3{font-size:15px;margin:0}
 .mail-desktop .mail-heading{margin:0 0 12px}
 .mail-desktop .mail-heading h3{margin:0}
@@ -1240,11 +1240,11 @@
 .paper-totals b{display:block;font-size:23px;color:var(--ink)}
 .paper-totals div:first-child b{color:var(--accent)}
 .paper-totals div:nth-child(2) b{color:#f6bd64}
-.paper-review .email-timing-options{display:grid;grid-template-columns:1fr}
-.paper-review .email-schedule{margin:10px 0;border:0;padding:0;min-width:0}
-.paper-review legend{position:absolute;clip-path:inset(100%)}
-.paper-review .email-other-menu{position:static;margin:6px 0;max-width:100%}
-.paper-review .email-other-trigger{background:none;border:none;font-size:12px}
+.paper-review-panel .email-timing-options{display:grid;grid-template-columns:1fr}
+.paper-review-panel .email-schedule{margin:10px 0;border:0;padding:0;min-width:0}
+.paper-review-panel legend{position:absolute;clip-path:inset(100%)}
+.paper-review-panel .email-other-menu{position:static;margin:6px 0;max-width:100%}
+.paper-review-panel .email-other-trigger{background:none;border:none;font-size:12px}
 .mail-desktop .email-plan-days li{display:flex;align-items:center;gap:12px;padding:8px 0}
 .mail-desktop .email-plan-days i{flex:1;height:8px;border-radius:5px;background:linear-gradient(to right,var(--accent) var(--used),var(--hair) var(--used))}
 .mail-desktop .send-summary{border-block:1px solid var(--hair);margin-bottom:16px;color:var(--ink)}
@@ -1254,7 +1254,7 @@
 .mail-desktop .email-individual .email-section-head{padding-bottom:10px}
 .mail-desktop .email-material-review-actions{position:sticky;bottom:0;background:var(--panel);padding:8px 0;display:flex;flex-direction:row-reverse;gap:10px}
 .mail-desktop .email-material-review-actions button{width:auto;flex:none}
-.mail-desktop .email-families input,.paper-review input{accent-color:var(--accent)}
+.mail-desktop .email-families input,.paper-review-panel input{accent-color:var(--accent)}
 .mail-desktop .email-summary{position:relative;padding-right:80px}
 .mail-desktop .email-summary button{position:absolute;right:12px;top:calc(50% - 10px)}
 .mail-desktop .email-summary br{display:none}
@@ -1262,8 +1262,8 @@
 .mail-desktop .email-plan-days{display:block}
 .mail-desktop .email-plan-days li>span{width:105px}
 .mail-desktop .email-plan-days li>b{text-align:right;min-width:138px}
-.mail-desktop .paper-review .email-timing-options label{padding:12px;cursor:pointer}
-.mail-desktop .paper-review .email-timing-options label.selected{background:color-mix(in srgb,var(--accent) 12%,var(--panel))}
+.mail-desktop .paper-review-panel .email-timing-options label{padding:12px;cursor:pointer}
+.mail-desktop .paper-review-panel .email-timing-options label.selected{background:color-mix(in srgb,var(--accent) 12%,var(--panel))}
 @media(prefers-color-scheme:light){
  .mail-desktop .email-editor,.mail-desktop #emailSetupPreview{background:#edf2f6}
  .paper-counts span,.paper-totals div:nth-child(2) b{color:#845009}
@@ -1271,7 +1271,7 @@
 @media(max-width:760px){
  .mail-desktop .email-list .email-jump{flex:auto}
  .mail-desktop[data-stage="2"] .email-list{display:none}
- .mail-desktop .paper-review{padding:12px}
+ .mail-desktop .paper-review-panel{padding:12px}
  .mail-paper{min-height:0}
  .mail-desktop .email-material-review-actions{flex-wrap:wrap}
 }
@@ -1289,7 +1289,7 @@
 @media(min-width:761px) and (max-width:960px){
  #emailBody:has(.mail-desktop) .mail-steps{left:57%;gap:0}
  .mail-desktop .mail-columns,.mail-desktop[data-stage="2"]{grid-template-columns:minmax(330px,45%) minmax(0,1fr)}
- .mail-desktop .mail-options,.mail-desktop .paper-review,.mail-desktop #emailSetupPreview{padding:14px}
+ .mail-desktop .mail-options,.mail-desktop .paper-review-panel,.mail-desktop #emailSetupPreview{padding:14px}
 }
 
 /* Match the desktop letter to the Outlook-style preview, with independent
@@ -1775,3 +1775,62 @@ button.batch-discard:focus-visible{outline:2px solid currentColor;outline-offset
 .mail-paper .mate-associate button {background:transparent;color:var(--accent);border:0;font:inherit;font-size:13px;padding:8px 0;text-align:left}
 .mail-paper .email-mate-addr {overflow-wrap:anywhere;white-space:normal}
 .mail-paper .mate-tools input {min-width:0;flex:1}
+
+/* Recipient review and the status controls live outside the editor grid. */
+.mail-desktop .mail-options .email-summary button.paper-review {
+  display:inline-flex;align-items:center;justify-content:center;min-height:32px;padding:0 12px;
+  border:1px solid color-mix(in srgb,var(--accent) 40%,var(--hair));border-radius:8px;
+  background:color-mix(in srgb,var(--accent) 6%,var(--panel));color:var(--accent);
+  font:600 13px/1.2 "Segoe UI",system-ui,sans-serif;text-decoration:none;cursor:pointer
+}
+.email-body :is(.mail-next,.email-footer) .paper-counts {flex-wrap:wrap;gap:6px;min-width:0}
+.email-body :is(.mail-next,.email-footer) .paper-counts :is(span,b):has(.inspect-count) {
+  padding:0;background:none;color:var(--ink)
+}
+.paper-counts .inspect-count {
+  display:inline-flex;align-items:center;justify-content:center;min-height:30px;padding:4px 9px;
+  background:var(--panel);color:var(--ink);border:1px solid var(--hair);border-radius:7px;
+  font:500 12px/1.25 "Segoe UI",system-ui,sans-serif;cursor:pointer;white-space:nowrap
+}
+.paper-counts b .inspect-count,.paper-counts .inspect-count:hover,
+.mail-desktop .mail-options .email-summary button.paper-review:hover {
+  color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--panel));border-color:var(--accent)
+}
+.mail-next .ask-btn.primary,.email-footer .field-step {
+  display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;line-height:1.2
+}
+.mail-paper .ubs-bar {margin:0 20px;border-bottom:1px solid #dde5ec;color:#243950}
+.ubs-bar .ubs-line,.ubs-bar>span {padding-inline:0;font-weight:600}
+.ubs-bar small {font-weight:400;color:inherit;opacity:.8}
+.ubs-line select,.ubs-bar .ubs-line select {
+  box-sizing:border-box;width:128px;min-width:0;height:34px;padding:0 30px 0 12px;
+  appearance:none;border-radius:8px;cursor:pointer;font:500 13px "Segoe UI",system-ui,sans-serif;
+  background-color:var(--panel);color:var(--ink);border:1px solid var(--hair);
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%23748999' stroke-linecap='round' stroke-width='1.7'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 10px center;background-size:14px
+}
+.mail-paper .ubs-bar .ubs-line select {color:#233c50;background-color:white;border-color:#bccbd6}
+.ubs-line select:disabled {opacity:.65;cursor:default}
+.ubs-line select:not(:disabled):hover {border-color:#278b81}
+.ubs-line select:focus-visible,.inspect-count:focus-visible,.mate-associate button:focus-visible {
+  outline:2px solid #268f83;outline-offset:2px
+}
+.mate-associate:empty {display:none}
+.mate-associate>div {display:flex;align-items:center;flex-wrap:wrap;gap:3px 10px;padding:5px 0;font-size:12px}
+.mate-associate span {font-weight:600;overflow-wrap:anywhere}
+.mate-associate small {font:inherit;opacity:.85}
+.mail-paper>.mate-associate {margin:0 20px}
+.mail-paper .mate-associate,.mail-paper .mate-section {color:#486076}
+.mate-associate button,.mail-paper .mate-associate button {
+  border:1px solid #81bcb6;color:#09675d;background:#e9f6f4;padding:5px 10px;
+  border-radius:7px;font:600 12px/1.4 "Segoe UI",system-ui,sans-serif;cursor:pointer
+}
+.mate-associate button:hover {background:#cbeae6}
+.mate-office {font-weight:500;color:#117369;font-size:12px}
+.field-app :is(.mate-associate,.mate-section,.mate-office) {color:var(--accent)}
+.field-app .mate-associate button {color:var(--accent);background:var(--panel);border-color:var(--hair);min-height:44px}
+.field-app .ubs-bar .ubs-line select {height:44px;font-size:16px;padding-left:8px}
+@media(max-width:600px){
+  .mail-paper .ubs-bar,.mail-paper>.mate-associate {margin-inline:10px}
+  .mail-next .paper-counts {width:100%}
+}

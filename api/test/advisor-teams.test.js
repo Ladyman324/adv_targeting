@@ -54,3 +54,26 @@ test("a saved ACT! team survives the next directory build",()=>{
   const v=teams.view({...data,team_directory:pack({101:["27","Smith Group","a"],102:["27","Beta","b","The Smith Group."]})});
   assert.equal(v.update()[101].sz,2);
 });
+
+test("building matches use street and ZIP and respect ACT! corrections",()=>{
+  const a={line1:"123 North Main Street, Suite 10",postalCode:"30309-1234"};
+  const b={line1:"123 N. Main St. Ste 8",postalCode:"30309"};
+  const index=teams.view(data,{101:{businessAddress:a},102:{businessAddress:b}});
+  assert.equal(teams.relation(index,"101","102").office,true);
+  for(const changed of [{postalCode:"30308"},{line1:"125 N Main St"},{line1:""},{postalCode:""}]){
+    index.changes[102].businessAddress={...b,...changed};
+    assert.equal(teams.relation(index,"101","102").office,false);
+  }
+});
+test("selected same-firm CC remains actionable even after the search is cleared",async t=>{
+  const db=require("../shared/email-store"),registry=require("../shared/recipient-registry");
+  t.mock.method(db,"getMessage",async()=>({contactId:"101",recipientEmail:"a@example.test",teammateCcCrds:["102"]}));
+  t.mock.method(require("../shared/act-contact-context"),"service",()=>({teamView:async()=>teams.view({...data,contacts:{102:"mapped"}})}));
+  t.mock.method(registry,"verify",async()=>({teammates:[]}));
+  t.mock.method(registry,"resolve",async crd=>({crd,email:crd+"@example.test"}));
+  t.mock.method(require("../shared/email-suppress"),"blockedAmong",async()=>new Map());
+  const r=await teams.search({id:"rep"},{batchId:"test",messageId:"m"});
+  assert.equal(r.copies[0].associate,true);
+  assert.equal(r.copies[0].currentTeam,"Beta");
+  assert.equal(r.people.length,0);
+});

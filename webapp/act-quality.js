@@ -144,7 +144,23 @@ async function edit(key,create=null,after=null,suggestedTeam="",reviewCrd=""){
     control("user5").classList.toggle("dq-unfilled",!!create&&!control("user5").value&&!!programs.length);
   };
   form.oninput=hint;hint();
-  let link="",dirty=false;
+  let link="",dirty=!!suggestedTeam&&team.value!==f.department;
+  if(suggestedTeam){
+    const prompt=document.createElement("div");
+    prompt.className="dq-tools";
+    const label=document.createElement("span");
+    const already=teamKey(f.department)===teamKey(suggestedTeam);
+    label.textContent=already?"ACT! already lists this team.":f.department?
+      "Current ACT! team: "+f.department:"Proposed team: "+suggestedTeam;
+    prompt.append(label);
+    if(!already&&f.department){
+      const use=document.createElement("button");use.type="button";
+      use.textContent="Use "+suggestedTeam;
+      use.onclick=()=>{team.value=suggestedTeam;team.dispatchEvent(new Event("input",{bubbles:true}));team.focus();};
+      prompt.append(use);
+    }
+    form.before(prompt);
+  }
   form.addEventListener("input",()=>dirty=true);
   const match=main.querySelector("#dqMatch");
   function compare(m){

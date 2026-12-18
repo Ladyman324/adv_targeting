@@ -3920,28 +3920,28 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     const heading=text=>`<strong class="mate-section">${text}</strong>`;
     async function findCopies(){
       const query=filter.value.trim(),ticket=++version;
-      if(!picker.open||!m.contactId)return;
+      if((!picker.open&&!selected.size)||!m.contactId)return;
       if(query.length===1){list.inert=false;list.hidden=true;feedback.textContent="Type at least two characters.";return;}
       list.hidden=false;
       feedback.textContent="Searching...";
       list.inert=true;all.disabled=true;
       try{
         const result=await api("advisor_cc_search",{batchId:b.id,messageId:m.id,query});
-        if(ticket!==version||!picker.isConnected||filter.value.trim()!==query||!picker.open)return;
+        if(ticket!==version||!picker.isConnected||filter.value.trim()!==query||(!picker.open&&!selected.size))return;
         if(!Array.isArray(result.people))throw Error("Search unavailable.");
         teamName=result.teamName||"";
         const rows=result.people.filter(t=>!fixed.has(t.email));
-        for(const t of rows){ids.set(t.email,t.crd);directory.set(t.email,t);people.set(t.email,t.name);}
+        for(const t of [...rows,...(result.copies||[])]){ids.set(t.email,t.crd);directory.set(t.email,t);people.set(t.email,t.name);}
         if(!query){
           teamOptions.clear();
           for(const t of rows)if(t.teammate)teamOptions.add(t.email);
           all.textContent="Add all ("+teamOptions.size+")";
         }
-        const grouped=[[],[],[]];
-        for(const t of rows)grouped[t.teammate?0:t.same?1:2].push(t);
-        const rendered=grouped.map((group,i)=>group.length?heading(["Teammates","Same firm","Other firms"][i])+group.map(t=>
+        const grouped=[[],[],[],[]];
+        for(const t of rows)grouped[t.teammate?0:t.same?(t.sameBuilding?1:2):3].push(t);
+        const rendered=grouped.map((group,i)=>group.length?heading(["Teammates","Same firm &amp; same building","Same firm","Other firms"][i])+group.map(t=>
           `<label class="email-mate"><input type="checkbox" data-address="${esc(t.email)}">
-          <span class="email-mate-name">${esc(t.name)}</span><span class="email-mate-addr">${esc([t.firm,t.city,t.state].filter(Boolean).join(" / "))}<br>${esc(t.email)}</span></label>`).join(""):"").join("");
+          <span class="email-mate-name">${esc(t.name)}${t.sameBuilding&&(!t.same||t.teammate)?' <small class="mate-office">Same building</small>':""}</span><span class="email-mate-addr">${esc([t.firm,t.city,t.state].filter(Boolean).join(" / "))}<br>${esc(t.email)}</span></label>`).join(""):"").join("");
         list.innerHTML=rendered;
         options.clear();
         for(const box of list.querySelectorAll("[data-address]")){
@@ -3957,16 +3957,32 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       }
     }
     const associate=document.createElement("div");
-    associate.className="mate-associate";feedback.after(associate);
+    associate.className="mate-associate";
+    cc.after(associate);
+    const inside=associate.cloneNode();
+    tools.after(inside);
     function offerTeam(){
-      associate.replaceChildren();
+      associate.replaceChildren();inside.replaceChildren();
       for(const a of selected){
         const t=directory.get(a);
-        if(!t?.associate||!teamName||!window.ActQuality?.associate)continue;
-        const link=document.createElement("button");link.type="button";
-        link.textContent="Add "+t.name+" to "+teamName+" in ACT!";
-        link.onclick=()=>window.ActQuality.associate(t.crd,teamName,()=>{t.associate=false;findCopies();});
-        associate.append(link);
+        if(!t?.same||t.teammate)continue;
+        const row=document.createElement("div");
+        const who=document.createElement("span");
+        who.textContent=(t.name||a)+(t.sameBuilding?" \u00b7 Same building":"");
+        row.append(who);
+        if(t.associate&&teamName&&window.ActQuality?.associate){
+          const link=document.createElement("button");link.type="button";
+          link.textContent=t.currentTeam?"Review team in ACT!":"+ Add as teammate";
+          link.title="Review "+(t.name||a)+" for "+teamName+" in ACT!";
+          link.onclick=()=>window.ActQuality.associate(t.crd,teamName,()=>{findCopies();});
+          row.append(link);
+        }else{
+          const reason=document.createElement("small");
+          reason.textContent=!teamName?"No team named for the primary advisor":
+            !t.linked?"Link this contact to ACT! first":"Verify the team in ACT! first";
+          row.append(reason);
+        }
+        (picker.open?inside:associate).append(row);
       }
     }
     if (/^\d{3,12}$/.test(m.contactId) && !b.parentBatchId) {
@@ -4048,7 +4064,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       paint();
     };
     paint();
-    if(picker.open)findCopies();
+    if(picker.open||selected.size)findCopies();
     if(sheet&&picker.open)sheet.showModal();
 
     function choose(addresses,add){
@@ -4231,7 +4247,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     }
     const summary=editor.querySelector(".send-summary"), schedule=footer.querySelector(".email-schedule");
     const review=document.createElement("aside");
-    review.className="paper-review";
+    review.className="paper-review-panel";
     grid.prepend(review);
     review.innerHTML=`<h3>Review batch</h3><div class="paper-card"><strong>${esc(title)}</strong>
       <small>${esc(b.templateName||b.commonSubject||b.name)} · ${esc(b.graphMailbox||catalog?.connection?.mailbox)}</small>
@@ -4690,7 +4706,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       const section=document.createElement("label");
       section.className="ubs-line";
       const current=m.materialStrategies?.length===1?m.materialStrategies[0]:"both";
-      section.innerHTML='<span>Strategy selection<small>'+esc(m.commentaryReason)+'</small></span><select '+(locked?"disabled":"")+'>'+commentaryOptions(current)+'</select>';
+      section.innerHTML='<span>Materials<small>'+esc(m.commentaryReason)+'</small></span><select aria-label="Material strategy" '+(locked?"disabled":"")+'>'+commentaryOptions(current)+'</select>';
       bar.title=m.commentaryReason;
       bar.append(section);
       section.onchange=async e=>{

@@ -104,14 +104,18 @@ const materialAvailability = require("../api/shared/email-materials")
         if(op==="advisor_cc_search"){
           const m=batch.messages.find(x=>x.id===input.messageId);
           const people=(m.teammatesAvailable||[]).map(t=>({...t,teammate:true,same:true}));
+          const nearby={name:"Dane Allen",email:"dane@example.test",crd:"992",same:true,sameBuilding:true,associate:true,linked:true};
+          const copies=m.teammateCcCrds?.includes("992")?[nearby]:[];
+          if(input.query==="Dane"||copies.length)people.push(nearby);
           if(input.query==="Other")people.push({crd:"991",name:"Other Advisor",email:"other@example.test",firm:"Other Firm",same:false});
-          return route.fulfill({json:{people:people.filter(t=>t.name.toLowerCase().includes(input.query.toLowerCase()))}});
+          return route.fulfill({json:{teamName:"Example Group",copies,people:people.filter(t=>t.name.toLowerCase().includes(input.query.toLowerCase()))}});
         }
         if(op==="update_message_cc"){
           if(input.saveDefault)return route.fulfill({json:{saved:input.teammates.length}});
           const m=batch.messages.find(m=>m.id===input.messageId);
           await new Promise(resolve=>setTimeout(resolve,125));
-          m.cc=m.teammateCc=input.teammates;
+          m.cc=m.teammateCc=input.teammates.map(t=>t.email||t);
+          m.teammateCcCrds=input.teammates.map(t=>t.crd).filter(Boolean);
           batch.messages=batch.messages.filter(x=>!m.cc.includes(x.recipientEmail));
           batch.batch.recipientCount=batch.messages.length;
           return route.fulfill({json:batch});
@@ -334,22 +338,27 @@ const materialAvailability = require("../api/shared/email-materials")
       await page.locator(".paper-to").getByText("No eligible teammates").waitFor();
       await page.locator('.email-jump [data-index="0"]').click();
       await page.getByRole("button",{name:"+ Add CC"}).click();
+      await page.evaluate(()=>window.ActQuality={associate:(id,team)=>{window.testAssociate=[id,team];}});
       const advisorQuery=page.getByRole("searchbox",{name:"Search advisors or firms"});
       await advisorQuery.fill("Other");
       await page.getByRole("checkbox",{name:/Other Advisor/}).click();
       assert.match(dialogs.pop(),/Other Firm/);
       assert.equal(await page.getByRole("checkbox",{name:/Other Advisor/}).isChecked(),false);
-      await advisorQuery.fill("");
-      await page.getByRole("checkbox",{name:/Dana Adams/}).check();
-      await page.locator(".paper-cc").getByText("Dana Adams").waitFor();
+      await advisorQuery.fill("Dane");
+      await page.getByText("Same firm & same building",{exact:true}).waitFor();
+      await page.getByRole("checkbox",{name:/Dane Allen/}).check();
+      await page.locator(".paper-cc").getByText("Dane Allen").waitFor();
       await page.waitForFunction(()=>!document.querySelector(".mate-tools span").textContent.includes("Saving"));
       await page.locator(".paper-team").click();
       assert.equal(await page.locator(".email-mates-list").isVisible(),false);
+      await page.getByRole("button",{name:"+ Add as teammate"}).click();
+      assert.deepEqual(await page.evaluate(()=>window.testAssociate),["992","Example Group"]);
       await page.getByRole("button",{name:"Edit CC"}).click();
-      await page.getByRole("checkbox",{name:/Dana Adams/}).uncheck();
+      await page.getByRole("checkbox",{name:/Dane Allen/}).uncheck();
       await page.locator(".paper-cc").waitFor({state:"hidden"});
       await page.waitForFunction(()=>!document.querySelector(".mate-tools span").textContent.includes("Saving"));
-      assert.deepEqual(calls.filter(c=>c.op==="update_message_cc").map(c=>c.input.teammates),[["dana@example.test"],[]]);
+      assert.deepEqual(calls.filter(c=>c.op==="update_message_cc").map(c=>c.input.teammates),[[{email:"dane@example.test",crd:"992"}],[]]);
+      await advisorQuery.fill("");
       const settled=async()=>page.waitForFunction(()=>!document.querySelector(".mate-tools span")?.textContent.includes("Saving"));
       await settled();
       await page.getByRole("button",{name:"Add all (2)"}).click();

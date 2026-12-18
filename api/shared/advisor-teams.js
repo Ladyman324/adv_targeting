@@ -42,7 +42,7 @@ function directory(lookup){
     const target=groups.get(key(firm,department));
     if(target&&target.keys.size<=1)saved[id]={department};
   }
-  const index={people,teams,groups,firmNames,search,saved};
+  const index={people,teams,groups,firmNames,search,saved,linked:lookup.contacts||{}};
   cache.set(lookup,index);
   return index;
 }
@@ -92,12 +92,24 @@ function sameFirm(index,a,b){
   return !!firm && firm===index.people[b]?.[1];
 }
 
+// A shared city, zip or firm is not enough. Ignore suites, but keep street numbers and directions.
+function building(address){
+  const zip=String(address?.postalCode||"").trim().match(/^(\d{5})(?:-\d{4})?$/)?.[1];
+  const line=String(address?.line1||"").toLowerCase().replace(/[.,]/g," ")
+    .replace(/\s+(?:(?:suite|ste|unit|fl|floor|room|rm)\s*#?\s*[\w-]+|#\s*[\w-]+|\d+(?:st|nd|rd|th)\s+floor)\s*$/,"")
+    .trim().replace(/\s+/g," ");
+  if(!zip||!line||!/\d/.test(line)||/\bp\s*o\s*box\b/.test(line))return "";
+  const abbreviations={street:"st",avenue:"ave",road:"rd",drive:"dr",boulevard:"blvd",parkway:"pkwy",
+    plaza:"plz",lane:"ln",court:"ct",highway:"hwy",north:"n",south:"s",east:"e",west:"w"};
+  return zip+" "+line.split(" ").map(w=>Object.hasOwn(abbreviations,w)?abbreviations[w]:w).join(" ");
+}
 function relation(index,a,b){
   const same=sameFirm(index,a,b);
   const k=index.groupFor(a), group=index.groups.get(k);
   const team=!!(same && k && index.groupFor(b)===k && !(group?.keys.size>1));
-  const here=index.people[a]?.[4]?.businessAddress, there=index.people[b]?.[4]?.businessAddress;
-  const office=!!(here?.line1 && here.postalCode && normalize(here.line1)===normalize(there?.line1) && here.postalCode===there?.postalCode);
+  const address=id=>index.changes[id]?.businessAddress||index.people[id]?.[4]?.businessAddress;
+  const here=building(address(a));
+  const office=!!here && here===building(address(b));
   return {same,team,office};
 }
 async function search(who,input){
@@ -124,7 +136,11 @@ async function search(who,input){
   }
   candidates.delete(id);
   const people=[];
-  const ids=[...candidates].slice(0,80);
+  // Rehydrate selected copies even after the search is cleared or the editor is reopened.
+  const chosen=new Set((message.teammateCcCrds||[]).map(String));
+  const ids=[...new Set([...chosen,...[...candidates].slice(0,80)])];
+  const teamName=index.groups.get(index.groupFor(id))?.name||index.changes[id]?.department;
+  const identifiable=!!teamName&&index.members(index.groupFor(id)).length>0;
   for(let i=0;i<ids.length;i+=6){
     const rows=await Promise.all(ids.slice(i,i+6).map(async crd=>{
       let r;
@@ -132,14 +148,18 @@ async function search(who,input){
       const rel=relation(index,id,crd);
       const [name,firm,city,state]=index.people[crd]||[];
       const teammate=rel.team||(!index.edited.has(id)&&!index.edited.has(crd)&&hints.has(crd)&&rel.same);
-      if(!q&&!teammate)return null;
+      if(!chosen.has(crd)&&!q&&!teammate)return null;
+      const linked=!!index.linked[crd];
+      const currentTeam=index.changes[crd]?.department??index.teams[crd]?.[1];
       return {crd,name:r.name||name,email:r.email,firm:firm||r.firm,city,state,teammate,same:rel.same,
-        associate:rel.same&&!teammate&&!!r.actContactId&&!index.groupFor(crd)&&index.members(index.groupFor(id)).length>0};
+        sameBuilding:rel.office, currentTeam,linked,
+        associate:rel.same&&!teammate&&linked&&identifiable};
     }));
     people.push(...rows.filter(Boolean));
   }
-  const teamName=index.groups.get(index.groupFor(id))?.name||index.changes[id]?.department;
   const blocked=people.length?await require("./email-suppress").blockedAmong(people.map(p=>({contactId:p.crd,email:p.email}))):new Map();
-  return {people:people.filter(p=>!blocked.has(p.email)),teamName,firm:index.people[id]?.[1]||main.firm};
+  const eligible=people.filter(p=>!blocked.has(p.email));
+  return {people:eligible.filter(p=>candidates.has(p.crd)),copies:eligible.filter(p=>chosen.has(p.crd)),
+    teamName,firm:index.people[id]?.[1]||main.firm};
 }
 module.exports={teamData,normalize,directory,view,sameFirm,relation,search};
