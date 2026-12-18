@@ -124,6 +124,22 @@
     date.setDate(date.getDate() + offset);
     return new Date(date.getTime() - date.getTimezoneOffset()*60000).toISOString().slice(0,10);
   }
+  const lookbackDays = 14;
+  const weekdayDate = new Intl.DateTimeFormat("en-US", {weekday:"short",month:"short",day:"numeric",timeZone:"UTC"});
+  function activityDayControl(selected) {
+    const days = Array.from({length:lookbackDays + 1}, (_,i) => localDay(-i));
+    const stale = selected && !days.includes(selected);
+    return `<label class="ca-inline"><span class="ca-label">Date</span>
+      <select required data-ca-day>
+        ${stale ? '<option value="" selected disabled>Choose a date</option>' : ""}
+        ${days.map((day,i) => {
+          const date = new Date(day);
+          const label = i < 2 ? (i ? "Yesterday" : "Today") + " &middot; " + dateOnlyText.format(date) : weekdayDate.format(date);
+          return `<option value="${day}"${day === selected ? " selected" : ""}>${label}</option>`;
+        }).join("")}
+      </select>
+    </label>`;
+  }
   function loadStaff() {
     if (!staff) staff = request("/api/log?staff=1").then(data => {
       if (!Array.isArray(data.people)) staff = null;
@@ -540,9 +556,9 @@
         ${["connected","voicemail","no-answer"].map(selectedResult).join("")}
       </div>
       <div class="ca-prompt-actions">
+        <button type="button" class="ca-text" data-ca-cancel>Not now</button>
         <button type="button" class="ca-text" data-ca-more aria-expanded="${state.more}">
           More options <span aria-hidden="true">▾</span></button>
-        <button type="button" class="ca-text" data-ca-cancel>Not now</button>
       </div>${lower}`;
       return `<div class="ca-result-grid" role="group" aria-label="Call result">
         ${["connected","voicemail","no-answer"].map(selectedResult).join("")}
@@ -608,22 +624,9 @@
         return;
       }
       const selected = [...state.attendees.values()];
-      if(state.kind==="email"){
-        region.innerHTML=`<form class="ca-form ca-exchange" id="${formId}">
-          ${sheet ? fieldHeading(false) : ""}
-          <div class="ca-log-fields"><label class="ca-inline"><span class="ca-label">Date</span>
-            <input required type="date" data-ca-day value="${state.day || localDay()}" max="${localDay()}" min="${localDay(-14)}">
-          </label></div>
-          <textarea class="ca-note" rows="3" required maxlength="4000" data-ca-note aria-label="Email exchange summary" placeholder="What did you discuss?">${escape(state.note)}</textarea>
-          <small>ACT! result &middot; E-mail Sent. This only saves a note.</small>
-        </form>`;
-        const day=region.querySelector("[data-ca-day]");
-        day.onchange=()=>{state.day=day.value;};
-        showSheet();
-        return;
-      }
+      const exchange = state.kind === "email";
       const placeholder = state.kind === "meeting" ? "Note on meeting" : "Note on call";
-      region.innerHTML = `<form class="ca-form" id="${formId}">
+      region.innerHTML = `<form class="ca-form${exchange ? " ca-exchange" : ""}" id="${formId}">
         ${sheet ? fieldHeading(false)
           : state.kind === "call" ? `<div class="ca-group">${resultControls()}</div>` : ""}
         <div class="ca-inline"><span class="ca-label">Products</span>
@@ -644,17 +647,16 @@
             const name=escape(materialNames.get(tag) || tag);
             return `<button type="button" data-remove-material="${escape(tag)}" aria-label="Remove ${name}"><span>${name}</span><span aria-hidden="true">&times;</span></button>`;
           }).join("")}</div>` : ""}
-          ${config.saveConnected ? "" : `<label class="ca-inline"><span class="ca-label">Date</span>
-            <input type="date" data-ca-day value="${state.day || localDay()}" max="${localDay()}" min="${localDay(-14)}">
-          </label>`}
-          ${state.result==="do-not-call" ? "" : `<label class="ca-inline"><span class="ca-label">Follow-up</span>
+          ${config.saveConnected ? "" : activityDayControl(state.day)}
+          ${exchange || state.result==="do-not-call" ? "" : `<label class="ca-inline"><span class="ca-label">Follow-up</span>
             <select data-ca-follow>${[["","None"],["0","Today"],["1","Tomorrow"],["7","In one week"],["14","In two weeks"],["30","In 30 days"],["date","Choose date"]].map(([v,t])=>`<option value="${v}" ${v===state.follow?"selected":""}>${t}</option>`).join("")}</select>
           </label>
           ${state.follow==="date" ? `<label class="ca-inline"><span class="ca-label">Remind on</span>
             <input type="date" aria-label="Reminder date" data-follow-day value="${state.followDay || localDay()}" min="${localDay()}" max="${localDay(365)}">
           </label>` : ""}`}
         </div>
-        <div class="ca-inline"><span class="ca-label">Attendees</span>
+        ${exchange ? `<textarea class="ca-note" rows="3" required maxlength="4000" data-ca-note aria-label="Email exchange summary" placeholder="What did you discuss?">${escape(state.note)}</textarea>
+          <small>ACT! result &middot; E-mail Sent. This only saves a note.</small>` : `<div class="ca-inline"><span class="ca-label">Attendees</span>
           <div class="ca-attendees">
             <span data-ca-defaults>${defaultAttendees()}</span>
             ${selected.map(person => attendeeChip(person.name, matchKey(person), person.usedName)).join("")}
@@ -665,7 +667,7 @@
         ${sheet ? '<div class="ca-voice"><div class="ca-note-box">' : ""}
         <textarea class="ca-note" rows="2" maxlength="4000" data-ca-note aria-label="${placeholder}"
           placeholder="${placeholder}"${sheet ? ` aria-describedby="${formId}-dictate"` : ""}>${escape(state.note)}</textarea>
-        ${sheet ? `</div><p class="ca-dictate-hint" id="${formId}-dictate">To dictate, tap the note and use the microphone on your keyboard.</p></div>` : ""}
+        ${sheet ? `</div><p class="ca-dictate-hint" id="${formId}-dictate">To dictate, tap the note and use the microphone on your keyboard.</p></div>` : ""}`}
       </form>`;
       showSheet();
       const pickerEl = region.querySelector("[data-ca-material]");
@@ -1004,6 +1006,15 @@
       if (saving || !state || (state.kind === "call" && !state.result)) return;
       const chosen = state;
       if(chosen.kind==="email" && !chosen.note.trim())return;
+      // Recheck at save in case the sheet stayed open across midnight.
+      const dateControl = region.querySelector("[data-ca-day]");
+      if (dateControl) chosen.day = dateControl.value;
+      if ((dateControl || chosen.day) && (!/^\d{4}-\d{2}-\d{2}$/.test(chosen.day) ||
+          chosen.day < localDay(-lookbackDays) || chosen.day > localDay())) {
+        renderForm();
+        showStatus("Choose today or a date within the past 14 days.", true);
+        return;
+      }
       if (chosen.result === "wrong-number" && chosen.phone.replace(/\D/g, "").length < 5) {
         showStatus("There’s no phone number on this activity to flag.", true); return;
       }

@@ -148,7 +148,7 @@ test("ACT! Meeting Held uses the live catalog result, preserves time, and verifi
   assert.equal(activities.find(c => c.method==="POST").body.isTimeless,true);
 });
 
-test("date-only calls and meetings allow the last fourteen calendar days and reject older and future dates", () => {
+test("date-only calls, emails and meetings allow the last fourteen calendar days and reject older and future dates", () => {
   const now = Date.parse("2026-11-02T04:30:00Z"); // November 1 in California after the DST change.
   const day = occurredOn => draft({ occurredOn, timeZone:"America/Los_Angeles" });
   const boundary = validate(user,day("2026-10-18"),now);
@@ -159,6 +159,10 @@ test("date-only calls and meetings allow the last fourteen calendar days and rej
   assert.throws(() => validate(user,day("2026-11-02"),now), /on or before today/);
   assert.throws(() => validate(user,day("2026-02-30"),now), /valid activity date/);
   assert.throws(() => validate(user,draft({ occurredAt:"2026-10-17T18:00:00Z" }),now), /past 14 days/);
+  const email = date => validate(user,{ ...day(date), activityType:"email", products:[], attendees:[], note:"Discussion" },now);
+  assert.equal(email("2026-10-18").occurredOn,"2026-10-18");
+  assert.throws(() => email("2026-10-17"), /past 14 days/);
+  assert.throws(() => email("2026-11-02"), /on or before today/);
   const call = fields => validate(user,{ ...fields, activityType:"call",result:"connected" },now);
   assert.equal(call(day("2026-10-18")).occurredOn,"2026-10-18");
   assert.throws(() => call(day("2026-10-17")), /past 14 days/);
@@ -399,7 +403,7 @@ test("one optional follow-up in the same transaction survives a retried meeting"
 
 test("manual email summary logs one verified ACT history entry without sending mail",async()=>{
   const table=fakeTable(),deps={store:{contactActivityTable:async()=>table}};
-  const body=draft({activityType:"email",products:[],attendees:[],note:"Requested next quarter numbers"});
+  const body=draft({activityType:"email",products:["LCV"],materials:["CFV"],attendees:[],note:"Requested next quarter numbers"});
   const {activity}=await save(user,body,deps);
   await save(user,body,deps);
   assert.equal(table.data.size,2);
@@ -418,6 +422,9 @@ test("manual email summary logs one verified ACT history entry without sending m
   assert.equal(result.status,"written");
   assert.equal(task.activityTypeId,0);
   assert.match(task.subject,/Email exchange/);
+  assert.match(task.details,/LCV/);
+  assert.match(task.details,/CFV/);
+  assert.throws(()=>validate(user,{...body,remindAt:"2030-01-01"}),/current contact/);
   assert.ok(task.details.includes(body.note));
   assert.deepEqual(clear.result,{id:16,name:"E-mail Sent"});
   const entries=merge(body.crd,[{...activity,actHistoryIds:["h"]}],[],[{id:"h",details:task.details}],[]);

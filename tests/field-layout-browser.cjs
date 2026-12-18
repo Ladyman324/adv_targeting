@@ -541,6 +541,11 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal(await sheet.isVisible(),false);
       await buildingRoster.getByRole("button",{name:"Log meeting"}).tap();
       const logSheet = page.getByRole("dialog",{name:"Log meeting"});
+      const activityDay=logSheet.locator("select[data-ca-day]");
+      const activityDates=await activityDay.locator("option").evaluateAll(nodes=>nodes.map(n=>n.value));
+      assert.equal(activityDates.length,15);
+      assert.equal(Date.parse(activityDates[0])-Date.parse(activityDates[14]),14*86400000);
+      await activityDay.selectOption(activityDates[14]);
       const materials=logSheet.locator("[data-ca-material]");
       await materials.locator("option").nth(2).waitFor({state:"attached"});
       assert.equal(await materials.locator("option").nth(1).textContent(),"All-Cap Value Portfolio Discussion");
@@ -552,8 +557,9 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
         return [box.x,box.width,box.height,getComputedStyle(el).fontSize];
       }));
       assert.equal(sizesLog.length,4);
+      assert.equal(await activityDay.inputValue(),activityDates[14]);
       assert.deepEqual(await logSheet.locator(".ca-log-fields input[type=date]").evaluateAll(nodes=>
-        nodes.map(n=>getComputedStyle(n).alignItems)),["center","center"]);
+        nodes.map(n=>getComputedStyle(n).alignItems)),["center"]);
       assert(sizesLog.every(([x,w,h,f])=>x===sizesLog[0][0] && w===sizesLog[0][1] && h===44 && f==="16px"),JSON.stringify(sizesLog));
       assert(await logSheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       await logSheet.locator("[data-remove-material]").tap();
@@ -628,12 +634,20 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal((await logEmail.boundingBox()).height,meetingBox.height);
       await logEmail.click();
       const logPane=page.locator(".ca-sheet[open]");
+      assert.equal(await logPane.locator("select[data-ca-day] option").count(),15);
       await logPane.locator("[data-ca-note]").fill("Discussed portfolio priorities");
       assert.equal(await logPane.locator(".ca-save").isEnabled(),true);
       assert.equal(await logPane.locator(".ca-save").innerText(),"Log to ACT!");
-      assert.equal(await logPane.locator("[data-ca-product]").count(),0);
+      assert.equal(await logPane.locator("[data-ca-product]").count(),5);
+      assert.equal(await logPane.locator("[data-ca-follow],[data-ca-picker]").count(),0);
+      await logPane.locator('[data-ca-product="LCV"]').tap();
+      await logPane.locator("[data-ca-material]").selectOption({index:1});
+      assert.equal(await logPane.locator("[data-remove-material]").count(),1);
+      assert.equal(await logPane.locator('[data-ca-product="LCV"]').getAttribute("aria-pressed"),"true");
+      assert.equal(await logPane.locator("[data-ca-note]").inputValue(),"Discussed portfolio priorities");
       await logPane.locator("[data-ca-note]").fill("");
       assert.equal(await logPane.locator(".ca-save").isDisabled(),true);
+      page.once("dialog",dialog=>dialog.accept());
       await logPane.locator(".ca-cancel").click();
       await logPane.waitFor({state:"hidden"});
       const tabs = fieldHistory.getByRole("group",{name:"Filter activity"});
@@ -803,6 +817,12 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       assert.equal(writes.length, 0);
 
       await page.locator("#settingsBtn").tap();
+      for(const [id,control] of [["preferences","#setRadius"],["calling","#setAuto"],["email","[data-signature-settings]"],["account","#setSignOut"]]){
+        await page.locator(`[data-settings-to="${id}"]`).tap();
+        assert.equal(await page.locator(control).evaluate(n=>!!n.closest("[data-settings-page]:not([hidden])")),true);
+        assert(await page.locator("#settings").evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+        await page.locator("[data-settings-back]").tap();
+      }
       await page.locator("[data-field-work-open]").tap();
       const work = page.getByRole("dialog", { name: "Needs attention" });
       await work.getByText("Mark done", { exact: true }).tap();

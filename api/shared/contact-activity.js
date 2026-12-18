@@ -70,7 +70,7 @@ function validate(who, body, now = Date.now()) {
   const occurrence = occurrenceDate(body, now);
   const exchange = kind==="email";
   if(exchange && !text(body.note,4000)) throw error("Enter a summary of the email exchange.");
-  if(exchange && (body.attendees?.length || body.omitDefaultAttendees?.length || body.products?.length || body.materials?.length || body.remindAt))
+  if(exchange && (body.attendees?.length || body.omitDefaultAttendees?.length || body.remindAt))
     throw error("Log an email exchange for the current contact only.");
   if (kind !== "call" ? result !== "" : !Object.hasOwn(RESULTS, result) || result === "attempted" || result === "gatekeeper")
     throw error("Choose a valid call result.");

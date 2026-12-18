@@ -3376,6 +3376,19 @@ async function showMailMessage(crd, id){
  * benefits from silently -- not a control panel for the app. Anything that
  * would need explaining does not belong on a phone screen.
  */
+function showSettingsPage(id){
+  const root = $("settingsInner");
+  const link = root.querySelector(`[data-settings-to="${id}"] strong`);
+  root.querySelectorAll("[data-settings-page]").forEach(page => {
+    page.hidden = page.dataset.settingsPage !== id;
+  });
+  const back = root.querySelector("[data-settings-back]");
+  back.hidden = !id;
+  root.querySelector("h2").textContent = link?.textContent || "Settings";
+  $("settings").scrollTop = 0;
+  return back;
+}
+
 function renderSettings(){
   const el = $("settings");
   el.hidden = !settingsOpen;
@@ -3383,14 +3396,26 @@ function renderSettings(){
   const S = Dial.state;
   const g = (k, d) => Dial.setting(k, d);
   $("settingsInner").innerHTML = `
-    <button id="settingsClose" aria-label="Close">&times;</button>
-    <h2>Settings</h2>
+    <div class="set-heading">
+      <button type="button" data-settings-back aria-label="Back to settings" hidden>&lsaquo;</button>
+      <h2>Settings</h2>
+      <button id="settingsClose" aria-label="Close">&times;</button>
+    </div>
+    <div data-settings-page="">
+      <p class="set-note">Settings sync across desktop and Field.</p>
+      ${[
+        ["preferences","Preferences","Starting list, location and distance",'<path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>'],
+        ["calling","Calling","Auto-dial",FIELD_PHONE_ICON],
+        ["email","Email &amp; ACT!","Signature and email settings",FIELD_MAIL_ICON],
+        ["account","Account &amp; Help","Sign-in and training",'<circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>']
+      ].map(([id,title,hint,icon])=>`<button type="button" data-settings-to="${id}">
+        ${icon.startsWith("<svg") ? icon : `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>`}
+        <span><strong>${title}</strong><small>${hint}</small></span><span aria-hidden="true">&rsaquo;</span>
+      </button>`).join("")}
+      <p class="set-actions"><button type="button" class="set-btn" data-field-work-open>Needs attention</button></p>
+    </div>
+    <div data-settings-page="preferences" hidden>
     <label class="set-row" hidden id="fieldTerritorySetting"></label>
-    <p class="set-note">Saved to your account, so the desk and the phone agree.</p>
-    <p class="set-actions"><button type="button" class="set-btn" data-field-work-open>Needs attention</button></p>
-
-    ${TrainingVideo.settingsCard()}
-
     <label class="set-row">
       <span>List that opens first</span>
       <select id="setList">
@@ -3417,6 +3442,16 @@ function renderSettings(){
       <p class="set-sub">Open the location menu to choose a city or ZIP.</p>
     </div>
 
+    </div>
+    <div data-settings-page="calling" hidden>
+    <label class="set-row set-check">
+      <input type="checkbox" id="setAuto"${S.auto.on ? " checked" : ""}>
+      <span>Auto-dial the next call</span>
+    </label>
+
+      <p class="set-sub">Advance to the next call after saving an outcome.</p>
+    </div>
+    <div data-settings-page="email" hidden>
     <div class="set-row set-block">
       <span>Email signature</span>
       <p class="set-sub">Your Microsoft 365 contact details and the corporate disclosure are included automatically.</p>
@@ -3428,10 +3463,9 @@ function renderSettings(){
       <span>Write app emails to ACT!</span>
     </label><p class="set-sub">Off by default. Use only if your sent email is not already recorded in ACT!. EIC employees are excluded.</p>` : ""}
 
-    <label class="set-row set-check">
-      <input type="checkbox" id="setAuto"${S.auto.on ? " checked" : ""}>
-      <span>Auto-dial the next call</span>
-    </label>
+    </div>
+    <div data-settings-page="account" hidden>
+    ${TrainingVideo.settingsCard()}
 
     <div class="set-row set-block" id="setAdmin" hidden>
       <span>Email administration</span>
@@ -3451,6 +3485,7 @@ function renderSettings(){
       <button type="button" id="setSignOut" class="set-signout">Log out</button>
     </div>
 
+    </div>
     <p class="set-saved" id="setSaved"></p>`;
 
   territorySetting();
@@ -4804,7 +4839,21 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#settingsBtn")) {
     settingsOpen = true;
     renderSettings();
-    Dial.loadSettings().then(() => { if (settingsOpen) renderSettings(); });
+    Dial.loadSettings().then(() => {
+      if (settingsOpen && !$("settingsInner").querySelector("[data-settings-back]")?.hidden) return;
+      if (settingsOpen) renderSettings();
+    });
+    return;
+  }
+  const section = e.target.closest("[data-settings-to]");
+  if (section) {
+    showSettingsPage(section.dataset.settingsTo).focus();
+    return;
+  }
+  if (e.target.closest("[data-settings-back]")) {
+    const id = $("settingsInner").querySelector("[data-settings-page]:not([hidden])").dataset.settingsPage;
+    showSettingsPage("");
+    $("settingsInner").querySelector(`[data-settings-to="${id}"]`).focus();
     return;
   }
   if (e.target.closest("#settingsClose")) {

@@ -1445,3 +1445,28 @@ body:not([data-field-section="advisors"]):is([data-field-section="lists"],[data-
 .field-office + .field-inline-building{min-height:44px}
 
 .advisor-rows .acts[hidden]{display:none}
+
+#settings .set-heading {
+  display:flex; align-items:center; gap:8px; position:sticky; top:-16px; z-index:1;
+  background:var(--panel); min-height:52px; margin-top:-10px;
+}
+#settings .set-heading h2 {margin:0;flex:1}
+#settings .set-heading button {
+  position:static; width:44px; height:44px; background:none; border:0;
+  color:var(--muted); font-size:25px;
+}
+#settings [data-settings-back] {color:var(--accent); margin-left:-12px; font-size:30px}
+#settings [hidden] {display:none}
+#settings [data-settings-to] {
+  display:grid; grid-template-columns:24px 1fr auto; align-items:center;
+  gap:12px; width:100%; padding:14px 4px; color:var(--ink); text-align:left;
+  background:transparent; border:0; border-bottom:1px solid var(--hair); font:inherit;
+}
+#settings [data-settings-to]:active {background:var(--panel-2)}
+#settings [data-settings-to] svg {
+  width:21px; height:21px; color:var(--accent); fill:none; stroke:currentColor;
+  stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round;
+}
+#settings [data-settings-to] strong {font-size:15px; font-weight:600}
+#settings [data-settings-to] small {display:block; margin-top:3px; font-size:13px; color:var(--muted)}
+#settings [data-settings-to] span:last-child {font-size:22px; color:var(--muted)}
