@@ -252,12 +252,20 @@ const materialAvailability = require("../api/shared/email-materials")
         await page.locator(".email-individual .ubs-line select").waitFor({timeout:3000});
         await page.locator("#emailOneBodyEditor").evaluate(el=>el.style.minHeight="1600px");
         await sticky(".email-pager");
+        const subjectOffset=()=>page.locator("#emailOneSubject").evaluate(el=>{
+          const scroller=document.getElementById("emailBody");
+          return Math.round(el.getBoundingClientRect().top+scroller.scrollTop);
+        });
+        const originalTop=await subjectOffset();
+        assert.equal(await page.locator(".field-recipient-status .email-fine").count(),1);
+        assert.equal(await page.locator(".field-recipient-status .email-drop").textContent(),"Remove");
         const pager=page.locator(".email-pager");
         const next=pager.getByRole("button",{name:"Next recipient"});
         assert.ok((await next.boundingBox()).width>=44);
         await next.click();
         await pager.getByText(created.recipients[1].email,{exact:true}).waitFor();
         await pager.getByText(created.recipients[1].name,{exact:true}).waitFor();
+        assert.equal(await subjectOffset(),originalTop,"Changing recipient moved the subject");
         await pager.getByRole("button",{name:"Previous recipient"}).click();
         await pager.getByText(created.recipients[0].email,{exact:true}).waitFor();
         await page.locator(".paper-team").click();
@@ -266,6 +274,7 @@ const materialAvailability = require("../api/shared/email-materials")
         await page.waitForFunction(()=>!document.querySelector(".mate-tools span")?.textContent.includes("Saving"));
         await sheet.getByRole("button",{name:"Done"}).click();
         await page.locator(".paper-cc").getByText("Dana Adams").waitFor();
+        assert.equal(await subjectOffset(),originalTop,"Adding a CC moved the subject");
         assert.equal(await page.locator('[data-email="approve-send"]').isVisible(),false);
         await page.locator(".field-step").click();
         await page.locator(".email-preview").waitFor();

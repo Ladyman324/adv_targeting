@@ -1834,3 +1834,35 @@ button.batch-discard:focus-visible{outline:2px solid currentColor;outline-offset
   .mail-paper .ubs-bar,.mail-paper>.mate-associate {margin-inline:10px}
   .mail-next .paper-counts {width:100%}
 }
+
+/* Keep recipient actions and copy choices on predictable lines in Field. */
+.field-app [data-field-email] .email-pager-who {min-width:0;display:grid;grid-template-rows:21px 18px 18px;align-content:center}
+.field-app [data-field-email] .email-pager-who>* {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.field-app .email-individual>.field-recipient-status {
+  display:flex;align-items:center;flex-wrap:nowrap;gap:8px;margin:0;min-height:44px;border-bottom:1px solid var(--hair)
+}
+.field-app .field-recipient-status .email-fine {flex:1;min-width:0;margin:0;font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.field-app .field-recipient-status .email-drop {
+  display:inline-flex;align-items:center;justify-content:center;min-height:44px;height:auto;width:auto;
+  padding:0 4px;background:none;border:0;color:var(--muted);font:600 13px system-ui
+}
+.field-app .field-recipient-status .email-drop:hover {color:var(--warn)}
+.field-app .email-individual>.field-recipient {margin:0;height:54px;flex-wrap:nowrap;border-bottom:1px solid var(--hair);min-width:0}
+.field-app .field-copy-strip {display:flex;gap:8px;align-items:center;overflow-x:auto;flex:1;min-width:0;white-space:nowrap;scrollbar-width:none}
+.field-app .field-copy-strip .paper-cc:not([hidden])~.field-copy-empty {display:none}
+.field-app .field-copy-strip .paper-cc:not([hidden]),.field-app .field-copy-strip .paper-cc>div,
+.field-app .field-copy-strip .mate-associate:not(:empty) {display:flex;align-items:center;gap:6px;flex:none}
+.field-app .field-copy-strip .paper-cc>div>span {display:inline-flex;align-items:center;gap:4px;padding-left:8px;background:#27b7a025;border-radius:7px}
+.field-app .field-copy-strip .paper-cc button {background:none;border:0;color:var(--accent);font-size:18px;width:34px;height:36px}
+.field-app .field-copy-strip .mate-associate>div {flex-wrap:nowrap;padding:0}
+.field-app .field-recipient .paper-team {min-height:44px;padding:0 4px}
+.field-app .email-individual>.ubs-bar {height:56px;border-bottom:1px solid var(--hair);margin:0 0 10px}
+.field-app .email-individual>.ubs-bar .ubs-line select {width:118px;flex:none;padding:0 30px 0 11px;line-height:normal}
+.field-app .email-individual>.email-override {height:44px;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;padding:0 4px;margin:0;border:0;background:none}
+
+.field-app .field-copy-strip:has(.mate-associate button) .paper-cc:not([hidden]):has(>div>span:only-child) {flex:1 1 auto;min-width:0}
+.field-app .field-copy-strip .paper-cc>div,.field-app .field-copy-strip .paper-cc>div>span {min-width:0}
+.field-app .field-copy-strip .paper-cc>div>span>span {overflow:hidden;text-overflow:ellipsis}
+.field-app .field-copy-strip .mate-associate button {padding:0 5px;white-space:nowrap;font-size:12px}
+.field-app .field-copy-strip .paper-cc [data-remove-copy] {flex:none}
+.field-app .email-individual>.field-recipient .paper-cc {margin:0}

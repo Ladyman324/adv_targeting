@@ -3862,15 +3862,22 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       cc.lastElementChild.innerHTML=[...fixed,...selected].map(a=>{
         const name=people.get(a)||a;
         const remove=selected.has(a)&&picker? `<button type="button" data-remove-copy="${esc(a)}" aria-label="Remove ${esc(name)} from Cc">×</button>`:"";
-        return `<span title="${esc(a+ccReason(a,m,b))}">${esc(name)}${remove}</span>`;
+        return `<span title="${esc(a+ccReason(a,m,b))}">${field?"<span>"+esc(name)+"</span>":esc(name)}${remove}</span>`;
       }).join("");
     };
+    if(field){
+      const strip=document.createElement("div");
+      strip.className="field-copy-strip";
+      to.append(strip);
+      strip.append(cc);
+      strip.insertAdjacentHTML("beforeend",'<span class="field-copy-empty">Cc</span>');
+    }
     paintCopies();
     if(!picker){
       to.insertAdjacentHTML("beforeend",'<small title="No approved teammate email addresses are available for this recipient.">No eligible teammates</small>');
       return;
     }
-    cc.after(picker);
+    (field?to:cc).after(picker);
     picker.id="personalizeTeammates";
     picker.querySelector("summary").hidden=true;
     picker.open=matesOpen.has(m.id);
@@ -3916,15 +3923,20 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     const payload=addresses=>addresses.map(email=>ids.get(email)?{email,crd:ids.get(email)}:email);
     const feedback=document.createElement("small");
     feedback.className="mate-status";feedback.setAttribute("role","status");list.after(feedback);
-    let version=0,timer,teamName="";
+    let version=0,timer,teamName="",pendingQuery=null;
     const heading=text=>`<strong class="mate-section">${text}</strong>`;
     async function findCopies(){
-      const query=filter.value.trim(),ticket=++version;
+      const query=filter.value.trim();
+      if(pendingQuery===query)return;
+      const ticket=++version;
       if((!picker.open&&!selected.size)||!m.contactId)return;
       if(query.length===1){list.inert=false;list.hidden=true;feedback.textContent="Type at least two characters.";return;}
       list.hidden=false;
-      feedback.textContent="Searching...";
-      list.inert=true;all.disabled=true;
+      pendingQuery=query;
+      feedback.textContent=query||!options.size?"Searching...":"";
+      // Keep the batch's known teammates usable while the directory refreshes.
+      list.inert=!!query || !options.size;
+      all.disabled=list.inert || [...teamOptions].every(a=>selected.has(a));
       try{
         const result=await api("advisor_cc_search",{batchId:b.id,messageId:m.id,query});
         if(ticket!==version||!picker.isConnected||filter.value.trim()!==query||(!picker.open&&!selected.size))return;
@@ -3939,10 +3951,12 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         }
         const grouped=[[],[],[],[]];
         for(const t of rows)grouped[t.teammate?0:t.same?(t.sameBuilding?1:2):3].push(t);
+        const scrollPosition=list.scrollTop;
         const rendered=grouped.map((group,i)=>group.length?heading(["Teammates","Same firm &amp; same building","Same firm","Other firms"][i])+group.map(t=>
           `<label class="email-mate"><input type="checkbox" data-address="${esc(t.email)}">
           <span class="email-mate-name">${esc(t.name)}${t.sameBuilding&&(!t.same||t.teammate)?' <small class="mate-office">Same building</small>':""}</span><span class="email-mate-addr">${esc([t.firm,t.city,t.state].filter(Boolean).join(" / "))}<br>${esc(t.email)}</span></label>`).join(""):"").join("");
         list.innerHTML=rendered;
+        list.scrollTop=scrollPosition;
         options.clear();
         for(const box of list.querySelectorAll("[data-address]")){
           const a=box.dataset.address;options.set(a,box);
@@ -3953,7 +3967,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       }catch(e){
         if(ticket===version)feedback.textContent="Could not refresh advisor choices. Try again.";
       }finally{
-        if(ticket===version){list.inert=false;paint();}
+        if(ticket===version){pendingQuery=null;list.inert=false;paint();}
       }
     }
     const associate=document.createElement("div");
@@ -3969,10 +3983,12 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         const row=document.createElement("div");
         const who=document.createElement("span");
         who.textContent=(t.name||a)+(t.sameBuilding?" \u00b7 Same building":"");
-        row.append(who);
+        const compact=field && !picker.open && selected.size===1;
+        if(!compact)row.append(who);
         if(t.associate&&teamName&&window.ActQuality?.associate){
           const link=document.createElement("button");link.type="button";
           link.textContent=t.currentTeam?"Review team in ACT!":"+ Add as teammate";
+          if(compact)link.textContent=t.currentTeam?"Review team":"+ Teammate";
           link.title="Review "+(t.name||a)+" for "+teamName+" in ACT!";
           link.onclick=()=>window.ActQuality.associate(t.crd,teamName,()=>{findCopies();});
           row.append(link);
@@ -3980,9 +3996,9 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
           const reason=document.createElement("small");
           reason.textContent=!teamName?"No team named for the primary advisor":
             !t.linked?"Link this contact to ACT! first":"Verify the team in ACT! first";
-          row.append(reason);
+          if(!compact)row.append(reason);
         }
-        (picker.open?inside:associate).append(row);
+        if(row.childElementCount)(picker.open?inside:associate).append(row);
       }
     }
     if (/^\d{3,12}$/.test(m.contactId) && !b.parentBatchId) {
@@ -4040,7 +4056,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       tools.querySelector("span").textContent=(busy?"Saving… · ":"")+selected.size+" selected"+(options.size>limit?" · max "+limit:"");
     };
     filter.oninput=()=>{
-      ++version;paint();clearTimeout(timer);
+      ++version;pendingQuery=null;list.inert=!!m.contactId && !!filter.value.trim();paint();clearTimeout(timer);
       if(m.contactId)timer=setTimeout(findCopies,250);
     };
     filter.onkeydown=e=>{if(e.key==="Enter")e.preventDefault();};
@@ -4134,7 +4150,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         const next=document.getElementById("personalizeTeammates");
         if(next){
           const search=next.querySelector(".mate-tools input");
-          search.value=filter.value;search.oninput();
+          if(filter.value){search.value=filter.value;search.oninput();}
           if(next.open){
             if(focus===filter){search.focus({preventScroll:true});search.setSelectionRange(caret,caret);}
             else if(focus.dataset.address)Array.from(next.querySelectorAll("[data-address]")).find(el=>el.dataset.address===focus.dataset.address)?.focus({preventScroll:true});
@@ -4670,7 +4686,11 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       const who=pager.querySelector(".email-pager-who");
       const identity=who.querySelector("small");
       identity.classList.add("email-fine");
-      individual.querySelector(".email-section-head h3").replaceWith(identity);
+      const statusRow=individual.querySelector(".email-section-head");
+      statusRow.classList.add("field-recipient-status");
+      statusRow.firstElementChild.replaceWith(identity);
+      identity.title=identity.textContent;
+      who.title=[m.recipientName,m.recipientEmail].filter(Boolean).join(" / ");
       if(m.recipientName)who.querySelector("b").insertAdjacentHTML("afterend",
         `<small class="email-pager-address">${esc(m.recipientEmail)}</small>`);
       for(const arrow of pager.querySelectorAll("[data-by]")){
@@ -4678,11 +4698,23 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         arrow.innerHTML=`<svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
       }
       const remove=pager.querySelector(".email-drop");
-      if(remove)recipient.append(remove);
+      if(remove){
+        remove.textContent="Remove";
+        remove.title="Remove this recipient from the batch";
+        statusRow.append(remove);
+      }
       grid.prepend(pager);
       fieldPagerObserver=new ResizeObserver(()=>grid.style.setProperty("--recipient-height",pager.offsetHeight+"px"));
       fieldPagerObserver.observe(pager);
       original.replaceWith(recipient);
+      const override=individual.querySelector(".email-override");
+      if(override){
+        const reset=override.querySelector("button");
+        override.textContent="Personalized";
+        if(reset)override.append(reset);
+      }else if(detail.messages.some(x=>x.subjectOverridden||x.bodyOverridden)){
+        recipient.before(Object.assign(document.createElement("p"),{className:"email-override",textContent:"Shared message"}));
+      }
       placeTeammates(individual,m,b);
       const common=individual.previousElementSibling;
       if(common?.matches(".email-common")){
@@ -4694,7 +4726,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     }
     const individualHost=document.querySelector("#emailBody .email-individual");
     if(individualHost && !b.parentBatchId && detail.messages.some(row=>row.commentaryReason)){
-      const hostAnchor=individualHost.querySelector(".paper-cc") || individualHost.querySelector(".field-recipient");
+      const hostAnchor=individualHost.querySelector(".field-recipient") || individualHost.querySelector(".mate-associate") || individualHost.querySelector(".paper-cc");
       const bar=document.createElement("div");
       bar.className="ubs-bar";
       if(hostAnchor)hostAnchor.after(bar);else individualHost.prepend(bar);
@@ -4723,7 +4755,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       };
       }
     }
-    if(individualHost?.querySelector(".ubs-bar") && workspace?.stage===1){
+    if(individualHost && (document.body.classList.contains("field-app") || (individualHost.querySelector(".ubs-bar") && workspace?.stage===1))){
       const host=document.getElementById("emailBody"),editor=individualHost.closest(".email-editor");
       host.style.overflowAnchor="none";
       host.scrollTop=keepScroll.body;
