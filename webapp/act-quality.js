@@ -82,7 +82,7 @@ async function edit(key,create=null,after=null,suggestedTeam="",reviewCrd=""){
     ${reviewCrd?`<p role="status">${data.crd ? (data.crd===reviewCrd?"ACT! already lists this CRD. The published map link may still be pending.":"ACT! lists a different CRD. Ask an administrator to review the identity.") :
     "The published email matches, but ACT! has no CRD. Verify the name, firm and office against CRD "+esc(reviewCrd)+". "+(data.admin?"Select the matching advisor below to link the CRD.":"An administrator can confirm the link.")}</p>`:""}
     <section id="dqMatch"></section><form>
-    <h3>Contact details</h3><div class="dq-grid">${fields.map(k=>input(k,f[k],create&&k==="emailAddress")).join("")}</div>
+    <h3>Contact details</h3><div class="dq-grid">${fields.map(k=>input(k,f[k],k==="emailAddress"&&(create||/@eicatlanta\.com$/i.test(f.emailAddress)))).join("")}</div>
     <h3>Business address</h3><div class="dq-grid">${addressKeys.map(k=>input(k,f.businessAddress?.[k])).join("")}</div>
     <h3>Relationship</h3><div class="dq-grid dq-relationship"><label>Program Type<select name="user5"><option value="">Choose program</option>
     ${program&&!programs.some(([v])=>v===program)?'<option selected>'+esc(program)+'</option>':""}
@@ -387,7 +387,59 @@ async function refresh(){
  }
  catch{/* Static data remains available when offline. */}
 }
-window.ActQuality={flag,edit,dashboard,updates,patchContact,refresh,
+async function reviewMatch(key,done){
+ const el=panel("Review ACT! match"),main=el.querySelector("main"),foot=el.querySelector("footer");
+ const buttons=()=>{
+   foot.hidden=false;
+   foot.innerHTML='<button type="button" data-later>Review later</button><button type="button" data-flag>Flag for review</button>';
+   foot.querySelector("[data-later]").onclick=()=>el.close();
+   foot.querySelector("[data-flag]").onclick=()=>{el.close();flag(key,"Advisor "+key);};
+ };
+ try{
+   const d=await api("reviewMatch",{key});
+   if(!el.isConnected)return;
+   buttons();
+   if(!d.admin){main.textContent=d.reason;return;}
+   const normalize=v=>String(v||"").toLowerCase().replace(/^(mr|mrs|ms|dr)\.?\s+/,"")
+      .replace(/\bcorporation\b/g,"corp").replace(/[^a-z0-9]/g,"");
+   const rows=[["name","Name"],["company","Firm"],["office","Office"],["email","Email"],["crd","CRD"]];
+   main.innerHTML=`<div class="dq-person"><strong>${esc(d.map.name)}</strong><span>${d.staff?"EIC staff":"Advisor"}</span></div>
+     <table class="dq-compare"><thead><tr><th>Field</th><th>Advisor Map</th><th>ACT!</th></tr></thead>
+     <tbody>${rows.map(([k,label])=>{
+       const l=d.map[k],r=d.contact[k],same=l&&r&&(k==="email"?l.toLowerCase()===r.toLowerCase():normalize(l)===normalize(r));
+       return '<tr><th>'+label+'</th><td>'+esc(l||"Not listed")+'</td><td class="'+(same?"same":r?"diff":"")+'">'+
+         (same?"&#10003; ":"")+esc(r||"Not listed")+'</td></tr>';
+     }).join("")}</tbody></table><p role="status"></p>`;
+   const status=main.querySelector("[role=status]");
+   const explanation=d.staff?"This links the employee in Advisor Map only. ACT! email, account and contact fields stay unchanged.":
+     d.contact.crd?"Confirm this existing CRD for activity history.":"This will add CRD "+key+" to the ACT! contact. Other fields stay unchanged.";
+   status.textContent=d.reason || (d.confirmed?"Match already confirmed.":(d.rejected?"Previously rejected. ":"")+explanation);
+   if(d.confirmed)return;
+   foot.querySelector("[data-flag]").remove();
+   foot.insertAdjacentHTML("beforeend",'<button type="button" data-reject>Not a match</button>'+
+     (d.reason?"":'<button type="button" class="dq-primary" data-confirm>Confirm match</button>'));
+   let pending=false;
+   el.oncancel=e=>{if(pending)e.preventDefault();};
+   async function decide(decision){
+     if(pending||!confirm(decision==="confirm"?"Confirm "+d.map.name+" (CRD "+key+")? "+explanation:
+        "Reject this match and flag the advisor for administrator review?"))return;
+     pending=true;el.querySelectorAll("button").forEach(b=>b.disabled=true);
+     status.textContent="Verifying the match...";
+     try{
+       const result=await api("decideMatch",{key,decision,confirmed:true,revision:d.revision});
+       done(result);el.close();
+     }catch(e){
+       pending=false;status.textContent=e.message;
+       el.querySelector("header button").disabled=false;
+       buttons();
+     }
+   }
+   foot.querySelector("[data-reject]").onclick=()=>decide("reject");
+   const yes=foot.querySelector("[data-confirm]");
+   if(yes)yes.onclick=()=>decide("confirm");
+ }catch(e){main.textContent=e.message;buttons();}
+}
+window.ActQuality={reviewMatch,flag,edit,dashboard,updates,patchContact,refresh,
   associate:(id,team,done)=>edit(id,null,done,team)};
 window.addEventListener("load",refresh);
 window.addEventListener("focus",refresh);

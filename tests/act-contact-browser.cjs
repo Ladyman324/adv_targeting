@@ -30,18 +30,27 @@ const origin = "https://act-fixture.invalid";
           '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/email.css"><link rel="stylesheet" href="/contact-activity.css"><body' + (width === 390 ? ' class="field-app"' : '') + '><main></main><div id="actTestSearch" hidden></div><script src="/contact-activity.js"></script><script src="/act-addresses.js"></script></body>' });
         if (url.pathname === "/act-icon.png")
           return route.fulfill({ contentType: "image/png", body: fs.readFileSync(path.join(web, "act-icon.png")) });
-        if (["/email.css", "/style.css", "/act-addresses.js", "/contact-activity.css", "/contact-activity.js"].includes(url.pathname))
+        if (["/act-quality.js","/act-quality.css","/email.css", "/style.css", "/act-addresses.js", "/contact-activity.css", "/contact-activity.js"].includes(url.pathname))
           return route.fulfill({ contentType: url.pathname.endsWith(".js") ? "application/javascript" : "text/css",
             body: fs.readFileSync(path.join(web, url.pathname.slice(1))) });
         if (url.pathname === "/api/log") return route.fulfill({ json: { rows:[],last:"",partial:false } });
         assert.equal(url.pathname, "/api/contact-address");
         if (req.method() === "POST") {
           const data = req.postDataJSON();
+          if(data.quality==="reviewMatch"){
+            const map={name:"Example Employee",company:"EIC",office:"Atlanta, GA",email:"staff@eicatlanta.com",crd:"777777"};
+            return route.fulfill({json:{admin:true,staff:true,revision:"r1",map,contact:{...map,crd:""}}});
+          }
+          if(data.quality==="decideMatch"){
+            assert.deepEqual(data,{quality:"decideMatch",key:"777777",decision:"confirm",confirmed:true,revision:"r1"});
+            return route.fulfill({json:{confirmed:true,staff:true}});
+          }
           writes.push(data);
           return route.fulfill({ json: data.action === "replace_primary"
             ? { status: "linked", verified: true, primary: alternate, candidates: [] }
             : { status: "added", verified: true } });
         }
+        if(url.searchParams.get("crd")==="777777")return route.fulfill({json:{status:"review"}});
         if (url.searchParams.has("search")) return route.fulfill({ json: { count: 1,
           contacts: [{ name: "ACT Only", email: "act@example.test", company: "Firm",
             contactKey:"act-00000000000000000000000001", phone:"+14045550101",
@@ -150,6 +159,22 @@ const origin = "https://act-fixture.invalid";
         return panel.getBoundingClientRect().height <= innerHeight && panel.scrollTop > 0;
       });
       assert.equal(scrolls, true);
+      await page.evaluate(()=>document.querySelector(".ask-back:has(.freshness-view)").remove());
+      await page.addStyleTag({url:origin+"/act-quality.css"});
+      await page.addScriptTag({url:origin+"/act-quality.js"});
+      await page.evaluate(()=>document.body.insertAdjacentHTML("afterbegin",ActAddresses.slot("777777")));
+      const staff=page.locator('[data-act-profile="777777"]');
+      await staff.getByRole("button",{name:"Review ACT! match"}).click();
+      const matchDialog=page.getByRole("dialog",{name:"Review ACT! match"});
+      await matchDialog.getByText("EIC staff").waitFor();
+      assert.equal(await matchDialog.locator("input").count(),0);
+      assert(await matchDialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await matchDialog.getByText("Review later").click();
+      await staff.getByRole("button",{name:"Review ACT! match"}).click();
+      accept=true;
+      await matchDialog.getByText("Confirm match",{exact:true}).click();
+      await staff.getByText(/ACT! linked/).waitFor();
+      assert.equal(await staff.locator("button").count(),0);
       assert.deepEqual(errors, []);
       console.log("PASS " + width + "px ACT primary, both confirmations, verified creation and ACT-only contact search");
       await page.close();

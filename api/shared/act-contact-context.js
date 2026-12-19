@@ -121,6 +121,13 @@ function createService({ lookup, addressService, resolve, act, journal, mailCode
     if (!directory) return { status: "unknown" };
     const route=lookup.activity_contacts?.[crd];
     if(route?.id && route.email){
+      const saved=await require("./act-quality").decision(journal,crd,route);
+      if(saved?.state==="confirmed"){
+        const key="act-"+hash(norm(route.id)).slice(0,26);
+        return {status:"linked",staff:saved.staff,verifiedMatch:true,
+          ...(!saved.staff&&norm(lookup.crm_contact_ids?.[key])===norm(route.id)?{matchKey:key}:{})};
+      }
+      if(saved?.state==="rejected")return {status:"review",rejected:true};
       const key="act-"+hash(norm(route.id)).slice(0,26);
       if(norm(lookup.crm_contact_ids?.[key])===norm(route.id) && norm(contacts.get(key)?.email)===norm(route.email))
         return {status:"review",matchKey:key};

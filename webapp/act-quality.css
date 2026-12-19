@@ -75,3 +75,12 @@
 .dq-conflicts details>div{margin:10px 0}
 .dq-conflicts summary span,.dq-conflicts small{color:var(--dq-dim);margin-left:6px}
 .dq-values{display:flex;flex-wrap:wrap;gap:4px 16px;font-variant-numeric:tabular-nums}
+
+.dq-compare{width:100%;table-layout:fixed;border-collapse:collapse;margin:12px 0}
+.dq-compare :is(th,td){padding:9px 6px;text-align:left;vertical-align:top;overflow-wrap:anywhere;border-bottom:1px solid var(--dq-rule)}
+.dq-compare th{font-size:12px;font-weight:600;color:var(--dq-dim)}
+.dq-compare th:first-child{width:19%}
+.dq-compare .same{color:var(--accent);background:var(--dq-tint)}
+.dq-compare .diff{font-weight:600;background:color-mix(in srgb,#e7aa44 12%,var(--dq-bg))}
+.dq:has(.dq-compare) footer{flex-wrap:wrap}
+@media(max-width:480px){.dq-compare{font-size:12px}.dq:has(.dq-compare) footer button{flex:1;min-height:44px}}

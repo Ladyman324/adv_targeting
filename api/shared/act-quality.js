@@ -48,6 +48,8 @@ async function apply(who,key,record,fields,act,creating=false){
     if(["firstName","lastName"].includes(k)&&!value)fail("First and last names are required.");
     if(k==="emailAddress"){
       value=norm(value);
+      if(record.isUser || /@eicatlanta\.com$/.test(norm(record.emailAddress)) || /@eicatlanta\.com$/.test(value))
+        fail("Employee email addresses are read-only in Advisor Map.",403);
       if(creating && value!==norm(record.emailAddress))fail("Use the approved address when adding a contact.");
       if(!core.validEmail(value)||!core.isExternal(value)) fail("Enter a valid external email.");
       const literal="'"+value.replace(/'/g,"''")+"'";
@@ -149,6 +151,83 @@ function report(book,lookup,filter={}){
 }
 
 const statuses=["Open","Researching","Needs research","No match","Stale attribution","Corrected","Reviewed"];
+// Only the server's published ACT! match can be reviewed. Never accept a supplied
+// contact UUID or email. A staff link belongs to Map, not the ACT! user profile.
+async function decision(journal,key,route){
+  if(!route?.id||!route.email||!journal.table)return null;
+  let saved;
+  try{saved=await (await journal.table()).getEntity("advisor-match",key);}
+  catch(e){if(e.statusCode===404)return null;throw e;}
+  return saved?.binding===hash([key,norm(route.id),norm(route.email)])?saved:null;
+}
+async function reviewMatch(lookup,act,journal,who,input){
+  const key=input.key,route=lookup.activity_contacts?.[key];
+  const elevated=!!admin(who);
+  const deciding=input.quality==="decideMatch";
+  if(deciding && !elevated)fail("An administrator must confirm this link.",403);
+  if(!/^\d{3,12}$/.test(key)||!route?.id||!route.email||lookup.contacts?.[key])
+    fail("No unique email match is available. Flag this advisor for administrator review.");
+  if(Object.keys(input).some(k=>!["key","quality","revision","decision","confirmed"].includes(k)))
+    fail("No contact fields can be edited during a match review.",400);
+  const row=require("./advisor-teams").directory(lookup).people[key];
+  if(!row)fail("Advisor unavailable. Refresh the map.");
+  const id=route.id,email=norm(route.email),path="api/contacts/"+encodeURIComponent(id);
+  const read=async()=>{
+    const r=await act.qualityRequest(key,"GET",path);
+    if(!r||norm(r.id)!==norm(id)||r.isPrivate||r.isActive===false)
+      fail("This ACT! contact is unavailable for review.");
+    return r;
+  };
+  async function compare(){
+    const r=await read(),staff=!!r.isUser||email.endsWith("@eicatlanta.com");
+    const crd=String(r.customFields?.crd||"").trim();
+    const prior=await decision(journal,key,route);
+    let reason="";
+    if(norm(r.emailAddress)!==email)reason="The primary email in ACT! has changed.";
+    else if(staff&&(!r.isUser||!email.endsWith("@eicatlanta.com")))reason="The ACT! user and EIC email could not be verified together.";
+    else if(crd&&crd!==key)reason="ACT! already has a different CRD.";
+    else if(Object.entries(lookup.contacts||{}).some(([other,v])=>other!==key&&norm(v)===norm(id))||
+      Object.entries(lookup.activity_contacts||{}).some(([other,v])=>other!==key&&(norm(v.id)===norm(id)||norm(v.email)===email)))
+      reason="More than one advisor is associated with this ACT! contact or email.";
+    if(!reason){
+      const hits=await find(act,key,"EmailAddress eq '"+email.replace(/'/g,"''")+"' or customFields/crd eq "+key);
+      if(hits.length!==1||norm(hits[0].id)!==norm(id))reason="ACT! could not verify a unique contact for this email and CRD.";
+    }
+    const confirmed=prior?.state==="confirmed"&&!reason&&(staff||crd===key);
+    const map={name:row[0],company:row[1],office:[row[2],row[3]].filter(Boolean).join(", "),email,crd:key};
+    const contact={name:r.fullName||[r.firstName,r.lastName].filter(Boolean).join(" "),company:r.company,
+      office:[r.businessAddress?.city,r.businessAddress?.state].filter(Boolean).join(", "),email:r.emailAddress,crd};
+    return {r,view:{map,contact,staff,admin:elevated,reason,confirmed,rejected:prior?.state==="rejected",
+      revision:hash([key,map,r,prior?.at||""])}};
+  }
+  if(!elevated)return {admin:false,reason:"An administrator can review this match. Flag it to request a review."};
+  if(!deciding)return (await compare()).view;
+  if(!["confirm","reject"].includes(input.decision)||input.confirmed!==true)fail("Confirm your decision.",400);
+  return journal.lock("create-"+key,()=>journal.lock(id,async()=>{
+    const {r,view}=await compare();
+    if(view.revision!==input.revision)fail("This match changed. Reopen it before confirming.");
+    const yes=input.decision==="confirm";
+    if(yes&&view.reason)fail(view.reason);
+    const db=await journal.table(),at=new Date().toISOString();
+    const writeCrd=yes&&!view.staff&&!view.contact.crd;
+    const audit=await journal.begin({contactId:id,actorId:who.id,actorName:who.name,
+      action:yes?"confirm_match":"reject_match",link:key,fields:writeCrd?["crd"]:[],before:view.revision});
+    try{
+      if(writeCrd){
+        if(hash(await read())!==hash(r))fail("The ACT! contact changed. Reopen it.");
+        await act.qualityRequest(key,"PUT",path,{...r,customFields:{...r.customFields,crd:Number(key)}});
+        const saved=await read();
+        if(String(saved.customFields?.crd)!==key||norm(saved.emailAddress)!==email)fail("ACT! did not verify this link.");
+      }
+      if(!yes)await db.upsertEntity({partitionKey:"advisor-flags",rowKey:"match-"+key,advisor:key,actor:who.name,
+        name:view.map.name,firm:view.map.company||"",fields:"ACT! or CRD match",note:"Administrator rejected this email match.",at,state:"Open"},"Replace");
+      await db.upsertEntity({partitionKey:"advisor-match",rowKey:key,binding:hash([key,norm(id),email]),
+        actor:who.name,at,state:yes?"confirmed":"rejected",staff:view.staff},"Replace");
+      await journal.finish(audit,"verified");
+      return {confirmed:yes,staff:view.staff,rejected:!yes};
+    }catch(e){await journal.finish(audit,"needs-review").catch(()=>{});throw e;}
+  }));
+}
 let book,index;
 function service(lookup,act,journal){
   const getBook=()=>book||=(lookup.quality?unpack(lookup.quality):fail("Run the ACT! data refresh to enable reconciliation."));
@@ -269,6 +348,7 @@ function service(lookup,act,journal){
       return {saved:true};
     }
     if(!/^(act-[a-f0-9]{26}|\d{3,12})$/.test(key))fail("Choose an ACT! contact.",400);
+    if(op==="reviewMatch"||op==="decideMatch")return reviewMatch(lookup,act,journal,who,input);
     if(op==="options"){
       const values=await options(act,key);
       const detail=lookup.quality_candidates&&getIndex()[key]?.[4];
@@ -358,4 +438,4 @@ function service(lookup,act,journal){
     fail("Choose a contact action.",400);
   };
 }
-module.exports={service,apply,suggest,report,readFields,discrepancies};
+module.exports={decision,service,apply,suggest,report,readFields,discrepancies};

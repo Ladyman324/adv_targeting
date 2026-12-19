@@ -428,10 +428,27 @@ async function directoryActivityContact(key, request = call, lookup = directory)
     !match.isPrivate && !match.isUser && match.isActive !== false ? match.id : "";
 }
 
-async function activityTarget(attendee, request = call) {
+async function reviewedActivityTarget(key,request) {
+  const route=activityContacts()[key];
+  if(!route?.id||!route.email||contacts()[key])return null;
+  const saved=await require("./act-quality").decision(require("./address-change-store"),key,route);
+  if(!saved)return null;
+  if(saved.state!=="confirmed")return {reason:"ambiguous-contact"};
+  const record=await request("GET","api/contacts/"+encodeURIComponent(route.id));
+  const crd=String(record?.customFields?.crd||"");
+  if(!record?.id || addressKey(record.id)!==addressKey(route.id) || record.isPrivate ||
+      record.isActive===false || addressKey(record.emailAddress)!==addressKey(route.email) ||
+      !!record.isUser!==saved.staff || (crd!==key && !(saved.staff&&!crd)))return {reason:"ambiguous-contact"};
+  return {id:route.id};
+}
+async function activityTarget(attendee, request = call, checked=false) {
   const key = attendee.id;
   if (ONLY.size && !ONLY.has(key)) return "";
   if (directory.isContactKey(key)) return directoryActivityContact(key, request);
+  if(!checked){
+    const reviewed=await reviewedActivityTarget(key,request);
+    if(reviewed)return reviewed.id||"";
+  }
   if (!EMAIL_ROUTE_ENABLED || (ACTIVITY_ONLY.size && !ACTIVITY_ONLY.has(key)) || !attendee.email)
     return contacts()[key] || "";
   const id = activityContactFor(key, attendee.email);
@@ -470,7 +487,9 @@ async function resolveLoggedContact(who, person) {
   const key = person.id;
   if (ONLY.size && !ONLY.has(key)) return { reason: "scope" };
   const request = (method, url) => call(method, url, undefined, 0, 15000);
-  const linked = await activityTarget(person, request);
+  const reviewed=await reviewedActivityTarget(key,request);
+  if(reviewed)return reviewed;
+  const linked = await activityTarget(person, request,true);
   if (linked) {
     const record = await request("GET", "api/contacts/" + encodeURIComponent(linked));
     return record?.isUser ? { reason: "act-user-contact" }

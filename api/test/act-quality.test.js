@@ -126,3 +126,68 @@ test("phone verification accepts ACT! formatting while rejecting changed digits"
    else await assert.rejects(save,/did not confirm/);
  }
 });
+
+function matchFixture(staff=true){
+ const contact=structuredClone(record);
+ if(staff){contact.emailAddress="employee@eicatlanta.com";contact.isUser=true;}
+ const route={id,email:contact.emailAddress};
+ const data={quality_candidates:pack(index),contacts:{},activity_contacts:{"12345":route}};
+ const writes=[],rows=new Map();
+ const journal={lock:async(_,f)=>f(),begin:async()=>1,finish:async()=>{},table:async()=>({
+   getEntity:async(p,k)=>rows.get(p+k),upsertEntity:async r=>rows.set(r.partitionKey+r.rowKey,r)})};
+ const act={qualityRequest:async(k,method,path,payload)=>{
+   if(method==="PUT"){writes.push(payload);Object.assign(contact,payload);return;}
+   if(path.includes("?"))return act.duplicate?[contact,contact]:[contact];
+   return structuredClone(contact);
+ }};
+ const api=q.service(data,act,journal);
+ const match=(user=who)=>api(user,{quality:"reviewMatch",key:"12345"});
+ const decide=(review,extra={},actor=who)=>api(actor,{quality:"decideMatch",key:"12345",decision:"confirm",
+   revision:review.revision,confirmed:true,...extra});
+ const reopen=()=>require("../shared/act-contact-context").createService({
+   lookup:{...data,crm_directory:{contacts:[]}},act,journal}).preview("12345");
+ return {match,decide,contact,act,writes,rows,reopen,route};
+}
+test("staff matches are administrator-only, stored in Map and never write the ACT! user",async()=>{
+ const {match,decide,writes,contact,reopen,route}=matchFixture();
+ const rep={...who,roles:[]};
+ assert.equal((await match(rep)).contact,undefined);
+ const d=await match();
+ assert.equal(d.staff,true);
+ await assert.rejects(decide(d,{},rep),/administrator/);
+ await assert.rejects(decide(d,{fields:{emailAddress:"changed@example.org"}}),/No contact fields/);
+ await assert.rejects(q.apply(who,key,contact,{emailAddress:"changed@example.org"},{}),/read-only/);
+ assert.equal((await decide(d)).confirmed,true);
+ assert.equal((await match()).confirmed,true);
+ assert.deepEqual(await reopen(),{status:"linked",verifiedMatch:true,staff:true});
+ route.email="different@eicatlanta.com";
+ assert.equal((await reopen()).status,"review");
+ assert.deepEqual(writes,[]);
+});
+test("match checks are repeated under lock and preserve other ACT fields",async()=>{
+ const {match,decide,contact,writes,act}=matchFixture(false);
+ const d=await match();
+ act.duplicate=true;
+ await assert.rejects(decide(d),/unique contact/);
+ act.duplicate=false;
+ contact.customFields.crd=9999;
+ await assert.rejects(decide(d),/changed/);
+ await assert.rejects(decide(await match()),/different CRD/);
+ assert.equal(writes.length,0);
+ delete contact.customFields.crd;
+ await decide(await match());
+ assert.deepEqual(writes,[{...record,customFields:{...record.customFields,crd:12345}}]);
+});
+test("rejecting a match flags it without modifying ACT!",async()=>{
+ const {match,decide,rows,writes}=matchFixture();
+ await decide(await match(),{decision:"reject"});
+ assert.equal((await match()).rejected,true);
+ assert.equal(rows.get("advisor-flagsmatch-12345").state,"Open");
+ assert.equal(writes.length,0);
+});
+
+test("the original CRD candidate search remains available in the ACT! editor",async()=>{
+ const {api}=fixture();
+ const result=await api(who,{quality:"match",key,query:"12345",limit:3});
+ assert.ok(result.matches.items.some(row=>row.crd==="12345"));
+});

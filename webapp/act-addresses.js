@@ -53,8 +53,8 @@
   function render(state) {
     const statusNote = ["pending","unknown"].includes(state.status) ? states[state.status] : "";
     const button = state.status==="review"
-      ? `<details class="act-match-review"><summary>Review ACT! match</summary>
-          <p>There may already be a contact for this advisor. Check the name, email and CRD in ACT! before adding another record.</p></details>`
+      ? `<button type="button" class="dq-edit act-review-match" data-act-action="review_match">Review ACT! match</button>
+         ${state.rejected?"<small>Match rejected &middot; Flagged for review</small>":""}`
       : state.status==="unlinked" && state.draft
         ? `<button type="button" class="act-add-contact" data-act-action="add_contact">
             <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -153,12 +153,10 @@
     const update = (value) => {
       if (!element.isConnected) return;
       element.innerHTML = render(value);
-      if(root.ActQuality && isContactKey(value.matchKey)){
-        element.querySelector(".act-match-review")?.remove();
-        element.insertAdjacentHTML("beforeend",'<button type="button" class="dq-edit" data-dq="'+esc(value.matchKey)+'" data-match-crd="'+esc(crd)+'">Review ACT! link</button><small class="act-link-note">Email matches ACT! &middot; Verify CRD '+esc(crd)+'</small>');
-      }
-      if(root.ActQuality && ["linked","added"].includes(value.status))
-        element.insertAdjacentHTML("beforeend",'<button type="button" class="dq-edit" data-dq="'+esc(crd)+'">Edit ACT! contact</button>');
+      if(value.verifiedMatch)
+        element.insertAdjacentHTML("beforeend",'<small class="act-link-note">ACT! linked'+(value.staff?" &middot; EIC staff":" &middot; CRD confirmed")+'</small>');
+      if(root.ActQuality && !value.staff && ["linked","added"].includes(value.status))
+        element.insertAdjacentHTML("beforeend",`<button type="button" class="dq-edit" data-dq="${esc(value.matchKey||crd)}">Edit ACT! contact</button>`);
       if (workingAddress && ["linked", "added"].includes(value.status) && value.primary) {
         const primary = value.primary;
         const locality = [place(primary), primary.postalCode].filter(Boolean).join(" ");
@@ -193,6 +191,14 @@
       if (action === "replace_primary" && !candidate) return;
       busy = true;
       try {
+        if(action==="review_match"){
+          if(!root.ActQuality?.reviewMatch)throw Error("Reload the map to review this match.");
+          await root.ActQuality.reviewMatch(crd,result=>{
+            state=result.confirmed?{...state,status:"linked",verifiedMatch:true,staff:result.staff}:{status:"review",rejected:true};
+            update(state);
+          });
+          return;
+        }
         if(action==="add_contact" && root.ActQuality) {
           await root.ActQuality.edit(crd,{...state.draft,revision:state.revision},saved=>{
             state={...saved,status:"added"};update(state);
