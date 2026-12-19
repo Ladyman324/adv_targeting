@@ -316,6 +316,7 @@ test("Field history reads the signed-in rep's recent meetings and call outcomes"
     },
   });
   assert.deepEqual(rows.map(row => [row.kind,row.name]), [["meeting","Alex Advisor"],["call","Call contact"]]);
+  assert.equal(rows[0].contactKey,"1234567");
   assert.equal(rows[0].note,"Reviewed mandate");
   assert.equal(rows[0].attendees,undefined);
 });
@@ -366,6 +367,17 @@ test("queue products are validated and stored separately from the note, with one
   assert.equal(await post(["INVALID"]),400);
   assert.equal(await post(undefined,"22345678-1234-4234-9234-123456789abc"),200);
   assert.equal(events[1].note,"Call notes");
+  const ctx={log:{error(){}}}, extra=draft().attendees[0];
+  const id="32345678-1234-4234-9234-123456789abc";
+  await log(ctx,{method:"POST",body:{activityId:id,kind:"outcome",crd:"1234567",
+    disposition:"connected",name:"Alex",note:"Discussed outlook",products:["LCV"],materials:["CFV"],
+    attendees:[extra,{kind:"internal_user",name:"Team Member",id:"team@eicatlanta.com"}],omitDefaultAttendees:["self"]}});
+  assert.equal(ctx.res.status,200);
+  const saved=JSON.parse((await table.getEntity(user.id,"activity-"+id)).data);
+  assert.equal(saved.note,"Discussed outlook");
+  assert.deepEqual(saved.materials,["CFV"]);
+  assert.deepEqual(saved.attendees.map(a=>a.id).sort(),["1234567","7654321","team@eicatlanta.com"]);
+
 });
 
 test("a requested history range includes older calls beyond the Field default cap",async()=>{
@@ -430,4 +442,34 @@ test("manual email summary logs one verified ACT history entry without sending m
   const entries=merge(body.crd,[{...activity,actHistoryIds:["h"]}],[],[{id:"h",details:task.details}],[]);
   assert.equal(entries.length,1);
   assert.equal(entries[0].label,"Email exchange");
+});
+
+test("ACT! links unique active colleagues by contact ID, flags ambiguous staff and retains the advisor",async()=>{
+  const member={id:"staff-contact",emailAddress:"team@eicatlanta.com",isUser:true};
+  for(const matches of [[member],[member,{...member,id:"duplicate"}],[{...member,isUser:false}],[]]){
+    const activity=validate(user,draft({attendees:[{kind:"internal_user",id:member.emailAddress,name:"Team Member"}]}));
+    const histories=[];
+    let task;
+    const request=async(method,path,body)=>{
+      if(path==="api/task-types")return [{id:21,name:"Meeting"}];
+      if(path==="api/task-types/21/history-types")return [{id:33,name:"Meeting Held"}];
+      if(path.startsWith("api/contacts?")){
+        assert.match(decodeURIComponent(path),/team@eicatlanta.com/);
+        return {value:matches};
+      }
+      if(method==="POST"){task=body;return {id:"task"};}
+      if(method==="PUT")return {};
+      if(path.endsWith("/history")){
+        histories.push(path);
+        return [{id:"h",historyType:{id:33},recordManager:"Rep",details:task.details}];
+      }
+      throw Error(path);
+    };
+    const linked=matches.length===1 && matches[0].isUser;
+    const result=await logContactActivity(user,activity,{request,configured:()=>true,
+      activityTarget:async()=>"advisor",userIdFor:async()=>({id:"rep",name:"Rep"})});
+    assert.equal(result.status,linked?"written":"partial");
+    assert.deepEqual(task.contacts.map(c=>c.id),linked?["advisor","staff-contact"]:["advisor"]);
+    assert.equal(histories.length,task.contacts.length);
+  }
 });

@@ -1245,7 +1245,8 @@
       method: "POST",
       body: JSON.stringify({
         crd: String(entry.crd),
-        ...(entry.activityId ? { activityId:entry.activityId, products:entry.products ?? [], remindAt:entry.remindAt || undefined } : {}),
+        ...(entry.activityId ? { activityId:entry.activityId, products:entry.products ?? [],
+          attendees:entry.attendees, materials:entry.materials, omitDefaultAttendees:entry.omitDefaultAttendees, remindAt:entry.remindAt || undefined } : {}),
         email: entry.email || '',
         name: entry.name || "",
         firm: entry.firm || "",

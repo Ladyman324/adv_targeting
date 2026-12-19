@@ -517,6 +517,20 @@ async function resolveLoggedContact(who, person) {
   });
 }
 
+// ACT! organizer IDs and contact IDs are different. Only attach an unambiguous
+// staff contact to a task, never create a coworker or match on a display name.
+async function staffActivityContact(email, request) {
+  const key = addressKey(email);
+  if (!/^[^@\s]+@eicatlanta\.com$/.test(key)) return "";
+  const query = new URLSearchParams({ $top:"25", $filter:"EmailAddress eq '" + key.replace(/'/g, "''") + "'" });
+  const result = await request("GET", "api/contacts?" + query);
+  const rows = readRows(result);
+  if (rows.length >= 25 || result?.["@odata.nextLink"] || result?.["odata.nextLink"]) return "";
+  const matches = rows.filter(r => r?.id && r.isUser === true && r.isActive !== false &&
+    !r.isPrivate && addressKey(r.emailAddress) === key);
+  return matches.length === 1 ? matches[0].id : "";
+}
+
 async function logContactActivity(who, entry, deps = {
   configured, request: (method, url, body) => call(method, url, body, 0, 15000), userIdFor, activityTarget,
 }, work = {}) {
@@ -534,12 +548,18 @@ async function logContactActivity(who, entry, deps = {
   if (entry.primaryContact) targets.push(entry.primaryContact);
   const contacts = targets.filter(person => entry.result !== "do-not-call" || person.id === entry.key);
   const primary = contacts.find(person => person.id === entry.key);
+  const colleagues = exchange || entry.result === "do-not-call" ? [] :
+    [...new Set(entry.attendees.filter(p => p.kind === "internal_user")
+      .map(p => addressKey(p.id)).filter(id => id && id !== addressKey(who.name)))];
   let linked = deps.progress?.contactIds;
   if (!linked?.length) {
     const target = deps.resolvePrimary && primary ? await deps.resolvePrimary(who, primary) : null;
     if (target && !target.id) return { status: "needs-review", reason: target.reason || "no-contact" };
     const resolved = await Promise.all(contacts.map(person => target && person === primary
       ? target.id : deps.activityTarget(person, request)));
+    // A colleague must never become the sole target of an advisor activity.
+    if (!resolved.some(Boolean)) return { status: "no-contact" };
+    for (const email of colleagues) resolved.push(await staffActivityContact(email, request));
     linked = [...new Set(resolved.filter(Boolean))];
   }
   if (!linked.length) return { status: "no-contact" };
@@ -609,7 +629,7 @@ async function logContactActivity(who, entry, deps = {
   });
   if (mismatches.length) return { status: "needs-review" };
   if (matched.length !== linked.length || !ids.length) return { status: "unverified", historyIds: ids };
-  return { status: linked.length === contacts.length ? "written" : "partial", historyIds: ids };
+  return { status: linked.length === contacts.length + colleagues.length ? "written" : "partial", historyIds: ids };
 }
 
 const staffNames = new Map();

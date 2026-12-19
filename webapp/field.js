@@ -1629,7 +1629,6 @@ function selectFieldSection(section) {
 
 const historyTypes = { all:"All", call:"Calls", meeting:"Meetings", email:"Emails" };
 const historyTypeNames = { call:"Call", meeting:"Meeting", email:"Email" };
-const historyDate = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric"});
 const historyDateWithYear = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",year:"numeric"});
 const fieldCalendarIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>';
 const fieldSearchIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>';
@@ -1712,7 +1711,7 @@ function drawFieldHistory() {
     counts.all++;
     counts[row.kind]++;
     if (fieldHistoryFilter !== "all" && fieldHistoryFilter !== row.kind) continue;
-    const stamp = (date.getFullYear() === today.getFullYear() ? historyDate : historyDateWithYear).format(date);
+    const stamp = historyDateWithYear.format(date);
     const heading = date >= today ? "Today" : date >= yesterday ? "Yesterday" : stamp;
     if (!groups.has(heading)) groups.set(heading,[]);
     const icon = row.kind === "call" ? FIELD_PHONE_ICON : row.kind === "email" ? FIELD_MAIL_ICON : fieldCalendarIcon;
@@ -1793,7 +1792,10 @@ async function loadFieldActivity() {
     drawFieldHistory();
   }
   try {
-    const response = await fetch("/api/log?field_history=1&batch_emails=1", { cache:"no-store" });
+    const since = new Date();
+    since.setHours(0,0,0,0);
+    since.setDate(since.getDate() - fieldHistoryDays + 1);
+    const response = await fetch("/api/log?field_history=1&batch_emails=1&since=" + encodeURIComponent(since.toISOString()), { cache:"no-store" });
     if (!response.ok) throw new Error("Activity unavailable");
     const data = await response.json();
     if(token!==historyRequest)return;
@@ -3829,15 +3831,10 @@ function openQueueConnected() {
   ContactActivityView.mount(activity, {
     crd:cur.crd, name:cur.name, phone:cur.phone, inline:true,
     usedName:row?.[COL.sal],
-    saveConnected: async ({id, note, products, attendees, remindAt}) => {
+    saveConnected: async ({id, note, products, attendees, materials, omitDefaultAttendees, remindAt}) => {
       if (Dial.state.listId !== listId || Dial.current()?.crd !== cur.crd)
         throw new Error("The call queue changed. Return to the queue before saving.");
-      const details = [
-        attendees.length ? "Attendees: " + attendees.join(", ") : "",
-        note.trim(),
-      ].filter(Boolean).join("\n");
-      if (details.length > 4000) throw new Error("Shorten the note to allow room for attendees.");
-      await recordOutcome("connected", details, true, id, products, remindAt);
+      await recordOutcome("connected", note, true, id, products, remindAt, {attendees, materials, omitDefaultAttendees});
     },
   });
   host.querySelector(".ca-sheet").addEventListener("close", () => {
@@ -3854,7 +3851,7 @@ function openQueueConnected() {
 }
 
 let queueActivityAttempt;
-async function recordOutcome(disposition, note = "", keepForm = false, activityId = "", products = [], remindAt = "") {
+async function recordOutcome(disposition, note = "", keepForm = false, activityId = "", products = [], remindAt = "", participation = {}) {
   const cur = Dial.current();
   if(navigator.onLine===false){
     const reason="Offline. Reconnect to save this outcome.";
@@ -3867,10 +3864,10 @@ async function recordOutcome(disposition, note = "", keepForm = false, activityI
   renderDial();
   let saved = false;
   try {
-    const attemptKey = JSON.stringify([Dial.state.listId, cur.crd, disposition, note, products, remindAt]);
+    const attemptKey = JSON.stringify([Dial.state.listId, cur.crd, disposition, note, products, remindAt, participation]);
     if (queueActivityAttempt?.key !== attemptKey)
       queueActivityAttempt = { key:attemptKey, id:activityId || crypto.randomUUID() };
-    const res = await Dial.log({ ...cur, disposition, note, products, remindAt,
+    const res = await Dial.log({ ...cur, disposition, note, products, remindAt, ...participation,
       activityId: disposition === "skipped" ? "" : queueActivityAttempt.id,
       kind:"outcome", listRun:Dial.currentListRun() });
     queueActivityAttempt = null;
@@ -4672,6 +4669,7 @@ document.addEventListener("click", (e) => {
     rememberView("days",fieldHistoryDays);
     $("fieldHistoryDatePicker").close();
     drawFieldHistory();
+    loadFieldActivity();
     return;
   }
   if (e.target.closest("#fieldHistoryDiscarded")) {

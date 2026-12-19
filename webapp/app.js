@@ -12690,7 +12690,7 @@ document.getElementById("activityHistory").onclick=async event=>{
     pager.firstChild.disabled=!page;pager.lastChild.disabled=end===filtered.length;
     pager.querySelector("span").textContent=(start+1)+"–"+end+" of "+filtered.length;
     stream.innerHTML=filtered.slice(start,end).map(r=>{
-      const d=new Date(r.at),day=d>=today?"Today":d>=yesterday?"Yesterday":d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:d.getFullYear()!==today.getFullYear()?"numeric":undefined});
+      const d=new Date(r.at),day=(d>=today?"Today \u00b7 ":d>=yesterday?"Yesterday \u00b7 ":"")+d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});
       const heading=last===day?"":`<h3>${esc(day)}</h3>`;last=day;
       const email=r.kind==="email",sent=Number(r.sent)||0,total=Number(r.recipients)||0;
       const tag=historyTag(r);

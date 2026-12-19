@@ -300,15 +300,15 @@ async function recentFieldActivity(who, st = store, since = null) {
     const activity = JSON.parse(row.data);
     const primary = activity.primaryContact || activity.attendees.find(person => person.id === activity.key);
     records.push({ ...cardRow({ ...activity, by:row.by, syncStatus:row.syncStatus, syncReason:row.syncReason }, activity.key),
-      name:primary?.name || activity.key });
+      name:primary?.name || activity.key, contactKey:activity.key });
   }
   const legacy = (await st.recentForUser(who,limit,cutoff.toISOString())).map(row => {
     const result = legacyRow(row);
-    return result && { ...result, name:row.advisorName || row.crd };
+    return result && { ...result, name:row.advisorName || row.crd, contactKey:row.crd };
   }).filter(Boolean);
   return records.concat(legacy).filter(r => !since || timestamp(r.at) >= cutoff.getTime())
     .sort((a,b) => timestamp(b.at) - timestamp(a.at)).slice(0,limit)
-    .map(({ id, kind, at, label, note, name, status, syncReason }) => ({ id, kind, at, label, note, name, status, syncReason }));
+    .map(({ id, kind, at, label, note, name, status, syncReason, contactKey }) => ({ id, kind, at, label, note, name, status, syncReason, contactKey }));
 }
 
 async function recentColleagues(who, st = store) {

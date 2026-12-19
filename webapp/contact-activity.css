@@ -577,3 +577,5 @@ dialog.outreach-picker{box-sizing:border-box;width:min(420px,96vw);max-height:88
 .ca-inline-activity .ca-heading .ca-actions {width: min(100%, 256px);flex:1 1 225px}
 .ca-inline-activity .ca-heading .ca-actions button[data-ca-open] {padding-inline:3px;white-space:nowrap}
 .ca-actions button[data-ca-open] {min-width:0; gap:4px}
+
+.ca-save-hint { display:block; color:var(--ca-muted); font-size:12px; line-height:1.4; margin-top:4px; }

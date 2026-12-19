@@ -90,7 +90,7 @@ module.exports = async function (context, req) {
         return store.ok(context, await require("../shared/list-outreach").forUser(who));
       }
       if (req.query?.field_history === "1") {
-        // Desktop supplies local midnight in UTC. Keep the original bounded Field response.
+        // Both clients supply local midnight in UTC. Older clients keep the bounded response.
         const since = req.query.since ? new Date(req.query.since) : null;
         if (since && (!Number.isFinite(+since) || +since < Date.now()-366*86400000 || +since>Date.now()+60000))
           throw Object.assign(new Error("Invalid history period."),{statusCode:400});
@@ -222,12 +222,13 @@ module.exports = async function (context, req) {
     if (body.activityId && body.kind === "outcome" && disposition !== "skipped") {
       const { activity, dnc } = await activities.save(who, {
         ...body, id:body.activityId, activityType:"call",
-        result:disposition === "attempted" ? "no-answer" : disposition, products:body.products === undefined ? [] : body.products, attendees:[],
+        result:disposition === "attempted" ? "no-answer" : disposition, products:body.products === undefined ? [] : body.products, attendees:body.attendees ?? [],
         confirmedDoNotCall:disposition === "do-not-call", source:"dialer_prompt",
       });
       // The queue history is text-only. Keep its product line separate from
       // the activity note, since ACT! already renders activity.products.
-      const note = [activity.note, activity.products?.length && "Products discussed: " + activity.products.join(", ")]
+      const note = [activity.note, activity.products?.length && "Products discussed: " + activity.products.join(", "),
+        activity.materials?.length && "Materials discussed: " + activity.materials.join(", ")]
         .filter(Boolean).join("\n");
       const progress = await store.appendEvent(who, { ...body, disposition, purpose, note,
         contactActivity: { id:activity.id, at:activity.at } });

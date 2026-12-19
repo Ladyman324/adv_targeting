@@ -657,6 +657,8 @@ const entry = { advisorCrd: advisor[0], advisorEmail: advisor[8], reason: "reply
       const entries = fieldHistory.locator(".ca-compact-item");
       await fieldHistory.getByRole("button", {name:/View all 6/}).waitFor();
       assert.equal(await entries.count(),3);
+      for (const stamp of await entries.locator("summary time").allTextContents())
+        assert.match(stamp, /\b\d{4}\b/);
       assert.equal(await row.locator(".field-touch").count(),1);
       assert.ok((await fieldHistory.boundingBox()).height <= 450);
       assert.ok((await detail.boundingBox()).height <= 800);

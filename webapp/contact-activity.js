@@ -31,11 +31,16 @@
   const teammatePending = new Set();
   let positionOpenPicker;
   let defaults = {};
-  const dateText = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+  const dateText = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
   const clockText = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const dateOnlyText = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
-  const olderDateText = new Intl.DateTimeFormat("en-US", { month:"short", day:"numeric", year:"numeric", timeZone:"UTC" });
-  const months = new Intl.DateTimeFormat(undefined, { month: "long" });
+  // A logged calendar day stays fixed. Timestamped correspondence uses the viewer's local date.
+  function activityDate(row) {
+    const value = row.occurredOn || row.at;
+    if (!value) return null;
+    const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T12:00:00" : value);
+    return Number.isFinite(date.getTime()) ? date : null;
+  }
   const monthsWithYear = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
   const historyTabs = [["all","All"],["call","Calls"],["meeting","Meetings"],["email","Emails"]];
   const searchKey = value => String(value || "").normalize("NFD").replace(/\p{M}/gu, "")
@@ -227,17 +232,15 @@
 
   function renderRows(rows, full, personName, expandedNotes, freshId, fieldKey) {
     return rows.map(row => {
-      const date = new Date(row.at);
-      const when = Number.isFinite(date.getTime()) ? row.occurredOn
-        ? dateOnlyText.format(new Date(row.occurredOn + "T12:00:00Z"))
-        : dateText.format(date) : "";
+      const date = activityDate(row);
+      const when = date ? dateText.format(date) : "";
       const by = row.source === "ACT!" ? plainText(row.by) : row.by;
       const label = row.source === "ACT!" ? plainText(row.label) : row.label;
       const fresh = row.id === freshId;
       const author = personName(by);
-      const meta = fresh ? ["Just now", shortName(author)].filter(Boolean).join(" · ")
+      const meta = fresh ? [when, shortName(author)].filter(Boolean).join(" · ")
         : [when, author].filter(Boolean).join(" · ");
-      const exactTime = Number.isFinite(date.getTime()) && !row.occurredOn ? clockText.format(date) : "";
+      const exactTime = date && !row.occurredOn ? clockText.format(date) : "";
       const detail = [when, exactTime, personName(by)].filter(Boolean).join(" · ");
       const captured = row.kind === "email" && String(row.source || "").startsWith("Outlook");
       let type = label;
@@ -281,10 +284,8 @@
   }
 
   function compactRow(row, personName, freshId, opened, desktop) {
-    const day = row.occurredOn || String(row.at || "").slice(0, 10);
-    const date = new Date(day + "T12:00:00Z");
-    const when = Number.isFinite(date.getTime())
-      ? (date.getUTCFullYear() === new Date().getFullYear() ? dateOnlyText : olderDateText).format(date) : "";
+    const date = activityDate(row);
+    const when = date ? dateText.format(date) : "";
     const inbound = row.direction === "inbound" || /^(?:e-?mail|call) received/i.test(row.label);
     const outbound = row.direction === "outbound" || /^(?:e-?mail sent|call made)/i.test(row.label)
       || (row.kind === "call" && row.source === "Map" && !inbound);
@@ -567,7 +568,7 @@
           ${state.result && !["connected","voicemail","no-answer"].includes(state.result)
             ? highlight + escape(results[state.result]) : "More ▾"}</button>
       </div>
-      ${lower}`;
+      ${lower}<small class="ca-save-hint">Voicemail and No answer save immediately with the details below.</small>`;
     }
 
     function fieldHeading(prompt) {
@@ -864,10 +865,8 @@
       if (historyExpanded && recentRows.length) {
         const groups = new Map();
         for (const item of recentRows) {
-          const date = new Date(item.occurredOn ? item.occurredOn + "T12:00:00" : item.at);
-          const month = Number.isFinite(date.getTime())
-            ? (date.getFullYear() === new Date().getFullYear() ? months : monthsWithYear).format(date)
-            : "";
+          const date = activityDate(item);
+          const month = date ? monthsWithYear.format(date) : "";
           if (!groups.has(month)) groups.set(month, []);
           groups.get(month).push(item);
         }
@@ -1026,13 +1025,9 @@
         const remindAt = chosen.follow && chosen.result!=="do-not-call" ?
           new Date((chosen.follow==="date" ? chosen.followDay || localDay() : localDay(Number(chosen.follow)))+"T00:00:00").toISOString() : "";
         if (config.saveConnected) {
-          await config.saveConnected({remindAt,
-            id:chosen.id, note:[chosen.note, chosen.materials.size ? "Materials discussed: " + [...chosen.materials].join(", ") : ""].filter(Boolean).join("\n"), products:[...chosen.products],
-            attendees:[
-              ...(!chosen.omittedDefaults.has("contact") ? [card.name] : []),
-              ...(!chosen.omittedDefaults.has("self") ? [selfName()] : []),
-              ...[...chosen.attendees.values()].map(person => person.name),
-            ].filter(Boolean),
+          await config.saveConnected({remindAt, id:chosen.id, note:chosen.note,
+            products:[...chosen.products], materials:[...chosen.materials],
+            attendees:[...chosen.attendees.values()], omitDefaultAttendees:[...chosen.omittedDefaults],
           });
           closeForm();
           return;
@@ -1179,7 +1174,10 @@
           body:JSON.stringify({ op:"retry_act_activity", reviewId:d.caSyncRetry }) })
           .then(response => {
             if (!response.ok) throw new Error("ACT! sync could not be queued. Try again.");
-            return load(true, true);
+            recent.delete(crd + ":recent");
+            recent.delete(crd + ":full");
+            loading++;
+            return Promise.all([load(false, true), ...(!field && !inline && (full?.open || fullData) ? [load(true, true)] : [])]);
           }).catch(error => { button.disabled = false; alert(error.message); });
         return;
       }
