@@ -244,12 +244,35 @@ async function suppressedAmong(emails) {
     .filter((e) => found.has(e) || f.byAddress.has(e)));
 }
 
-async function tableAddresses() {
+// Map-only staff restrictions are separate from unsubscribe requests. They
+// never enter the ACT! sync queue. Retain the contact key across address edits.
+const MAP_BLOCK = "Do not email (all EIC senders)";
+async function restrictContact(who, contactId, address) {
+  const client=await table();
+  const row={partitionKey:"map",rowKey:contactId,address:norm(address),
+    addedUtc:new Date().toISOString(),userId:who.id,userName:who.name};
+  try { await client.createEntity(row); }
+  catch(e){ if(e.statusCode!==409)throw e; }
+}
+async function restrictedContacts(){
+  const client=await table(), ids=[];
+  for await(const row of client.listEntities({queryOptions:{filter:"PartitionKey eq 'map'",select:["RowKey"]}}))
+    ids.push(row.rowKey);
+  return ids;
+}
+
+async function tableAddresses(manual = new Set(), ids = new Set()) {
   const found = new Set();
   try {
     const t = await table();
-    for await (const row of t.listEntities({ queryOptions: { filter: "PartitionKey eq 'email'" } }))
-      found.add(String(row.address || "").toLowerCase());
+    for await (const row of t.listEntities({ queryOptions: { filter: "PartitionKey eq 'email' or PartitionKey eq 'map'" } })) {
+      const address=norm(row.address);
+      if(address)found.add(address);
+      if(row.partitionKey==="map"){
+        ids.add(row.rowKey);
+        if(address)manual.add(address);
+      }
+    }
   } catch (err) {
     // Deliberately fatal. Failing open would mean mailing known opt-outs during
     // a storage blip, which is the one outcome this whole file exists to prevent.
@@ -266,11 +289,13 @@ async function tableAddresses() {
  * "3 removed: two asked to unsubscribe, one is bouncing" is actionable.
  */
 async function blockedAmong(recipients) {
-  const found = await tableAddresses();
+  const manual=new Set(),ids=new Set();
+  const found = await tableAddresses(manual,ids);
   const out = new Map();
   for (const r of recipients || []) {
-    const address = norm(r && r.email);
+    const address = norm(typeof r==="string"?r:r?.email);
     if (!address) continue;
+    if (manual.has(address)||ids.has(String(r?.contactId||r?.crd||""))) { out.set(address,MAP_BLOCK); continue; }
     if (found.has(address)) { out.set(address, "asked to unsubscribe"); continue; }
     const code = floorCodeFor(r);
     if (code) out.set(address, mailCodeReason(code));
@@ -300,6 +325,6 @@ async function pendingActSync(limit = 100) {
   return (await list()).filter((r) => !r.actSynced).slice(0, limit);
 }
 
-module.exports = { suppress, isSuppressed, suppressedAmong, blockedAmong,
+module.exports = { restrictContact, restrictedContacts, MAP_BLOCK, suppress, isSuppressed, suppressedAmong, blockedAmong,
                    mailCodeFloor, floorCodeFor, list, markActSynced,
                    pendingActSync, signToken, readToken, manageUrl, norm };

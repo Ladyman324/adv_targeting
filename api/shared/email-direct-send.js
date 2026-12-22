@@ -159,7 +159,7 @@ async function preflightReply(who, input, deps) {
   const token = await deps.auth.tokenFor(who.id);
   const original = await deps.graph.getMessageContent(token.accessToken, messageId);
   const guarded = await replyTools.guard(
-    (((original || {}).from || {}).emailAddress || {}).address, deps, { initiating: false });
+    (((original || {}).from || {}).emailAddress || {}).address, deps, { initiating: false, crd });
   await deps.recipientRegistry.verify(crd, guarded.address, { force: true });
   const resolved = await replyTools.resolveAttachments(input, deps);
   const compliance = replyTools.complianceAddresses(guarded.address, resolved, deps);
@@ -186,7 +186,7 @@ async function preflightFollowUp(who, input, deps) {
   await replyTools.refuseInternal(crd, deps);
   const approved = await deps.recipientRegistry.resolve(crd, { force: true });
   const target = approved.email;
-  const guarded = await replyTools.guard(target, deps, { initiating: true });
+  const guarded = await replyTools.guard(target, deps, { initiating: true, crd });
   const token = await deps.auth.tokenFor(who.id);
   const resolved = await replyTools.resolveAttachments(input, deps);
   const compliance = replyTools.complianceAddresses(guarded.address, resolved, deps);
@@ -424,7 +424,7 @@ async function processSend(operation, deps) {
         throw httpError(409,
           "The Outlook draft copies changed after preparation; refusing to send.",
           "recipient_routing_changed");
-      await replyTools.guard(approved.email, deps, { initiating: true });
+      await replyTools.guard(approved.email, deps, { initiating: true, crd:claimed.advisorCrd });
     }
     const cfg = await replyTools.enforceDirectSendPolicy({ id: claimed.userId }, recipients,
       claimed.operationId, deps);

@@ -18,7 +18,7 @@ async function preference(user, {id,action}) {
 // An immutable, private snapshot. Publish the manifest last, after all chunks exist.
 async function hold(user,id,input,recipients) {
   if (!recipients.length) return;
-  const payload=JSON.stringify({recipients, materialFamilyIds:input.materialFamilyIds, attachmentIds:input.attachmentIds,
+  const payload=JSON.stringify({recipients, materialMode:input.materialMode, materialFamilyIds:input.materialFamilyIds, attachmentIds:input.attachmentIds,
     includeAttachments:!!input.includeAttachments, fieldValues:input.fieldValues, waitForCurrent:input.waitForCurrent===true, minimum:input.minimum || {}});
   const table=await db.table("campaigns"), partitionKey=user+":"+id;
   let chunks=0;

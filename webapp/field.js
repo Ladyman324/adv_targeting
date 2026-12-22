@@ -474,7 +474,7 @@ function contactRowHtml(r, i, depth = 0){
          data-call="${esc(r[COL.crd])}" aria-label="Call ${name}">${FIELD_PHONE_ICON}</a>`;
   const controlledEmail = r.actContact ? !!ActAddresses.emailRecipient(r.actContact) : r[COL.email]
     && Dial.tierCanEmail(r[COL.tier], r[COL.source] || "");
-  const mail = !r[COL.email] || (r.actContact && !controlledEmail) ? "" : controlledEmail
+  const mail = Dial.isDne(r[COL.crd]) || !r[COL.email] || (r.actContact && !controlledEmail) ? "" : controlledEmail
     ? `<a class="mail" href="#" data-mail="${esc(r[COL.crd])}"
          aria-label="Email ${name}">${FIELD_MAIL_ICON}</a>`
     : `<a class="mail" href="mailto:${esc(r[COL.email])}"
@@ -893,7 +893,7 @@ function mountInlineAdvisor(detail, row) {
   const label = row[COL.phone] ? (isDirect(row) ? "Direct" : "Office") : "Mobile";
   const phoneRow = FIELD_PHONE_ICON + '<span>' + number + '</span><small>' + label + '</small>';
   const contactLine = (number ? href ? `<a aria-label="${number}" href="${esc(href)}" data-call="${esc(row[COL.crd])}">${phoneRow}</a>`
-    : `<div>${phoneRow}</div>` : "") + (email ? `<a href="mailto:${email}" title="Opens your mail app">${FIELD_MAIL_ICON}<span>${email}</span></a>` : "");
+    : `<div>${phoneRow}</div>` : "") + (Dial.isDne(row[COL.crd]) ? "<span>Do not email</span>" : email ? `<a href="mailto:${email}" title="Opens your mail app">${FIELD_MAIL_ICON}<span>${email}</span></a>` : "");
   const inBuilding=scope?.startsWith("office:");
   let neighbors=inBuilding ? [] : sameBuilding(row);
   detail.innerHTML = `${row.actContact ? '<button type="button" class="dq-edit" data-dq="'+esc(row[COL.crd])+'">Edit ACT! contact</button>' : ActAddresses.slot(row[COL.crd])}<div class="field-inline-contact">${contactLine}
@@ -1211,7 +1211,7 @@ function fieldContactLine(r) {
   const phoneLabel = r[COL.phone] ? (isDirect(r) ? "direct line" : "office") : "mobile";
   return [phoneDisplay ? `<span class="field-sheet-phone">${number}
     <span>${phoneLabel}</span></span>` : "",
-    r[COL.email] ? `<a class="sheet-mailto" href="mailto:${esc(r[COL.email])}"
+    Dial.isDne(r[COL.crd]) ? "<span>Do not email</span>" : r[COL.email] ? `<a class="sheet-mailto" href="mailto:${esc(r[COL.email])}"
       title="Opens outside the app; nothing is logged and app suppression controls do not apply">${esc(r[COL.email])}</a>` : ""].join("");
 }
 
@@ -1252,7 +1252,7 @@ function openSheet(r){
     <div>${numbers.map(([href,label]) => callLink(href,label,true)).join("")}</div></details>`
     : numbers.length ? callLink(...numbers[0],false)
     : (r[COL.phone] || r[COL.mobile]) ? blocked("Call", false) : "";
-  const mail = r[COL.email] && emailConfirmed ? `<a class="ghost" href="#"
+  const mail = r[COL.email] && emailConfirmed && !Dial.isDne(r[COL.crd]) ? `<a class="ghost" href="#"
       data-mail="${esc(r[COL.crd])}">${FIELD_MAIL_ICON} Email</a>` : "";
   const profile = String(r[COL.linkedin] || "");
   const linkedIn = /^https:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[a-z0-9_%.-]+(?:[/?#]|$)/i.test(profile)
@@ -2480,6 +2480,7 @@ function openPersonActionsField(trigger){
   report.type="button";report.className="field-tab-link";report.textContent="Flag for review";
   report.onclick=()=>{closePersonActionsField();window.ActQuality.flag(crd,name);};
   back.querySelector(".field-sheet-heading").after(report);
+  Dial.contactRestrictions(report,crd,name,row?.[COL.email]);
   personActionBack = back;
   trigger.setAttribute("aria-expanded", "true");
   document.body.appendChild(back);

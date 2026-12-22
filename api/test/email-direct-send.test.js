@@ -161,7 +161,7 @@ test("follow-up suppression is rechecked for To but not an internal compliance B
   };
   h.deps.core.complianceBcc = () => ["compliance@eicatlanta.com"];
   await direct.processWork({ v: 1, kind: "direct_send", userId: "u1", operationId: OP }, h.deps);
-  assert.deepEqual(checked, ["advisor@example.com"]);
+  assert.deepEqual(checked, [{contactId:"123",email:"advisor@example.com"}]);
   assert.equal(h.calls.send, 1);
 }));
 

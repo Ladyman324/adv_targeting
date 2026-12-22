@@ -213,6 +213,12 @@ function complianceAddresses(to, resolved, deps) {
 }
 
 async function enforceDirectSendPolicy(who, recipients, opId, deps) {
+  const sp=deps.suppress||suppress;
+  if(sp.MAP_BLOCK){
+    const blocked=await sp.blockedAmong(recipients.filter(address=>core.isExternal(address)));
+    if([...blocked.values()].includes(sp.MAP_BLOCK))
+      throw httpError(409,"A recipient is marked Do not email for all EIC senders.","suppressed");
+  }
   const cr = deps.core || core;
   const st = deps.store || store;
   const limiter = deps.limitGuard || limitGuard;
@@ -272,12 +278,14 @@ async function waitForMailbox(who, cfg, deps) {
   }
 }
 
-async function guard(to, deps, { initiating }) {
+async function guard(to, deps, { initiating, crd }) {
   const sp = deps.suppress || suppress;
   const address = String(to || "").trim().toLowerCase();
   if (!address) throw httpError(400, "No recipient address on that message.");
-  const blocked = await sp.blockedAmong([address]);
+  const blocked = await sp.blockedAmong([crd ? {contactId:crd,email:address} : address]);
   const suppressed = !!(blocked && blocked.size && blocked.get(address));
+  if(suppressed && sp.MAP_BLOCK && blocked.get(address)===sp.MAP_BLOCK)
+    throw httpError(409,"Do not email applies to this advisor for all EIC senders.","suppressed");
   if (suppressed && initiating) {
     throw httpError(409, "That address is on the suppression list, so a new "
       + "conversation cannot be started with it. Replying to a message they sent "
@@ -446,7 +454,7 @@ async function reply(who, input, deps = {}) {
   // Replying is RESPONSIVE, not initiating, so a suppressed address does not
   // block it -- see guard(). The rep is told, and decides.
   const { address: to, suppressed } = await guard(
-    ((original.from || {}).emailAddress || {}).address, deps, { initiating: false });
+    ((original.from || {}).emailAddress || {}).address, deps, { initiating: false, crd });
   const resolved = await resolveAttachments(input, deps);
   const compliance = complianceAddresses(to, resolved, deps);
   const recipients = uniqueAddresses([
@@ -588,7 +596,7 @@ async function followUp(who, input, deps = {}) {
 
   // A follow-up INITIATES contact, so suppression blocks it. That is the whole
   // difference between this and a reply.
-  const { address: to } = await guard(target, deps, { initiating: true });
+  const { address: to } = await guard(target, deps, { initiating: true, crd });
   const resolved = await resolveAttachments(input, deps);
   const compliance = complianceAddresses(to, resolved, deps);
   const recipients = uniqueAddresses([to, ...compliance]);

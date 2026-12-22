@@ -361,7 +361,7 @@ function blockToHtml(lines) {
 
 // The HTML width attribute is intentional. Some desktop mail clients ignore CSS sizing.
 function chartHtml(image) {
-  const width = Number.isInteger(image.displayWidth) && image.displayWidth >= 32 && image.displayWidth <= 600
+  const width = Number.isInteger(image.displayWidth) && image.displayWidth >= 32 && image.displayWidth <= 720
     ? image.displayWidth : 0;
   const align = image.alignment === "right" ? "right" : image.alignment === "center" ? "center" : "left";
   const margin = align === "center" ? "12px auto" : align === "right" ? "12px 0 12px auto" : "12px 0";

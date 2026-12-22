@@ -341,12 +341,12 @@
       ${contact.title ? `<p>${esc(contact.title)}</p>` : ""}
       <p><b>Working office from ACT!</b> ${esc(address(contact.primary) || "Address unavailable")}</p>
       ${contact.phone ? `<p><b>Phone</b> ${esc(contact.phone)}${!tel && dial?.isDnc(key) ? " · Do not call" : ""}</p>` : ""}
-      ${contact.email ? `<p><b>Email</b> ${esc(contact.email)}${key && !emailRecipient(contact) ? " · Needs review" : ""}</p>` : ""}
+      ${contact.email ? `<p><b>Email</b> ${esc(contact.email)}${dial?.isDne?.(key) ? " · Do not email" : key && !emailRecipient(contact) ? " · Needs review" : ""}</p>` : ""}
       <div class="act-contact-actions">
         ${key && root.ActQuality?'<button type="button" class="dq-edit" data-flag-contact="'+esc(key)+'" data-name="'+esc(contact.name)+'">Flag for review</button>':""}
         ${key && root.ActQuality ? '<button type="button" class="dq-edit" data-dq="'+esc(key)+'">Edit ACT! · Find match</button>':""}
         ${tel ? `<a class="ask-btn" href="${esc(tel)}" data-act-call>Call</a>` : ""}
-        ${key && emailRecipient(contact) ? '<button type="button" class="ask-btn" data-act-email>Email</button>' : ""}
+        ${key && !dial?.isDne?.(key) && emailRecipient(contact) ? '<button type="button" class="ask-btn" data-act-email>Email</button>' : ""}
         ${key && dial?.state.ready && !dial.isDnc(key) ? `<button type="button" class="ask-btn" data-act-queue>
           ${dial.inQueue(key) ? "On call list" : "+ Call list"}</button>` : ""}
         ${locate && contact.coordinates ? '<button type="button" class="ask-btn" data-act-pin>Show on map</button>' : ""}

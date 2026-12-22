@@ -1296,6 +1296,7 @@ function teamFor(c){
  */
 function mailtoLink(address, emailConfirmed, crd){
   const a = esc(address), cautions = [];
+  if(crd && Dial.isDne(crd))return `<span>${a} · Do not email</span>`;
   if (!emailConfirmed) cautions.push("identity is not approved for the controlled composer");
   if (crd && Dial.isDnc(crd)) cautions.push("a do-not-call record is present");
   const tip = `${a} - opens a blank email outside the app; nothing is logged and app suppression controls do not apply`
@@ -1541,6 +1542,7 @@ function openPersonActions(trigger){
   report.type="button";report.className="ask-btn";report.textContent="Flag for review";
   report.onclick=()=>{closePersonActions();window.ActQuality.flag(crd,name);};
   back.querySelector("[data-map-pick]").after(report);
+  Dial.contactRestrictions(report,crd,name,c.e || (ActAddresses.isContactKey(crd) ? ActAddresses.current(crd)?.email : ""));
   personActionBack = back;
   trigger.setAttribute("aria-expanded", "true");
   document.body.appendChild(back);
@@ -1691,7 +1693,7 @@ function contactBlock(p){
   // server alone left both views still refusing.
   const emailConfirmed = Dial.tierCanEmail(c.t, c.src);
 
-  if (c.e) rows.push(!emailConfirmed
+  if (c.e) rows.push(Dial.isDne(p.id)?'<span class="contact-btn blocked">Do not email</span>':!emailConfirmed
     ? `<span class="contact-btn blocked" title="${esc(c.e)} — research-only address; confirm the identity before emailing.">&#9993; Email unavailable</span>`
     : `<a class="contact-btn"
       href="#"
@@ -11445,7 +11447,7 @@ function rosterContactActions(id,name,c){
   const email=act ? ActAddresses.emailRecipient(act)?.email : c.e && Dial.tierCanEmail(c.t,c.src) && c.e;
   const label=act ? "Office" : c.w ? (PHONE_KIND[c.wk]||PHONE_KIND._).label : "Mobile";
   return (href ? `<a class="roster-contact" data-contact="${act || c.w?"work":"cell"}" data-advisor="${esc(id)}" href="${esc(href)}" aria-label="Call ${esc(name)}" title="${esc(label)} · ${esc(phone)}">${deskIcon("call")}</a>` : "")+
-    (email ? `<button type="button" class="roster-contact" data-contact="email" data-advisor="${esc(id)}" aria-label="Email ${esc(name)}" title="Compose in Advisor Map · ${esc(email)}">${deskIcon("email")}</button>` : "");
+    (email && !Dial.isDne(id) ? `<button type="button" class="roster-contact" data-contact="email" data-advisor="${esc(id)}" aria-label="Email ${esc(name)}" title="Compose in Advisor Map · ${esc(email)}">${deskIcon("email")}</button>` : "");
 }
 function renderLocationAdvisor(row, entry, muted, showFirm){
   const { feature, contact, team, firm, name } = row;

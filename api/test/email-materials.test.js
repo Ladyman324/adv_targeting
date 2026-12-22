@@ -262,7 +262,7 @@ test("material preflight identifies mixed periods and missing platform variants"
     { crd: "1", name: "Generic", email: "one@example.com" },
     { crd: "2", name: "UBS", email: "two@ubs.com" },
     { crd: "3", name: "RJ", email: "three@rjf.com" },
-  ], materialFamilyIds: ["commentary"] }, { holdings:{"2":{individual:["acv"]}},store: {
+  ], materialFamilyIds: ["commentary"] }, { holdings:{"2":{individual:["acv"]}},activityStore:{contactActivityTable:async()=>({listEntities:()=>[]})},store: {
     listDocuments: async () => docs,
     materialRoutes: async () => ({ rules: [
       { domain: "ubs.com", channel: "ubs" }, { domain: "rjf.com", channel: "rj" },
@@ -277,7 +277,7 @@ test("material preflight identifies mixed periods and missing platform variants"
   assert.equal(result.rows[2].unavailable[0].familyId, "commentary");
   const single = await svc.previewMaterials({ id: "u" }, { recipients: [
     { crd: "2", name: "UBS", email: "two@ubs.com" }
-  ], materialFamilyIds: ["commentary"] }, { holdings:{"2":{individual:["acv"]}},store: {
+  ], materialFamilyIds: ["commentary"] }, { holdings:{"2":{individual:["acv"]}},activityStore:{contactActivityTable:async()=>({listEntities:()=>[]})},store: {
     listDocuments: async () => docs.map(d => ({ ...d, freshness: "current" })),
     materialRoutes: async () => ({ rules: [{ domain: "ubs.com", channel: "ubs" }] })
   } });

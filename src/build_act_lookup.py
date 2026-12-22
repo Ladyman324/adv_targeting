@@ -244,11 +244,16 @@ def main() -> None:
     # Only an approved ACT! identity or the ACT! record itself can carry roles.
     role_ids = {str(v).lower(): k for k, v in {**mapping, **crm_ids}.items()}
     roles = {}
+    interests = {}
     for row in rows:
         key = role_ids.get(str(row.get("id") or "").lower())
         if not key or row.get("isUser") or row.get("isPrivate") or row.get("isActive") is False:
             continue
         custom = row.get("customFields") or {}
+        selected = {v.strip().lower() for v in str(custom.get("product_interest") or "").split(";")}
+        strategies = [code for name, code in (("all", "acv"), ("large", "lcv")) if name in selected]
+        if strategies:
+            interests[key] = strategies
         tags = [tag for tag, field in (("key", "key_contact"), ("dd", "analyst"))
                 if custom.get(field) is True]
         if tags:
@@ -267,6 +272,7 @@ def main() -> None:
     payload["quality_candidates"] = act_quality.candidates(
         json.loads((web / "advisor_index.json").read_bytes()), contacts, roster_rows, pairs, payload["quality_roster_matches"])
     payload["act_roles"] = roles
+    payload["product_interests"] = interests
     payload["commentary_holdings"] = commentary_holdings(assets, contacts, groups)
     payload["asset_email_hashes"] = asset_email_hashes(assets, contacts, directory, groups)
     payload.update(address_review=reviews, crm_directory=directory, activity_contacts=activity,

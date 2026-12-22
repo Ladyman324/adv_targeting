@@ -5,7 +5,7 @@
       "type": "httpTrigger",
       "direction": "in",
       "name": "req",
-      "methods": ["get"],
+      "methods": ["get", "post"],
       "route": "dnc"
     },
     { "type": "http", "direction": "out", "name": "res" }

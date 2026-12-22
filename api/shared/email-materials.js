@@ -58,7 +58,13 @@ function validateRoutes(input) {
     }
   }
   rules.sort((a, b) => a.domain.localeCompare(b.domain));
-  const core = { schemaVersion: 1, rules, ...(seedVersion ? { seedVersion } : {}) };
+  const limits = {};
+  for (const [key,value] of Object.entries(input?.strategyLimits || {})) {
+    if (!CHANNEL_SET.has(key) || key==="ml" || !["acv","lcv","both"].includes(value))
+      throw error("Invalid platform strategy limit.");
+    if(value!=="both") limits[key]=value;
+  }
+  const core = { schemaVersion: 1, rules, ...(Object.keys(limits).length?{strategyLimits:limits}:{}), ...(seedVersion ? { seedVersion } : {}) };
   return { ...core, hash: hash(core) };
 }function loadSeed() { try { const p = path.resolve(__dirname, "material-domain-seed.json"), j = JSON.parse(fs.readFileSync(p, "utf8")); return validateRoutes({ seedVersion: j.seedVersion, rules: (j.rules || []).filter((r) => String(r.status || "").toLowerCase() === "active") }); } catch { return validateRoutes([]); } }
 function resolveChannel(email, policy) { const host = emailDomain(email); if (!host) throw error("A canonical recipient email is required for material routing.", "material_recipient_invalid"); if (/(^|\.)(ml|merrill|bofa)\.com$/.test(host)) return "ml"; const hits = validateRoutes(policy).rules.filter((r) => r.status === "active" && !r.disabled && (host === r.domain || host.endsWith(`.${r.domain}`))).sort((a, b) => b.domain.length - a.domain.length); return hits.length ? hits[0].channel : "generic"; }
@@ -159,8 +165,31 @@ function merrillAllowed(doc) {
 function merrillError() {
   return error("No eligible Merrill edition. Use approved ACV materials or Case for Value.", "material_variant_unavailable");
 }
+// Applied only to newly composed messages. Keep the original policy snapshot for
+// scheduled deliveries and never use an admin preference to widen an approval.
+function platformLimit(email,firm,policy) {
+  if (/(^|\.)(edwardjones\.(com|ca)|edj\.com)$/.test(emailDomain(email)) ||
+      /\bedward\s+(?:d\.?\s+)?jones\b/i.test(firm||"")) return {only:"acv",label:"Edward Jones"};
+  const key=resolveChannel(email,policy);
+  const only=key==="ml"?"acv":policy?.strategyLimits?.[key];
+  return only && only!=="both" ? {only,label:key==="ml"?"Merrill":key.toUpperCase()} : null;
+}
+function checkStrategy(limit,documents) {
+  if(!limit)return;
+  for(const doc of documents){
+    const d=seriesDocument(doc);
+    const name=[d.familyId,d.name,d.fileName].join(" ");
+    const other=limit.only==="acv"?/\b(lcv|large[- ]?cap)\b/i:/\b(acv|all[- ]?cap)\b/i;
+    if ((d.strategy && !["general",limit.only].includes(d.strategy)) || other.test(name))
+      throw error(limit.label+" allows "+limit.only.toUpperCase()+" only. Remove the incompatible material or recipient.","material_variant_unavailable");
+  }
+}
 function checkMerrill(message, documents, policy) {
   if(!documents.length)return;
+  if(message.routing){
+    checkStrategy(message.routing.limit,documents);
+    for(const email of message.teammateCc||[])checkStrategy(platformLimit(email,"",policy),documents);
+  }
   const addresses=[message.recipientEmail,...(message.teammateCc||[])].filter(Boolean);
   if((addresses.some(email=>resolveChannel(email,policy)==="ml") || /\bMerrill\b/i.test(message.companyName||""))
       && documents.some(d=>!merrillAllowed(d)))throw merrillError();
@@ -321,7 +350,7 @@ function templatesRequiringDocument(templates = [], documentId) {
   });
 }
 
-module.exports = { paired, seriesDocument, checkMerrill, CHANNELS, AUDIENCES, STRATEGIES, channel, audience, strategy, materialAvailability,
+module.exports = { platformLimit, checkStrategy, paired, seriesDocument, checkMerrill, CHANNELS, AUDIENCES, STRATEGIES, channel, audience, strategy, materialAvailability,
   domain, emailDomain, hash, validateRoutes, loadSeed, resolveChannel,
   normalizeMetadata, materialSlotKey, replacementMetadata, latestCompletedQuarter,
   freshnessOf, currentDocument, sendableDocument, quarterly, resolveFamilies, templateRequirements,

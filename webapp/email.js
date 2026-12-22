@@ -1327,7 +1327,7 @@
     paint();
     scheduleRecipientReview(setup);
     setup.addEventListener("refresh-files",paint);
-    setup.addEventListener("change",paint,true);
+    setup.addEventListener("change",paint);
 
   }
 
@@ -1408,7 +1408,7 @@
       remainingFrom:sourceList?.remainingFrom || undefined,
       recipients: keptRecipients(), sourceListId: sourceList?.id || "", sourceListName: sourceList?.name || "",
       sourceListSize: sourceList?.size || 0,
-      templateId: value("emailTemplate"), attachmentIds: checked("#emailDocs input:checked"),
+      materialMode:value("batchMaterialMode"), templateId: value("emailTemplate"), attachmentIds: checked("#emailDocs input:checked"),
       materialFamilyIds: checked(".email-family:checked"), ccColleague: value("ccColleague").trim(),
       followUpDays: Number(value("followUpDays")==="custom"?value("customDays"):value("followUpDays")) };
   }
@@ -1419,7 +1419,7 @@
     const ids = new Set(blocked.map((row) => String(row.crd)));
     const eligible = inputs.recipients.filter((row) => !ids.has(String(row.contactId || row.crd || "")));
     const preview = eligible.length && inputs.materialFamilyIds.length
-      ? await api("preview_materials", { recipients: eligible, templateId:inputs.templateId, materialFamilyIds: inputs.materialFamilyIds }) : null;
+      ? await api("preview_materials", { recipients: eligible, templateId:inputs.templateId, materialMode:inputs.materialMode, materialFamilyIds: inputs.materialFamilyIds }) : null;
     // Standalone PDFs need routing for display only. Keep them out of variant signatures.
     const standaloneRows=!preview&&eligible.length&&inputs.attachmentIds?.length
       ? (await api("preview_materials",{recipients:eligible,materialFamilyIds:[]})).rows : null;
@@ -1430,9 +1430,24 @@
   const olderEdition=row=>row.older||row.behindCurrent||row.documents.some(doc=>doc.freshness==="stale");
   const waitForCurrent=()=>document.getElementById("emailNewerOnly")?.checked===false;
 
-  function commentaryOptions(current,automatic=false){
+  function modeOptions(mode){
+    return [["auto","Automatic"],["acv","ACV only"],["lcv","LCV only"],["both","Both"]]
+      .map(([id,label])=>`<option value="${id}" ${id===mode?"selected":""}>${label}</option>`).join("");
+  }
+  function syncMode(id,selector){
+    const field=document.getElementById(id);
+    if(!field)return;
+    const families=[...document.querySelectorAll(selector)].map(box=>box.value);
+    field.closest("label").hidden=!families.some(key=>/^(eic-(fact-sheet|presentation)|(?:eic-)?(?:quarterly-)?commentary)$/.test(key)
+      || catalog.documents?.some(d=>d.familyId===key&&/quarterly commentary/i.test([d.category,d.familyName].join(" "))));
+    const counts=document.getElementById("strategyCounts");
+    if(counts)counts.textContent="";
+  }
+  function commentaryOptions(current,automatic=false,limit){
     const options=[["acv","ACV only"],["lcv","LCV only"],["both","Both"]];
-    if(automatic)options.unshift(["","Automatic"]);
+    if(automatic)options.unshift(["","Batch default"]);
+    if(limit) return options.filter(([k])=>!k||k===limit||current===k).map(([k,label])=>
+      `<option value="${k}" ${k===current?"selected":""} ${k&&k!==limit?"disabled":""}>${label}</option>`).join("");
     return options.map(([k,label])=>'<option value="'+k+'" '+(current===k?"selected":"")+'>'+label+'</option>').join("");
   }
   function commentarySummary(panel,review,held){
@@ -1448,8 +1463,10 @@
       counts[waiting.has(r.email)?"waiting":choice]++;
       const value=byEmail.get(r.email)?.ubsOverride||"";
       return '<label class="ubs-line"><span>'+esc(r.name||r.email)+' · '+(choice==="both"?"Both":choice.toUpperCase())+
-        '<small>'+esc(r.unavailable?.[0]?.reason||r.commentary.reason)+'</small></span><select data-ubs="'+esc(r.email)+'">'+commentaryOptions(value,true)+'</select></label>';
+        '<small>'+esc(r.unavailable?.[0]?.reason||r.commentary.reason)+'</small></span><select data-ubs="'+esc(r.email)+'">'+commentaryOptions(value,true,r.commentary.limit)+'</select></label>';
     });
+    const summary=document.getElementById("strategyCounts");
+    if(summary)summary.textContent=`${counts.acv} ACV · ${counts.lcv} LCV · ${counts.both} both · ${counts.waiting} waiting`;
     group.innerHTML='<summary>Strategy selection · ACV only '+counts.acv+' · LCV only '+counts.lcv+' · Both '+counts.both+
       ' · Waiting '+counts.waiting+'</summary><div>'+lines.join("")+'</div>';
     group.onchange=e=>{
@@ -1838,6 +1855,10 @@
         : `<p class="email-error">There are no approved templates yet.${catalog.isAdmin
             ? ` Use <b>Manage templates</b> below to publish one.`
             : ` An email administrator needs to publish one before you can send.`}</p>`}
+      <label class="email-label strategy-select" hidden>Material selection
+        <select id="batchMaterialMode">${modeOptions("auto")}</select>
+        <small id="strategyCounts" aria-live="polite"></small>
+      </label>
       <div id="emailTemplateReadiness" class="email-template-readiness" hidden></div>
       <p id="emailTplNotes" class="email-tpl-notes"></p>
       <div id="senderFields"></div>
@@ -1887,9 +1908,6 @@
       const preview = document.getElementById("emailSetupPreview");
       const restore=sourceList?.remainingFrom && chosen && chosen.id===sourceList.templateId &&
         Number(chosen.version)===Number(sourceList.version) && !messageFields(chosen).length;
-      if(preview && restore) sharedEditor({...chosen,subject:sourceList.subject,
-        bodyText:sourceList.bodyText,bodyRichHtml:sourceList.bodyRichHtml||""});
-      else if(preview && chosen) sharedEditor(chosen);
       for (const label of document.querySelectorAll(".email-families label[data-family]")) {
         const box = label.querySelector("input");
         const isSuggested = suggestedFamilies.has(label.dataset.family);
@@ -1918,9 +1936,14 @@
           tag.textContent = "recommended"; label.appendChild(tag);
         } else if (!isSuggested && tag) tag.remove();
       }
+      document.getElementById("batchMaterialMode").value=chosen?.ubsMode||"auto";
       showSelectionWarning();
+      if(preview && restore) sharedEditor({...chosen,subject:sourceList.subject,
+        bodyText:sourceList.bodyText,bodyRichHtml:sourceList.bodyRichHtml||""});
+      else if(preview && chosen) sharedEditor(chosen);
     };
     const showSelectionWarning = () => {
+      syncMode("batchMaterialMode",".email-family:checked");
       renderAttachmentReadiness();
       const picker = document.getElementById("emailTemplate");
       const chosen = picker && templates.find((x) => x.id === picker.value);
@@ -1970,7 +1993,7 @@
       if(template){
         template.firstChild.textContent="Choose template";
         const summary=setup.querySelector(".email-summary");
-        summary.after(template,setup.querySelector("#emailTemplateReadiness"),setup.querySelector("#emailTplNotes"));
+        summary.after(template,setup.querySelector(".strategy-select"),setup.querySelector("#emailTemplateReadiness"),setup.querySelector("#emailTplNotes"));
       }
       scheduleRecipientReview(setup);
     }
@@ -2505,7 +2528,13 @@ function routesHtml() {
     const active = rules.filter((r) => !r.disabled);
     const removed = rules.filter((r) => r.disabled);
     const q = routeSearch.toLowerCase(), shown = active.filter((r) => !q || (r.domain + ' ' + r.channel + ' ' + routeSource(r)).toLowerCase().includes(q));
-    return '<section class="email-route-card"><header><div><h3>Recipient routing</h3><p>Domains recommend the approved client-group version. Canonical contact identity is still checked by the server.</p></div>'
+    const limits=routeSet.strategyLimits||{};
+    const controls=MATERIAL_CHANNELS.map(([key,name])=>`<label><span>${esc(name)}</span>${key==="ml"?"<strong>ACV only</strong>":`<select data-limit="${key}">${[["both","ACV and LCV"],["acv","ACV only"],["lcv","LCV only"]].map(([v,s])=>`<option value="${v}" ${limits[key]===v?"selected":""}>${s}</option>`).join("")}</select>`}</label>`).join("");
+    return `<section class="email-route-card strategy-policy"><h3>Strategy approvals</h3>
+      <p>For new messages only. Approved editions and disclosures are still required. A single strategy excludes combined ACV and LCV documents.</p>
+      <div>${controls}<label><span>Edward Jones · Generic</span><strong>ACV only</strong></label></div>
+      <details><summary>How automatic selection works</summary><p>Automatic includes each strategy found in individual holdings, ACT! Product Interest or products logged in meetings, connected calls and email exchanges over the past 12 months. If none identify ACV or LCV, it uses team holdings, then both if there are no team holdings. Recipient choices override batch and template defaults within platform limits.</p></details>
+      <p>Use Save routing rules below to apply changes.</p></section>` + '<section class="email-route-card"><header><div><h3>Recipient routing</h3><p>Domains recommend the approved client-group version. Canonical contact identity is still checked by the server.</p></div>'
       + '<label class="email-search">Search routes<input id="routeSearch" value="' + esc(routeSearch) + '" placeholder="ubs.com"></label></header>'
       + '<div id="routeRows">' + shown.map((r) => '<div class="email-route-row" data-route-key="' + esc(r.domain) + '"><input data-route-field="domain" value="' + esc(r.domain) + '" aria-label="Domain">'
         + '<select data-route-field="channel">' + MATERIAL_CHANNELS.filter(([key]) => key !== 'generic').map(([key, label]) =>
@@ -2970,9 +2999,11 @@ function routesHtml() {
       const w=current.displayWidth||Math.min(original?.naturalWidth||600,600);
       width.value=w;
       const ratio=original?.naturalHeight/original?.naturalWidth;
+      const shown=Math.min(w,Math.max(0,preview.clientWidth-24));
       info.textContent=original?.naturalWidth ?
-        `Original ${original.naturalWidth} × ${original.naturalHeight} · ${bytes(current.size)}   /   Display ${w} × ${Math.round(w*ratio)} px`+
-        (w>original.naturalWidth?" · Enlarging may blur this image.":""):"Checking resolution…";
+        `Original ${original.naturalWidth} \u00d7 ${original.naturalHeight} px (${bytes(current.size)}) \u00b7 Email up to ${w} \u00d7 ${Math.round(w*ratio)} px \u00b7 Preview ${shown} px`+
+        (w>original.naturalWidth?" \u00b7 Enlarging may blur this image.":"")+
+        (original.naturalWidth<2*w?` For sharper charts, upload an image ${2*w} px wide.`:""):"Checking resolution\u2026";
       info.classList.toggle("warning",w>original?.naturalWidth);
       tools.querySelectorAll("[data-width],[data-align]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.width?
         Number(b.dataset.width)===w:b.dataset.align===(current.alignment||"left")));
@@ -2995,25 +3026,25 @@ function routesHtml() {
       update();
     }
     function resize(value){
-      current.displayWidth=Math.max(32,Math.min(600,Math.round(value)));
+      current.displayWidth=Math.max(32,Math.min(720,Math.round(value)));
       update();paintSaveState();
     }
     panel.onchange=e=>{
       if(e.target.id==="tplSample"){previewTemplate(collectTemplate());update();}
     };
     width.onchange=()=>resize(width.valueAsNumber||current.displayWidth||600);
-    width.oninput=()=>{if(width.valueAsNumber>=32 && width.valueAsNumber<=600)resize(width.valueAsNumber);};
+    width.oninput=()=>{if(width.valueAsNumber>=32 && width.valueAsNumber<=720)resize(width.valueAsNumber);};
     panel.onclick=e=>{
       const b=e.target.closest("button"),chart=e.target.closest("[data-chart]");
       if(chart){select(chart.dataset.chart);chart.scrollIntoView({block:"nearest"});return;}
       if(!b)return;
       if(b.dataset.screen){
         panel.dataset.screen=b.dataset.screen;
-        panel.querySelectorAll("[data-screen]").forEach(x=>x.setAttribute("aria-pressed",x===b));return;
+        panel.querySelectorAll("[data-screen]").forEach(x=>x.setAttribute("aria-pressed",x===b));update();return;
       }
       if(b.dataset.width)resize(+b.dataset.width);
       if(b.dataset.align){current.alignment=b.dataset.align;resize(+width.value);}
-      if(b.dataset.tool==="reset"){current.alignment="left";resize(original.naturalWidth||600);}
+      if(b.dataset.tool==="reset"){current.alignment="left";resize(Math.min(600,original.naturalWidth||600));}
       if(b.dataset.tool==="replace")tools.querySelector("[type=file]").click();
       if(b.dataset.tool==="close"){tools.hidden=true;selected().forEach(n=>n.classList.remove("selected"));current=null;}
       if(b.dataset.tool==="remove"){
@@ -3183,9 +3214,9 @@ function routesHtml() {
       <label class="email-label">Notes for the rep (never sent)<textarea id="tplNotes" rows="2"
         maxlength="4000">${esc(t.repNotes || "")}</textarea></label>
       ${requiredFamilyHtml}${requiredStandaloneHtml}${missingRequirementHtml}
-      <label class="email-label">UBS quarterly commentary
-        <select id="tplUbsMode"><option value="auto">Automatic by advisor</option><option value="both" ${t.ubsMode==="both"?"selected":""}>Both versions for everyone at UBS</option></select>
-        <small>Only applies to quarterly commentary. Automatic uses individual holdings, recent discussions, team holdings, then both.</small>
+      <label class="email-label strategy-select" hidden>Material selection
+        <select id="tplUbsMode">${modeOptions(t.ubsMode||"auto")}</select>
+        <small>Default for split editions. Salespeople can change it within platform approvals.</small>
       </label>
       <fieldset class="email-doc-add"><legend>Charts in the body</legend>
         <ul class="email-doclist">${(t.images || []).length ? t.images.map((i) => `<li>
@@ -3208,13 +3239,13 @@ function routesHtml() {
           <div><strong></strong><button type="button" data-tool="replace">Replace</button><input type="file" accept="image/png,image/jpeg,image/gif" hidden>
           <button type="button" data-tool="remove" title="Remove all occurrences from this message">Remove from body</button>
           <button type="button" data-tool="close" aria-label="Close image tools">×</button></div>
-          <div>${[["Small",200],["Medium",320],["Large",450],["Full width",600]].map(([label,w])=>`<button type="button" data-width="${w}" title="${w} px">${label}</button>`).join("")}
-          <label>Custom <input type="number" min="32" max="600" aria-label="Image width in pixels"> px</label></div>
+          <div>${[["Small",200],["Medium",320],["Large",450],["Standard",600],["Wide",720]].map(([label,w])=>`<button type="button" data-width="${w}" title="${w} px${w===600?" (recommended)":""}">${label} ${w}</button>`).join("")}
+          <label>Custom <input type="number" min="32" max="720" aria-label="Image width in pixels"> px</label></div>
           <div>${["Left","Center","Right"].map(x=>`<button type="button" data-align="${x.toLowerCase()}">${x}</button>`).join("")}
           <button type="button" data-tool="reset">Reset size</button></div><output></output>
         </div>
         <div class="chart-scroll"><div id="tplPrev1" class="email-rendered"></div></div>
-        <small>Select an image to resize or align it. Desktop fits 600 px, mobile fits 375 px. Use Test to me to check Outlook.</small>
+        <small>Select an image to resize or align it. Standard (600 px) is recommended. Wide (720 px) gives detailed charts more room. Mobile previews up to 375 px. For sharp images, upload at twice the display width. Use Test to me to check Outlook.</small>
       </section>
       <div class="email-done-actions">
         <span id="tplStatus" role="status"></span>
@@ -3237,7 +3268,8 @@ function routesHtml() {
       if (el) el.addEventListener("input", paintSaveState);
     }
     for (const box of document.querySelectorAll(".tpl-req, .tpl-family-req"))
-      box.addEventListener("change", paintSaveState);
+      box.addEventListener("change", ()=>{ syncMode("tplUbsMode",".tpl-family-req:checked");paintSaveState(); });
+    syncMode("tplUbsMode",".tpl-family-req:checked");
     if(!recovering) {
       templateBaseline = templateFingerprint(collectTemplate());
       savedSnapshot = t.id ? templateBaseline : null;
@@ -4738,8 +4770,9 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       const section=document.createElement("label");
       section.className="ubs-line";
       const current=m.materialStrategies?.length===1?m.materialStrategies[0]:"both";
-      section.innerHTML='<span>Materials<small>'+esc(m.commentaryReason)+'</small></span><select aria-label="Material strategy" '+(locked?"disabled":"")+'>'+commentaryOptions(current)+'</select>';
+      section.innerHTML='<span>Materials<small>'+esc(m.commentaryReason)+'</small></span><select aria-label="Material strategy" '+(locked?"disabled":"")+'>'+commentaryOptions(current,false,m.routing?.limit?.only)+(m.routing?.defaultChoice && m.commentaryReason==="Selected for this recipient" ? '<option value="default">Batch default</option>':'')+'</select>';
       bar.title=m.commentaryReason;
+      section.querySelector("select").title=(m.attachments||[]).map(d=>d.name).join(", ");
       bar.append(section);
       section.onchange=async e=>{
         e.stopPropagation();
@@ -5614,6 +5647,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
     // restore them rather than moving the picker somewhere it fits worse.
     if (["dom-toggle", "dom-open", "dom-all", "dom-none", "person-toggle"].includes(action)) {
       const tplEl = document.getElementById("emailTemplate");
+      const keepMode=document.getElementById("batchMaterialMode")?.value;
       const keepTemplate = tplEl ? tplEl.value : "";
       const currentOnly=document.querySelector(".mail-compose")?.dataset.waitCurrent;
       const keepDocs = [...document.querySelectorAll("#emailDocs input:checked")].map((x) => x.value);
@@ -5661,6 +5695,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         tplBack.value = keepTemplate;
         tplBack.dispatchEvent(new Event("change"));
       }
+      if(keepMode)document.getElementById("batchMaterialMode").value=keepMode;
       for (const box of document.querySelectorAll("#emailDocs input"))
         if (!box.disabled) box.checked = keepDocs.includes(box.value);
       for (const box of document.querySelectorAll(".email-family")) box.checked = keepFamilies.includes(box.value);
@@ -5967,7 +6002,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
       })).filter((row) => row.domain);
       button.disabled = true;
       try {
-        const result = await api("put_material_routes", { rules: routeRows,
+        const result = await api("put_material_routes", { rules: routeRows, strategyLimits:routePolicy.strategyLimits||{},
           seedVersion: routePolicy.seedVersion,
           etag: routePolicy.etag || "" });
         catalog.materialRoutes = result.materialRoutes;
@@ -6482,6 +6517,11 @@ They stay on your call list and keep their history — this only takes them out 
       docsView();
       const first = document.querySelector(".email-material-upload input");
       if (first) first.focus();
+      return;
+    }
+    if(event.target.matches(".strategy-policy select[data-limit]")){
+      const policy=catalog.materialRoutes??={rules:[]};
+      (policy.strategyLimits??={})[event.target.dataset.limit]=event.target.value;
       return;
     }
     const routeRow = event.target.closest(".email-route-row");

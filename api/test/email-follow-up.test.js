@@ -214,6 +214,7 @@ test("recipient precheck reports name exclusions without creating drafts and doe
     code: "recipient_not_approved", detail: "contact_presentation_not_approved" });
   const svc = load({
     "email-auth": { status: async () => ({ connected: true, mailbox: "rep@eicatlanta.com", profile: {} }) },
+    "email-suppress": { blockedAmong:async()=>new Map(),floorCodeFor:()=>null },
     "email-store": { createBatch: () => assert.fail("Precheck must be read-only") },
     "recipient-registry": { load: async () => {}, policy: () => ({ version: "test" }),
       resolve: async (id) => {
@@ -657,6 +658,7 @@ function creationFixture({ conflict = false, failMessage = false } = {}) {
   messages.set("B1", [msg({ id: "m1", submittedUtc: "2026-08-20T12:00:00Z" })]);
   let ids = 0;
   const store = {
+    materialRoutes: async () => ({rules:[]}),
     id: () => (++ids === 1 ? "F1" : `M${ids}`),
     getBatch: async (_u, id) => batches.get(id) || null,
     listMessages: async (_u, id) => messages.get(id) || [],
@@ -696,7 +698,7 @@ function creationFixture({ conflict = false, failMessage = false } = {}) {
     "recipient-registry": registry,
     "email-auth": { status: async () => ({ connected: true, mailbox: "rep@eicatlanta.com",
       profile: { id: "mailbox", mail: "rep@eicatlanta.com" } }) },
-    "email-materials": { currentDocument: () => true, sendableDocument: () => true },
+    "email-materials": { ...require("../shared/email-materials"), currentDocument: () => true, sendableDocument: () => true },
     "email-core": { config: () => ({ maxBodyChars: 50000, internalRecipients: [
       { address: "holly@eicatlanta.com" }, { address: "hannah@eicatlanta.com" }] }),
       splitName: () => ({ first: "Rep", last: "Test" }),
@@ -777,6 +779,7 @@ test("follow-up material series routes the current variant for each advisor", as
     "email-auth": { status: async () => ({ connected: true, mailbox: "rep@eicatlanta.com",
       profile: { id: "mailbox", mail: "rep@eicatlanta.com" } }) },
     "email-materials": {
+      ...require("../shared/email-materials"),
       currentDocument: () => true, sendableDocument: () => true,
       resolveFamilies: (_docs, _families, _email, _policy, options) => ({
         documents: [docs.find((doc) => doc.strategy === options.strategies[0])],
@@ -954,7 +957,8 @@ test("recipient precheck explains exact review codes while keeping the same excl
       "approved_email_not_unique", "act_email_does_not_match_approved_identity", "roster_current_firm_conflict", "unknown_code"]) {
     const svc = load({
       "email-auth": { status: async () => ({ connected: true, profile: {} }) },
-      "email-store": { createBatch: () => assert.fail("No drafts may be created") },
+      "email-suppress": { blockedAmong:async()=>new Map(),floorCodeFor:()=>null },
+    "email-store": { createBatch: () => assert.fail("No drafts may be created") },
       "recipient-registry": { load: async () => {},
         resolve: async () => { throw Object.assign(new Error("Not approved"), { code: "recipient_not_approved", detail: code }); },
       },
@@ -971,7 +975,7 @@ test("recipient precheck explains exact review codes while keeping the same excl
 test("ACT! opt-out explains exclusion before identity resolution", async () => {
   const svc = load({
     "email-auth":{status:async()=>({connected:true,profile:{}})},
-    "email-suppress":{floorCodeFor:()=>"U"},
+    "email-suppress":{floorCodeFor:()=>"U",blockedAmong:async()=>new Map()},
     "recipient-registry":{load:async()=>{},resolve:async()=>assert.fail("opted out")},
   });
   const report = await svc.checkRecipients(WHO,{recipients:[{crd:"999",email:"test@example.org"}]});
@@ -989,4 +993,15 @@ test("ACT-only selection uses a verified advisor once and leaves the list untouc
   assert.equal(choose([item,{crd:"123"}]).rows.length,1);
   assert.equal(choose([{...item,email:"different@firm.test"}]).rows.length,0);
   assert.match(item.crd,/^act-/);
+});
+
+test("manual do not email is explained at precheck before building messages",async()=>{
+ const svc=load({
+  "email-auth":{status:async()=>({connected:true,profile:{}})},
+  "email-suppress":{MAP_BLOCK:"Firm-wide restriction",blockedAmong:async()=>new Map([["a@example.org","Firm-wide restriction"]])},
+  "recipient-registry":{load:async()=>{},resolve:()=>assert.fail("already excluded")}
+ });
+ const result=await svc.checkRecipients(WHO,{recipients:[{crd:"123456",email:"a@example.org"}]});
+ assert.equal(result.excluded[0].reasonCode,"do_not_email");
+ assert.equal(result.eligibleCount,0);
 });

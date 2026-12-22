@@ -145,6 +145,13 @@ test("inline charts keep their approved size and alignment in plain and formatte
   const token="{{image:quarter}}";
   for(const rich of ["","<p>"+token+"</p>"]){
     const render=props=>core.renderBody(token,rich,null,null,[{id:"quarter",cid:"cid-1",name:"Quarter",...props}]).bodyHtml;
+    for(const width of [32,200,320,450,600,640,720]){
+      const chart=render({displayWidth:width,alignment:"center"});
+      assert.ok(chart.includes(`width="${width}"`));
+      assert.match(chart,/max-width:\s*100%/);
+      assert.match(chart,/height:\s*auto/);
+    }
+    assert.doesNotMatch(render({displayWidth:721}),/721/);
     const html=render({displayWidth:320,alignment:"center"});
     assert.match(html,/width="320"/);
     assert.match(html,/max-width:100%;height:auto;display:block;margin:12px auto/);

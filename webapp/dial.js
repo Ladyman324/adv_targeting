@@ -50,6 +50,7 @@
     items: [],              // queue: [{crd,name,firm,phone,phoneKind,city,state,email}]
     cursor: 0,              // how far through the queue we are
     running: false,         // a session is under way (not "a call is happening")
+    noEmail: new Set(),
     dnc: new Map(),         // crd -> {by, at, reason}
     flags: new Map(),       // crd -> {key, dd, scheduler, name, firmCrd, by, at}
     flagsReady: false,      // prevents a failed flag read from looking like zero labels
@@ -501,6 +502,7 @@
    */
   async function fetchDnc() {
     const d = await call(API.dnc);
+    state.noEmail = new Set(d.emailIds || []);
     state.dnc = new Map((d.entries || []).map((e) => [String(e.crd), e]));
   }
 
@@ -554,6 +556,55 @@
   /* ---------- the queue ---------------------------------------------------- */
   const idx = (crd) => state.items.findIndex((i) => String(i.crd) === String(crd));
   const inQueue = (crd) => idx(crd) !== -1;
+  const isDne = key => state.noEmail.has(String(key));
+  // Shared desktop/field menu. No activity or ACT! write is implied.
+  function contactRestrictions(anchor, key, name, email) {
+    key=String(key);
+    if(!/^(?:\d{3,12}|act-[a-f0-9]{26})$/.test(key))return;
+    const options=document.createElement("details");
+    options.className="map-contact-limits";
+    options.open=true;
+    const title=document.createElement("summary");
+    const actions=document.createElement("div");
+    const note=document.createElement("p");
+    note.setAttribute("role","status");
+    options.append(title,actions,note);
+    anchor.after(options);
+    function paint(){
+      const phone=isDnc(key),mail=isDne(key);
+      title.textContent=phone&&mail?"Do not contact":mail?"Do not email":phone?"Do not call":"Contact restrictions";
+      title.classList.toggle("restricted",phone||mail);
+      note.textContent="Applies to all EIC users in Advisor Map. No ACT! changes.";
+      actions.replaceChildren();
+      for(const [id,label] of [["email","Do not email"],["call","Do not call"],["both","Do not contact"]]){
+        const btn=document.createElement("button");
+        btn.type="button";
+        const active=id==="email"?mail:id==="call"?phone:phone&&mail;
+        btn.textContent=(active?"✓ ":"")+label;
+        btn.disabled=active;
+        btn.onclick=async()=>{
+          const channels=id==="both"?"calls and emails":id==="call"?"calls":"emails";
+          if(!confirm(label+" — "+name+(email&&id!=="call"?"\n"+email:"")+
+            "\n\nBlock "+channels+" for all EIC users in Advisor Map? This will not change ACT! or Outlook. Removing a restriction requires administrator review."))return;
+          actions.querySelectorAll("button").forEach(b=>b.disabled=true);
+          note.textContent="Saving…";
+          try{
+            const result=await call(API.dnc,{method:"POST",body:JSON.stringify({
+              crd:key,name,email:email||"",mode:id,confirmed:true})});
+            if(result.emailBlocked)state.noEmail.add(key);
+            if(result.dnc)state.dnc.set(key,result.dnc);
+            if(!result.emailBlocked&&!result.dnc)throw Error("Could not verify the restriction. Refresh and check again.");
+            paint();
+            note.textContent=result.callFailed?"Email blocked. Call restriction failed. Retry Do not call.":result.idOnly?"Saved for this contact only. No verified address was available.":"Saved for all EIC users in Advisor Map.";
+            emit();
+          }catch(error){paint();note.textContent=error.message||"Could not save. Please retry.";}
+        };
+        actions.append(btn);
+      }
+    }
+    paint();
+  }
+
   const isDnc = (crd) => state.dnc.has(String(crd));
 
   /* KEY CONTACT and DUE DILIGENCE.
@@ -756,6 +807,7 @@
   // Saved rows also need to match the current contact build: an old address is
   // not made safe merely because the person was resolved in a later build.
   function emailRouteStatus(item, address) {
+    if (isDne(item?.crd)) return {ok:false,reason:"do-not-email"};
     if (!item || item.emailEligibilityKnown !== true || item.emailConfirmed !== true)
       return { ok: false, reason: 'identity' };
     if (!state.contactRouteVersion || item.contactRouteVersion !== state.contactRouteVersion)
@@ -1877,7 +1929,7 @@ function firmLabel(name){
     init, state, OUTCOMES, outcomeLabel, actNotice, PURPOSES, purposeLabel,
     onChange: (fn) => { listeners.push(fn); return () => {
       const i = listeners.indexOf(fn); if (i !== -1) listeners.splice(i, 1); }; },
-    add, addMany, addToList, removeFromList, remove, clear, move, inQueue, isDnc, telHref,
+    add, addMany, addToList, removeFromList, remove, clear, move, inQueue, isDnc, isDne, contactRestrictions, telHref,
     setContactRouteVersion, routeStatus, emailRouteStatus, setEmailPolicy,
     tierCanEmail, emailTierKey, identityTierLabel, currentRoute, reconcileRoute, reconcileRoutes,
     startTemporaryQueue, temporaryLists, isTemporaryQueue: () => temporaryQueues.has(state.listId),

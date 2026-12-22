@@ -873,18 +873,26 @@ async function createFollowUp(who, input, deps = {}, continuation) {
   if (unavailableDocuments.length) throw httpError(409,
     `${unavailableDocuments[0].name || "An attachment"} is not current approved material.`, "attachment_unavailable");
   const routedDocuments = new Map();
-  if (familyIds.length) {
+  if(familyIds.length || originalDocuments.length || exactDocuments.length){
     const policy = await st.materialRoutes();
-    const followRows=verifiedRemaining.map(({row,approved})=>({contactId:row.crd,email:approved.email}));
-    const choices=await ubs.routes(followRows,familyIds,catalogDocuments,policy,"auto",deps);
-    for (const { row, approved } of verifiedRemaining) {
-      if(choices.has(approved.email))row.materialStrategies=choices.get(approved.email).strategies;
-      const strategies = row.materialStrategies && row.materialStrategies.length
-        ? row.materialStrategies : (row.attachments || []).map((doc) => doc.strategy)
-          .filter((value) => value === "acv" || value === "lcv");
-      const routed = materials.resolveFamilies(catalogDocuments, familyIds, approved.email, policy,
-        { strategies });
-      routedDocuments.set(row.messageId, routed.documents);
+    for(const {row,approved} of verifiedRemaining){
+      row.routing={limit:materials.platformLimit(approved.email,approved.firm,policy)};
+      const retained=originalDocuments.filter(d=>(row.attachments||[]).some(a=>a.id===d.id));
+      materials.checkStrategy(row.routing.limit,[...retained,...exactDocuments]);
+    }
+    if(familyIds.length){
+      const followRows=verifiedRemaining.map(({row,approved})=>({contactId:row.crd,email:approved.email,firm:approved.firm}));
+      const choices=await ubs.routes(followRows,familyIds,catalogDocuments,policy,"auto",deps);
+      for (const { row, approved } of verifiedRemaining) {
+        if(choices.has(approved.email))row.materialStrategies=choices.get(approved.email).strategies;
+        const strategies = row.materialStrategies && row.materialStrategies.length
+          ? row.materialStrategies : (row.attachments || []).map((doc) => doc.strategy)
+            .filter((value) => value === "acv" || value === "lcv");
+        const routed = materials.resolveFamilies(catalogDocuments, familyIds, approved.email, policy,
+          { strategies });
+        materials.checkStrategy(row.routing.limit,routed.documents);
+        routedDocuments.set(row.messageId, routed.documents);
+      }
     }
   }
   if (input.expectedMaterialSignatures) {
@@ -946,7 +954,7 @@ async function createFollowUp(who, input, deps = {}, continuation) {
     const bodyText = personalized ? String(overrides[r.messageId]).slice(0, cfg.maxBodyChars) : note;
     await st.createMessage(who.id, batchId, { id: st.id(), ordinal: i,
       contactId: r.crd, recipientName: approved.name, recipientEmail: approved.email,
-      companyName: approved.firm,
+      companyName: approved.firm, routing:r.routing,
       greetingName: approved.greetingName,
       recipientLastName: approved.lastName,
       recipientRegistryHash: approved.registryHash,
@@ -1008,7 +1016,11 @@ async function checkRecipients(who, input) {
   if (!connection.connected || !connection.profile)
     throw httpError(409, "Connect your Microsoft 365 mailbox first.", "graph_not_connected");
   await recipientRegistry.load();
+  const blocked=await suppress.blockedAmong(rows);
   const decisions = await mapMessagesBounded(rows, async (raw) => {
+    if(suppress.MAP_BLOCK && blocked.get(raw.email)===suppress.MAP_BLOCK)
+      return {crd:raw.contactId,email:raw.email,name:raw.name,reasonCode:"do_not_email",
+        reason:suppress.MAP_BLOCK,nextStep:"Automatically excluded from this batch."};
     try {
       const code = suppress.floorCodeFor(raw);
       if (code) return {crd:raw.contactId,email:raw.email,name:raw.name,reasonCode:"act_mail_code",
@@ -1056,6 +1068,15 @@ function materialSignature(documents) {
 
 // Read-only routing review. An unavailable client-group variant is held, not
 // silently replaced with a generic PDF. The same resolver is used at creation.
+function selectionMode(input,tpl) {
+  const mode=input.materialMode??tpl?.ubsMode??"auto";
+  if(mode!=="auto"&&!ubs.choice(mode))throw httpError(400,"Choose a valid material selection.");
+  return mode;
+}
+function routingFor(r,choices,policy) {
+  const decision=choices.get(r.email);
+  return {limit:materials.platformLimit(r.email,r.firm,policy),defaultChoice:decision?.defaultChoice,defaultReason:decision?.defaultReason};
+}
 async function previewMaterials(who, input, deps = {}) {
   const st = deps.store || store;
   const recipients = (Array.isArray(input.recipients) ? input.recipients : []).map(recipientSnapshot);
@@ -1066,8 +1087,8 @@ async function previewMaterials(who, input, deps = {}) {
   if (familyIds.length > 20) throw httpError(400, "Select up to 20 material series.");
   const all = familyIds.length ? await st.listDocuments() : [];
   const policy = await st.materialRoutes();
-  const tpl=input.templateId && familyIds.some(f=>materials.quarterly(f,all)) ? await st.getTemplate(input.templateId):null;
-  const choices=await ubs.routes(recipients,familyIds,all,policy,tpl?.ubsMode,deps);
+  const tpl=input.templateId && familyIds.some(f=>materials.quarterly(f,all)||materials.paired(f)) ? await st.getTemplate(input.templateId):null;
+  const choices=await ubs.routes(recipients,familyIds,all,policy,selectionMode(input,tpl),deps);
   const rows = recipients.map((recipient) => {
     const documents = [], unavailable = [];
     let channel = "";
@@ -1075,7 +1096,7 @@ async function previewMaterials(who, input, deps = {}) {
       try {
         const resolved = materials.resolveFamilies(all, [familyId], recipient.email, policy,
           { strategies: recipient.materialStrategies });
-        materials.checkMerrill({recipientEmail:recipient.email,companyName:recipient.firm,teammateCc:recipient.teammateCc},resolved.documents,policy);
+        materials.checkMerrill({routing:routingFor(recipient,choices,policy),recipientEmail:recipient.email,companyName:recipient.firm,teammateCc:recipient.teammateCc},resolved.documents,policy);
         channel = resolved.channel;
         documents.push(...resolved.documents);
       } catch (error) {
@@ -1209,12 +1230,15 @@ async function createBatch(who, input, continuation, intent) {
    * have the batch claim more recipients than it has messages.
    */
   const routedMaterials = new Map();
-  const commentary=await ubs.routes(notBlocked,materialFamilyIds,allDocuments,routePolicy,template.ubsMode);
+  const commentary=await ubs.routes(notBlocked,materialFamilyIds,allDocuments,routePolicy,selectionMode(input,template));
   for (const recipient of notBlocked) {
+    recipient.routing=routingFor(recipient,commentary,routePolicy);
+    materials.checkStrategy(recipient.routing.limit,documents);
     if (!materialFamilyIds.length) { routedMaterials.set(recipient.email, { channel: "", documents: [] }); continue; }
     routedMaterials.set(recipient.email,
       materials.resolveFamilies(allDocuments, materialFamilyIds, recipient.email, routePolicy,
         { strategies: recipient.materialStrategies }));
+    materials.checkStrategy(recipient.routing.limit,routedMaterials.get(recipient.email).documents);
   }
   if (input.expectedMaterialSignatures) {
     const expected = input.expectedMaterialSignatures;
@@ -1230,7 +1254,7 @@ async function createBatch(who, input, continuation, intent) {
   const {teamCc,ids:copyIds,kept,removed:copiedInstead} =
     await rememberedCopies(who,notBlocked,[...(input.held || []),
       ...(Array.isArray(input.excludeCopies)?input.excludeCopies:[]).map(crd=>({crd}))],selfTest || !!continuation || !!input.remainingFrom,
-      (r,mate)=>materials.checkMerrill({recipientEmail:r.email,teammateCc:[mate.email]},
+      (r,mate)=>materials.checkMerrill({routing:r.routing,recipientEmail:r.email,teammateCc:[mate.email]},
         [...documents,...(routedMaterials.get(r.email)?.documents||[])],routePolicy));
   if (!kept.length) throw httpError(400, dropped.length
     ? "Every recipient selected has asked not to receive email from us."
@@ -1335,6 +1359,7 @@ async function createBatch(who, input, continuation, intent) {
       recipientMatchScore: r.recipientMatchScore,
       recipientMatchGap: r.recipientMatchGap,
       recipientPolicyVersion: r.recipientPolicyVersion,
+      routing:r.routing,
       commentaryReason:commentary.get(r.email)?.reason || "",
       materialStrategies: r.materialStrategies || [],
       teammateCcJson: JSON.stringify(teamCc.get(r.contactId || r.email) || []),
@@ -1483,7 +1508,8 @@ async function updateMessage(who, input) {
   if (!["editing", "invalid"].includes(batch.status)) throw httpError(409, "This batch can no longer be edited.");
   const patch = { reviewed: !!input.reviewed, state: "editing" };
   if (input.ubsChoice!==undefined) {
-    const strategies=ubs.choice(input.ubsChoice);
+    const reset=input.ubsChoice==="default";
+    const strategies=ubs.choice(reset?message.routing?.defaultChoice:input.ubsChoice);
     const old=message.attachments||[];
     const families=[...new Set(old.filter(d=>d.familyId&&(materials.paired(d.familyId)||materials.quarterly(d.familyId,old))).map(d=>d.familyId))];
     if(!strategies||!message.commentaryReason||batch.parentBatchId||!families.length)
@@ -1493,8 +1519,9 @@ async function updateMessage(who, input) {
     if(channel==="ml"||(!families.some(materials.paired)&&channel!=="ubs"))throw httpError(409,"The recipient platform changed. Review materials again.");
     const resolved=materials.resolveFamilies(await store.listDocuments(),families,message.recipientEmail,policy,{strategies});
     patch.attachments=[...old.filter(d=>!families.includes(d.familyId)),...resolved.documents];
+    materials.checkMerrill(message,patch.attachments,policy);
     patch.materialStrategies=strategies;
-    patch.commentaryReason="Selected for this recipient";
+    patch.commentaryReason=reset?message.routing.defaultReason:"Selected for this recipient";
     patch.reviewed=false;
   }
   if (batch.parentBatchId) {

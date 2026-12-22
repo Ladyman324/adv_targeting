@@ -299,6 +299,7 @@ function messageFromEntity(e) {
     recipientMatchScore: Number(e.recipientMatchScore) >= 0 ? Number(e.recipientMatchScore) : null,
     recipientMatchGap: Number(e.recipientMatchGap) >= 0 ? Number(e.recipientMatchGap) : null,
     recipientPolicyVersion: e.recipientPolicyVersion || "",
+    routing:e.routingJson ? parse(e.routingJson,{}) : undefined,
     commentaryReason:e.commentaryReason || "",
     materialStrategies: parse(e.materialStrategiesJson, []),
     teammateCc: parse(e.teammateCcJson, []),
@@ -365,6 +366,7 @@ async function createMessage(userId, batchId, message) {
       || message.recipientMatchGap === undefined || message.recipientMatchGap === ""
       ? -1 : (Number.isFinite(Number(message.recipientMatchGap)) ? Number(message.recipientMatchGap) : -1),
     recipientPolicyVersion: clean(message.recipientPolicyVersion, 80),
+    routingJson:message.routing ? json(message.routing) : "",
     commentaryReason:clean(message.commentaryReason,300),
     materialStrategiesJson: json(message.materialStrategies || []),
     teammateCcJson: clean(message.teammateCcJson, 2000),
@@ -486,7 +488,7 @@ async function listTemplates() {
     if (e.approved !== false) out.push({ id: e.rowKey, name: e.name, subject: e.subject,
       bodyText: e.bodyText, bodyRichHtml: e.bodyRichHtml || "", defaultAttachmentIds: parse(e.defaultAttachmentIdsJson, []),
       requiredDocumentIds: parse(e.requiredDocumentIdsJson, []),
-      ubsMode:e.ubsMode==="both"?"both":"auto",
+      ubsMode:["acv","lcv","both"].includes(e.ubsMode)?e.ubsMode:e.rowKey==="edward-jones-acv-new-meeting"&&Number(e.version)<=6?"acv":"auto",
       requiredMaterialFamilyIds: parse(e.requiredMaterialFamilyIdsJson, []),
       fields: parse(e.fieldsJson, []), images: parse(e.imagesJson, []), documentNumber: e.documentNumber || "",
       author: e.author || "", approvalDate: e.approvalDate || "",
@@ -563,9 +565,9 @@ async function putTemplate(who, input) {
     const image = images.find(i => i.id === edit.id);
     if (!image || edit.sha256 !== image.sha256)
       throw Object.assign(new Error("Chart changed. Reopen this template before saving."), {statusCode:409});
-    if (!Number.isInteger(edit.width) || edit.width < 32 || edit.width > 600 ||
+    if (!Number.isInteger(edit.width) || edit.width < 32 || edit.width > 720 ||
         !["left","center","right"].includes(edit.alignment))
-      throw Object.assign(new Error("Choose a chart width from 32 to 600 px and a valid alignment."), {statusCode:400});
+      throw Object.assign(new Error("Choose a chart width from 32 to 720 px and a valid alignment."), {statusCode:400});
     image.displayWidth = edit.width;
     image.alignment = edit.alignment;
   }
@@ -596,7 +598,7 @@ async function putTemplate(who, input) {
     approvalDate: clean(input.approvalDate, 40),
     repNotes: clean(input.repNotes, 4000),
     requiredDocumentIdsJson: json(normalizedRequirements.documentIds.map((x) => safeDocId(x))),
-    ubsMode:input.ubsMode==="both"?"both":"auto",
+    ubsMode:["acv","lcv","both"].includes(input.ubsMode)?input.ubsMode:"auto",
     requiredMaterialFamilyIdsJson: json(normalizedRequirements.familyIds.map((x) => safeDocId(x))),
     defaultAttachmentIdsJson: json(normalizedRequirements.documentIds),
     fieldsJson: json(require("./email-fields").definitions({...input,subject,bodyText})),
@@ -976,13 +978,13 @@ async function documentPreview(rawId) {
 async function materialRoutes() {
   const row = await getOptional("policy", "global", "material-domain-routes-v1");
   if (!row) return materials.loadSeed();
-  return { ...materials.validateRoutes({ seedVersion: row.seedVersion || "", rules: parse(row.rulesJson, []) }), etag: row.etag || "",
+  return { ...materials.validateRoutes({ seedVersion: row.seedVersion || "", strategyLimits:parse(row.strategyLimitsJson,{}), rules: parse(row.rulesJson, []) }), etag: row.etag || "",
     updatedUtc: row.updatedUtc || "", updatedBy: row.updatedBy || "" };
 }
 async function putMaterialRoutes(who, input) {
   const valid = materials.validateRoutes(input);
   const entity = { partitionKey: "global", rowKey: "material-domain-routes-v1",
-    schemaVersion: 1, rulesJson: json(valid.rules), policyHash: valid.hash, seedVersion: valid.seedVersion || "",
+    schemaVersion: 1, strategyLimitsJson:json(valid.strategyLimits||{}), rulesJson: json(valid.rules), policyHash: valid.hash, seedVersion: valid.seedVersion || "",
     updatedUtc: now(), updatedBy: clean(who && who.name, 256) };
   const client = await table("policy");
   if (input && input.etag) await client.updateEntity(entity, "Replace", { etag: input.etag });
