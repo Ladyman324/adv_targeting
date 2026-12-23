@@ -285,3 +285,16 @@ test("material preflight identifies mixed periods and missing platform variants"
   assert.equal(single.rows[0].behindCurrent, true, "newer quarter in the library");
   assert.ok(result.rows[0].signature);
 });
+
+test("frozen platform payloads ignore new editions but do not transfer across platforms",()=>{
+  const materials=require("../shared/email-materials");
+  const doc={id:"doc",name:"Report",channel:"ml",familyId:"deck",strategy:"acv",version:1,
+    approved:true,sha256:"a".repeat(64),blobName:"doc/aaaaaaaaaaaaaaaa.pdf"};
+  const message={recipientEmail:"a@ml.com",attachments:[doc]};
+  const newer={...doc,id:"new",version:2};
+  assert.doesNotThrow(()=>materials.validateSnapshot(message,[doc,newer],{}));
+  assert.throws(()=>materials.validateSnapshot({...message,recipientEmail:"a@example.org"},[doc],{}));
+  assert.throws(()=>materials.validateSnapshot(message,[{...doc,approved:false}],{}));
+  assert.throws(()=>materials.validateSnapshot(message,[{...doc,version:2,retainedVersions:[
+    {version:1,sha256:doc.sha256,until:"2000-01-01"}]}],{}));
+});

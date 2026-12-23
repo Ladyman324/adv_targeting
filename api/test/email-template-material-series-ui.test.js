@@ -204,3 +204,11 @@ test("the catalog keeps audience and commentary strategy as server metadata", ()
   assert.match(store, /materialSlotKey\(doc\) === slot/);
   assert.match(store, /material_client_preferred/);
 });
+
+test("older approved material requires a choice and missing approvals explain alerts",()=>{
+  assert.match(email,/decision==="send"\?"checked":""/);
+  assert.match(email,/decision==="wait"\?"checked":""/);
+  assert.match(email,/older.length&&!decision&&prepare/);
+  assert.match(email,/as each platform becomes available/);
+  assert.doesNotMatch(email,/save others to a list/);
+});

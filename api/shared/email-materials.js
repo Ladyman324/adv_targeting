@@ -132,6 +132,33 @@ function currentDocument(d, at = Date.now()) { return freshnessOf(d, at) === "cu
 function sendableDocument(d, at = Date.now()) {
   return ["current", "stale"].includes(freshnessOf(d, at));
 }
+// A queued send may keep a content-addressed PDF after a normal replacement.
+// Only versions explicitly retained by the catalog are valid after replacement.
+function approvedSnapshot(frozen,current) {
+  if(!current || current.id!==frozen.id || !sendableDocument(current))return false;
+  if(current.version===frozen.version && current.sha256===frozen.sha256)return true;
+  return frozen.approved===true && /^[a-f0-9]{64}$/.test(frozen.sha256||"")
+    && frozen.blobName===`${frozen.id}/${frozen.sha256.slice(0,16)}.pdf`
+    && (current.retainedVersions||[]).some(v=>v.version===frozen.version && v.sha256===frozen.sha256
+      && (!v.until || Date.parse(v.until)>=Date.now()));
+}
+// Revalidate the frozen selection in isolation. Adding a newer edition to
+// the catalog cannot displace an authorized file or change the recipient.
+function validateSnapshot(message,latest,policy){
+  const selected=message.attachments||[];
+  const docs=selected.map(d=>latest.find(current=>current.id===d.id));
+  if(selected.some((d,i)=>!approvedSnapshot(d,docs[i])))throw error(
+    "An attachment is no longer the currently approved version. Review this recipient in History.","attachment_unavailable");
+  const frozen=selected.map((d,i)=>({...d,genericFallbackChannels:docs[i].genericFallbackChannels||[]}));
+  checkMerrill(message,docs,policy);
+  checkMerrill(message,frozen,policy);
+  const families=[...new Set(frozen.map(d=>d.familyId).filter(Boolean))];
+  if(!families.length)return;
+  const allowed=families.flatMap(family=>resolveFamilies(frozen,[family],message.recipientEmail,policy,
+    {strategies:frozen.filter(d=>d.familyId===family).map(d=>d.strategy)}).documents);
+  if(frozen.some(d=>d.familyId&&!allowed.some(a=>a.id===d.id)))throw error(
+    "Platform approval changed. Review this recipient in History.","attachment_unavailable");
+}
 function bestDocument(documents) {
   return [...documents].sort((a, b) =>
     String(b.periodKey || b.asOfDate || "").localeCompare(String(a.periodKey || a.asOfDate || ""))
@@ -353,5 +380,5 @@ function templatesRequiringDocument(templates = [], documentId) {
 module.exports = { platformLimit, checkStrategy, paired, seriesDocument, checkMerrill, CHANNELS, AUDIENCES, STRATEGIES, channel, audience, strategy, materialAvailability,
   domain, emailDomain, hash, validateRoutes, loadSeed, resolveChannel,
   normalizeMetadata, materialSlotKey, replacementMetadata, latestCompletedQuarter,
-  freshnessOf, currentDocument, sendableDocument, quarterly, resolveFamilies, templateRequirements,
+  validateSnapshot, approvedSnapshot, freshnessOf, currentDocument, sendableDocument, quarterly, resolveFamilies, templateRequirements,
   templatesRequiringDocument };

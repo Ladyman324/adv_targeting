@@ -147,7 +147,7 @@ function batchFromEntity(e) {
     // Campaign health. Recomputed from the messages by refreshBatch() rather
     // than incremented, so concurrent workers cannot race the counter.
     sentCount: Number(e.sentCount) || 0, hardBounceCount: Number(e.hardBounceCount) || 0,
-    warningLevel: e.warningLevel || "normal", warningMessage: e.warningMessage || "",
+    materialHoldUtc:e.materialHoldUtc||"", warningLevel: e.warningLevel || "normal", warningMessage: e.warningMessage || "",
     pauseReason: e.pauseReason || "", domainWarning: e.domainWarning || "",
     reviewedHardBounces: Number(e.reviewedHardBounces) || 0,
     signatureHtml: e.signatureHtml || "", graphMailboxId: e.graphMailboxId || "",
@@ -255,7 +255,7 @@ const getBatch = async (userId, batchId) => batchFromEntity(await getOptional("b
 async function patchBatch(userId, batchId, patch, etag) {
   const entity = { partitionKey: userId, rowKey: batchId, updatedUtc: now() };
   const strings = ["replacementBatchId", "status", "mode", "name", "commonSubject", "commonBodyText", "commonBodyRichHtml", "warningLevel",
-    "warningMessage", "pauseReason", "domainWarning", "reviewedUtc", "approvedUtc", "listLastSentUtc", "sendNotBeforeUtc", "scheduledForUtc",
+    "materialHoldUtc", "warningMessage", "pauseReason", "domainWarning", "reviewedUtc", "approvedUtc", "listLastSentUtc", "sendNotBeforeUtc", "scheduledForUtc",
     "scheduleState", "scheduleLeaseUntilUtc", "scheduleRetryAfterUtc",
     "scheduleLastErrorCode", "scheduleLastErrorStage", "scheduleLastErrorId",
     "schedulePassedUtc", "scheduleHeldUtc",
@@ -757,6 +757,7 @@ async function listDocuments() {
   const out = [];
   for await (const e of (await table("documents")).listEntities({ queryOptions: { filter: odata`PartitionKey eq ${"approved"}` } })) {
     if (e.approved !== false) out.push({ id: e.rowKey, name: e.name, blobName: e.blobName,
+      retainedVersions: parse(e.retainedVersionsJson, []),
       // The name the file was uploaded under, kept apart from the display name
       // so an advisor receives the document called what it is actually called.
       // Empty on anything published before this was recorded, which is why
@@ -891,6 +892,12 @@ async function putDocument(who, { id: rawId, name, fileName, bytes, maxBytes, ..
     || Number(b.version || 0) - Number(a.version || 0));
   const docId = sameSlot.length ? String(sameSlot[0].id) : requestedId;
   const old = await getOptional("documents", "approved", docId);
+  const retained=old && materials.sendableDocument(old) && materials.sendableDocument(meta)
+    && (old.materialChannel||"generic")===meta.channel && (old.materialStrategy||"general")===meta.strategy
+    && (old.familyId||"")===(meta.familyId||"") && (old.materialAudience||"advisor_only")===meta.audience
+    ? [...parse(old.retainedVersionsJson,[]).filter(v=>Date.parse(v.until)>=Date.now()),
+       {version:Number(old.version)||1,sha256:old.sha256,
+        until:new Date(Math.min(Date.parse(old.effectiveUntil)||Infinity,Date.now()+8*86400000)).toISOString()}] : [];
   const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
   const c = await container();
   const blobName = `${docId}/${sha256.slice(0, 16)}.pdf`;
@@ -902,7 +909,7 @@ async function putDocument(who, { id: rawId, name, fileName, bytes, maxBytes, ..
   const storedFileName = clean(fileName || "", 256);
   await client.upsertEntity({ partitionKey: "approved", rowKey: docId,
     name: clean(name || docId, 256), fileName: storedFileName,
-    blobName, contentType: "application/pdf",
+    blobName, retainedVersionsJson:json(retained), contentType: "application/pdf",
     size: bytes.length, sha256, version: (Number(old && old.version) || 0) + 1,
     approved: true, familyId: meta.familyId, familyName: meta.familyName, category: meta.category, materialChannel: meta.channel,
     materialAudience: meta.audience, materialStrategy: meta.strategy,
@@ -953,6 +960,7 @@ async function updateDocument(who, rawId, patch) {
     materialAudience: meta.audience, materialStrategy: meta.strategy,
     periodKey: meta.periodKey, periodKind: meta.periodKind, asOfDate: meta.asOfDate,
     freshness: meta.freshness, genericFallbackChannelsJson: json(meta.genericFallbackChannels),
+    ...(!materials.sendableDocument(meta)?{retainedVersionsJson:"[]"}:{}),
     supersededBy: "", updatedUtc: now(), updatedBy: clean(who && who.name, 256) }, "Merge", patch.etag ? { etag: patch.etag } : undefined);
   const supersededIds = await retireMaterialCompetitors(client, sameSlot, docId);
   await propagateFamilyName(client, active, meta.familyId, meta.familyName, who, docId);

@@ -1886,3 +1886,9 @@ button.batch-discard:focus-visible{outline:2px solid currentColor;outline-offset
 .map-contact-limits button:disabled{color:var(--muted);cursor:default}
 .map-contact-limits p{color:var(--muted);line-height:1.4;margin:8px 0}
 .field-app .map-contact-limits button,.field-app .map-contact-limits summary{min-height:44px}
+
+.edition-decision fieldset{margin:4px 0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.edition-decision legend{font-weight:600;padding:0 4px}
+.edition-decision fieldset .email-check{min-height:32px;font-weight:400}
+.edition-decision fieldset input[type=radio]{width:16px;height:16px;flex:none}
+.field-app .mail-compose .edition-decision fieldset .email-check{min-height:44px}

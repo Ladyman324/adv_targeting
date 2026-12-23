@@ -421,7 +421,7 @@ function dropCopiedRecipients(recipients, teamCc) {
 }
 
 async function validateMessage(message, duplicateEmails, cfg, currentDocsById, commonRevision = 0,
-                               knownImageIds = null, identityErrors = []) {
+                               knownImageIds = null, identityErrors = [], scheduled = false) {
   const errors = [...identityErrors], warnings = [];
   try { fields.guard(message); } catch(e) { errors.push({code:e.code,message:e.message}); }
   if (!core.validEmail(message.recipientEmail)) errors.push({ code: "invalid_recipient", message: "Recipient email is missing or invalid." });
@@ -461,8 +461,8 @@ async function validateMessage(message, duplicateEmails, cfg, currentDocsById, c
   let attachmentBytes = 0;
   for (const doc of message.attachments || []) {
     const current = currentDocsById.get(doc.id);
-    if (!doc.approved || !doc.blobName || !current || !materials.sendableDocument(current)
-        || current.version !== doc.version || current.sha256 !== doc.sha256)
+    if (!doc.approved || !doc.blobName || (!scheduled && (!current || !materials.sendableDocument(current)
+        || current.version !== doc.version || current.sha256 !== doc.sha256)))
       errors.push({ code: "attachment_unavailable", message: `${doc.name || "An attachment"} is no longer the currently approved version.` });
     if (Number(doc.size) > cfg.maxAttachmentBytes) errors.push({ code: "attachment_too_large", message: `${doc.name} exceeds the application attachment limit.` });
     attachmentBytes += Number(doc.size) || 0;
@@ -611,12 +611,12 @@ async function validateBatch(who, batchId, options = {}) {
     const available = knownImageIds && message.inlineImages
       ? new Set(message.inlineImages.filter(i=>i.kind!=="signature-photo" && knownImageIds.has(i.id)).map(i=>i.id))
       : knownImageIds;
-    if(materialPolicy) {
+    if(materialPolicy && !options.preflight) {
       try { materials.checkMerrill(candidate,(candidate.attachments||[]).map(d=>currentDocsById.get(d.id)||d),materialPolicy); }
       catch(e) { if(e.code!=="material_variant_unavailable")throw e; identityErrors.push({code:e.code,message:e.message}); }
     }
     const validation = await validateMessage(candidate, duplicates, cfg, currentDocsById,
-      Number(batch.commonRevision) || 0, available, identityErrors);
+      Number(batch.commonRevision) || 0, available, identityErrors,options.preflight===true);
     return store.patchMessage(who.id, batchId, message.id, { ...identityPatch, reviewed, validation,
       state: validation.errors.length ? "invalid" : (message.state === "invalid" ? "editing" : message.state) }, message.etag);
   });
@@ -1139,7 +1139,7 @@ async function previewMaterials(who, input, deps = {}) {
     a.familyId.localeCompare(b.familyId) || a.channel.localeCompare(b.channel)
       || b.periodKey.localeCompare(a.periodKey)),
     newestPeriods: Object.fromEntries(newest),
-    olderCount: rows.filter((row) => row.older && !row.unavailable.length).length,
+    olderCount: rows.filter((row) => (row.older || row.behindCurrent) && !row.unavailable.length).length,
     unavailableCount: rows.filter((row) => row.unavailable.length).length };
 }
 
@@ -2005,33 +2005,9 @@ async function preflightScheduled(userId, batchId, revision, deps = {}) {
       || String(token.mailboxId || "").toLowerCase() !== String(batch.graphMailboxId || "").toLowerCase())
     throw httpError(409, "Reconnect the scheduled batch mailbox before sending.", "schedule_mailbox_changed");
   const frozenMessages = await stage("messages", () => st.listMessages(userId, batchId));
-  if (frozenMessages.some((message) => (message.attachments || []).some((doc) => doc.familyId))) {
-    await stage("material_versions", async () => {
-      const [documents, policy] = await Promise.all([
-        st.listDocuments(), st.materialRoutes(),
-      ]);
-      for (const message of frozenMessages) {
-        const familyIds = [...new Set((message.attachments || []).map((doc) => doc.familyId).filter(Boolean))];
-        if (!familyIds.length) continue;
-        const strategies = message.materialStrategies?.length ? message.materialStrategies
-          : (message.attachments || []).map((doc) => doc.strategy)
-            .filter((value) => value === "acv" || value === "lcv");
-        const selected = (message.attachments || []).filter((doc) => familyIds.includes(doc.familyId));
-        let routed;
-        try {
-          routed = materials.resolveFamilies(documents, familyIds, message.recipientEmail, policy,
-            { strategies }).documents;
-        } catch (error) {
-          if (error.code !== "material_variant_unavailable") throw error;
-          throw httpError(409, "An approved material variant is no longer available. Review attachments before this scheduled batch can send.",
-            "schedule_material_changed");
-        }
-        if (materialSignature(selected) !== materialSignature(routed))
-          throw httpError(409, "A newer approved material version or routing change needs your review before this scheduled batch can send.",
-            "schedule_material_changed");
-      }
-    });
-  }
+  // Do not reselect a newer edition during preflight.
+  // Check each recipient at draft creation and submission so a withdrawal
+  // affects only that recipient, not the entire delivery plan.
   currentStage = "message_snapshot";
   const frozenById = new Map(frozenMessages.map((message) => [message.id, message]));
   const validation = await stage("validation", () => validateBatch(

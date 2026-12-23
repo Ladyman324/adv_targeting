@@ -29,7 +29,7 @@ async function hold(user,id,input,recipients) {
 async function inspect(who,manifest,svc) {
   const id=manifest.rowKey.slice(5), user=who.id;
   const parent=await db.getBatch(user,id);
-  if(!parent || parent.status!=="completed" || parent.mode!=="send") return null;
+  if(!parent || !["drafting","sending","scheduled","completed","partial_failure"].includes(parent.status) || parent.mode!=="send") return null;
   if(!parent.parentBatchId) {
     const tpl=await db.getTemplate(parent.templateId);
     if(!tpl || tpl.published===false || tpl.version!==parent.templateVersion) throw error("Review changed template.");
@@ -38,7 +38,13 @@ async function inspect(who,manifest,svc) {
   for(const row of await rows(user+":"+id)) pieces[Number(row.rowKey)]=row.data;
   if(pieces.filter(Boolean).length!==manifest.chunks) throw error("Incomplete material hold.");
   const data=JSON.parse(pieces.join(""));
-  const sent=await db.listMessages(user,id);
+  const prior=JSON.parse(manifest.prepared||"[]");
+  const sent=[...await db.listMessages(user,id)];
+  // Each continuation owns just its group. Exclude its CCs from later waves too.
+  for(const wave of prior){
+    for(const index of wave.indices) sent.push({recipientEmail:data.recipients[index].email});
+    sent.push(...await db.listMessages(user,wave.batch));
+  }
   const excluded=new Set(sent.flatMap(m=>[m.recipientEmail,...(m.cc||[]),...(m.teammateCc||[])]).map(x=>x.toLowerCase()));
   let candidates=data.recipients.filter(r=>!excluded.has(r.email));
   if(parent.parentBatchId){
@@ -54,24 +60,38 @@ async function inspect(who,manifest,svc) {
     && (!data.waitForCurrent || (!r.behindCurrent && !r.older && r.documents.every(d=>d.freshness!=="stale")))
     && r.documents.every(d=>!data.minimum[d.familyId] || d.periodKey>=data.minimum[d.familyId]));
   if(!ready.length) return null;
-  const expectedMaterialSignatures=Object.fromEntries(ready.map(r=>[r.email,r.signature]));
-  return {parent, data, expectedMaterialSignatures, token:key([id,expectedMaterialSignatures]),
-    recipients:candidates.filter(r=>Object.hasOwn(expectedMaterialSignatures,r.email)),
-    held:candidates.filter(r=>!Object.hasOwn(expectedMaterialSignatures,r.email))};
+  const byPlatform=new Map();
+  for(const row of ready){
+    const platform=row.channel||"generic";
+    if(!byPlatform.has(platform))byPlatform.set(platform,[]);
+    byPlatform.get(platform).push(row);
+  }
+  const groups=Array.from(byPlatform,([platform,rows])=>{
+    const expectedMaterialSignatures=Object.fromEntries(rows.map(r=>[r.email,r.signature]));
+    const recipients=candidates.filter(r=>Object.hasOwn(expectedMaterialSignatures,r.email));
+    const name=({ubs:"UBS",ml:"Merrill",mswm:"Morgan Stanley",rj:"Raymond James",generic:"Generic"})[platform]||platform;
+    return {name,expectedMaterialSignatures,token:key([id,platform,expectedMaterialSignatures]),recipients};
+  });
+  return {parent,data,groups,prior,waiting:candidates.filter(r=>!excluded.has(r.email)&&!blocked.has(r.email)).length-ready.length};
 }
 async function resume(who,input) {
   const svc=require("./email-service"), user=who.id, table=await db.table("campaigns");
   const item=await db.getOptional("campaigns",user,"hold-"+String(input.batchId));
   if(!item || item.claim) throw error("Already prepared. Check Email history.");
+  if(JSON.parse(item.prepared||"[]").some(w=>w.token===input.token))throw error("Already prepared. Check Email history.");
   const result=await inspect(who,item,svc);
-  if(!result || result.token!==input.token) throw error("Availability changed. Refresh notifications.");
-  const {parent:p,data,recipients,held,expectedMaterialSignatures}=result;
+  const group=result?.groups.find(g=>g.token===input.token);
+  if(!group) throw error("Availability changed. Refresh notifications.");
+  const {parent:p,data,prior}=result;
+  const {recipients,expectedMaterialSignatures}=group;
   const id=db.id();
-  const mark=async (claim,etag)=>table.updateEntity({partitionKey:user,rowKey:item.rowKey,claim},"Merge",{etag});
-  const lease=await mark(id,item.etag);
+  const indices=recipients.map(r=>data.recipients.indexOf(r));
+  const mark=async (waves,etag)=>table.updateEntity({partitionKey:user,rowKey:item.rowKey,
+    prepared:JSON.stringify(waves),claim:waves.reduce((n,w)=>n+w.indices.length,0)===data.recipients.length?id:""},"Merge",{etag});
+  const lease=await mark([...prior,{batch:id,indices,token:group.token}],item.etag);
   try {
-    const options={...data,recipients,held,expectedMaterialSignatures,templateId:p.templateId,
-      name:"Remaining · "+p.name, sourceListId:p.sourceListId,sourceListName:p.sourceListName,
+    const options={...data,recipients,held:[],expectedMaterialSignatures,templateId:p.templateId,
+      name:group.name+" - "+p.name, sourceListId:p.sourceListId,sourceListName:p.sourceListName,
       ccColleague:p.ccColleague,followUpDays:p.followUpDays,
       shared:{subject:p.commonSubject,bodyText:p.commonBodyText,bodyRichHtml:p.commonBodyRichHtml}};
     const continuation={id,parent:p};
@@ -79,7 +99,7 @@ async function resume(who,input) {
       text:p.commonBodyText,messageIds:recipients.map(r=>r.messageId)}, {},continuation)
       : await svc.createBatch(who,options,continuation);
   } catch(err) {
-    if(lease.etag && !await db.getBatch(user,id)) await mark("",lease.etag);
+    if(lease.etag && !await db.getBatch(user,id)) await mark(prior,lease.etag);
     throw err;
   }
 }
@@ -98,8 +118,9 @@ async function notifications(who,entries) {
   for(const m of all.filter(x=>x.rowKey.startsWith("hold-")&&!x.claim)){
     try {
       const r=await inspect(who,m,require("./email-service"));
-      if(r) items.push({id:r.token,group:"Ready",batchId:r.parent.id,batchName:r.parent.name,
-        reasonLabel:r.recipients.length+" ready for approved materials",detail:r.held.length+" still waiting"});
+      if(r) for(const group of r.groups) items.push({id:group.token,group:"Ready",batchId:r.parent.id,batchName:r.parent.name,
+        platformName:group.name,reasonLabel:group.recipients.length+" ready for "+group.name+" materials",
+        detail:"Review and approve this group before sending."+(r.waiting?" "+r.waiting+" still waiting for materials.":"")});
     } catch { items.push({id:key(m.rowKey),group:"Attention",batchId:m.rowKey.slice(5),reasonLabel:"Could not check material availability"}); }
   }
   return items.map(x=>({...x,hiddenUntil:x.reason==="batch_delivery_warning"?0:Math.max(x.kind==="reminder"?Date.parse(x.dueAt):0,prefs.get("pref-"+x.id)||0)}));

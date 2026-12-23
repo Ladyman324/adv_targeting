@@ -350,6 +350,7 @@
           ${intent.mode === "send" ? `<div><dt>Daily capacity</dt><dd>${Number(plan.externalUnits) || 0} counted. Verified EIC asset holders are exempt.</dd></div>` : ""}
           <div><dt>Attachments</dt><dd>${intent.attachments.length ? intent.attachments.map((a) =>
             `${esc(a.name)} (${bytes(a.size)})`).join("<br>") : "None"}</dd></div>
+          ${intent.mode==="send"&&intent.attachments.length?`<div><dt>Approved files</dt><dd>New editions won\u2019t replace your attachments. If approval is withdrawn or expires, affected emails stop and we\u2019ll alert you.</dd></div>`:""}
           ${intent.unopened ? `<div class="warn"><dt>Not opened by you</dt><dd>${intent.unopened}</dd></div>` : ""}
         </dl>
         ${intent.mode === "send" && days.length ? `<div class="email-approval-plan"><h3>Exact delivery plan</h3>
@@ -1013,7 +1014,7 @@
     materialReviewSnapshot = key;
     const names = new Map([...seriesPicker(),...(catalog?.documents||[])].filter((doc) => doc.familyId)
       .map((doc) => [doc.familyId, doc.familyName || doc.name]));
-    const held = (preview.rows || []).filter((row) => row.older || (row.unavailable || []).length);
+    const held = (preview.rows || []).filter((row) => olderEdition(row) || (row.unavailable || []).length);
     const stale = (preview.rows || []).filter((row) =>
       (row.documents || []).some((doc) => doc.freshness === "stale")).length;
     panel.hidden = false;
@@ -1029,11 +1030,11 @@
           ${row.unavailable.length ? " · version unavailable" : " · older approved edition"}</li>`).join("")}</ul>
       </details>` : ""}
       <div class="email-material-review-actions">
-        <button type="button" class="ask-btn primary" data-email="${esc(action)}" data-material-choice="latest">Use latest approved per platform${preview.unavailableCount ? "; hold unavailable" : ""}</button>
-        ${preview.olderCount ? '<button type="button" class="ask-btn" data-email="' + esc(action) + '" data-material-choice="newer">Use only newer-period versions; save others to a list</button>' : ""}
+        <button type="button" class="ask-btn primary" data-email="${esc(action)}" data-material-choice="latest">Use approved materials${preview.olderCount ? ", including older editions" : ""}${preview.unavailableCount ? "; hold unavailable" : ""}</button>
+        ${preview.olderCount ? '<button type="button" class="ask-btn" data-email="' + esc(action) + '" data-material-choice="newer">Wait for the latest materials and notify me</button>' : ""}
         <button type="button" class="ask-btn ghost" data-email="material-review-cancel">Change attachments</button>
       </div>
-      <p class="email-fine">Contacts waiting for materials stay with this follow-up. We’ll notify you when ready.</p>`;
+      <p class="email-fine">${waitingNotice}</p>`;
     panel.scrollIntoView({ block: "nearest" });
   }
 
@@ -1428,7 +1429,8 @@
   }
 
   const olderEdition=row=>row.older||row.behindCurrent||row.documents.some(doc=>doc.freshness==="stale");
-  const waitForCurrent=()=>document.getElementById("emailNewerOnly")?.checked===false;
+  const waitForCurrent=()=>document.querySelector('input[name="editionChoice"]:checked')?.value==="wait";
+  const waitingNotice="After you approve a Map send, we\u2019ll alert you in Notifications \u2192 Ready as each platform becomes available. You review each group before sending. Outlook drafts don\u2019t create alerts.";
 
   function modeOptions(mode){
     return [["auto","Automatic"],["acv","ACV only"],["lcv","LCV only"],["both","Both"]]
@@ -1489,13 +1491,17 @@
     return { held, ready };
   }
 
-  function showPreparationReview(review, newerOnly = false, automatic = false) {
+  function showPreparationReview(review, newerOnly = false, automatic = false, decision = "") {
     preparationReview = review;
     paintPlatformCounts(review);
     const panel = document.getElementById("emailPreparationReview");
     const { held, ready } = preparationSelection(review, newerOnly);
     const older = (review.preview?.rows || []).filter((row) => !row.unavailable.length
       && olderEdition(row));
+    const choiceKey=JSON.stringify(older.map(r=>[r.email,r.signature]));
+    if(!decision && panel.editionSelectionKey===choiceKey) decision=panel.querySelector('input[name="editionChoice"]:checked')?.value||"";
+    panel.editionSelectionKey=choiceKey;
+    if(newerOnly!==(decision==="wait"))return showPreparationReview(review,decision==="wait",automatic,decision);
     const materialNames = new Map([...seriesPicker(),...(catalog?.documents||[])].filter((doc) => doc.familyId)
       .map((doc) => [doc.familyId, doc.familyName || doc.name]));
     const domains = new Map();
@@ -1538,11 +1544,13 @@
         <ul>${older.map((row) => `<li>${esc(row.name || row.email)} · ${esc(channelLabel(row.channel))}
           · ${esc(row.documents.map((doc) => doc.periodKey).filter(Boolean).join(", "))}</li>`).join("")}</ul></details>` : ""}
       ${older.length||unavailable.length ? `<div class="edition-decision">
-        ${older.length?`<label class="email-check"><input type="checkbox" id="emailNewerOnly"${newerOnly?"":" checked"}>
-          <span>Include ${older.length} ${older.length===1?"recipient":"recipients"} with older approved materials</span></label>`:""}
+        ${older.length?`<fieldset><legend>${older.length} with older approved materials \u00b7 Choose one</legend>
+          <label class="email-check"><input type="radio" name="editionChoice" value="send" ${decision==="send"?"checked":""}>Send the older approved materials now</label>
+          <label class="email-check"><input type="radio" name="editionChoice" value="wait" id="emailNewerOnly" ${decision==="wait"?"checked":""}>Wait for the latest materials and notify me</label>
+        </fieldset>`:""}
         <div role="status">${held.length ? ready.length
-          ? `<strong>${held.length} waiting.</strong> After this Map send completes, we’ll alert you in Notifications → Ready when ${newerOnly?"current":"approved"} materials are available. You’ll review those emails before sending.`
-          : "Everyone eligible is waiting. No alert can be scheduled until you send a batch through the Map." : ""}</div>
+          ? `<strong>${held.length} waiting${unavailable.length?" ("+unavailable.length+" missing approval)":""}.</strong> ${waitingNotice}`
+          : "Everyone is waiting. No alert is scheduled. At least one eligible recipient must be ready for a Map send." : ""}</div>
       </div>`:""}
       ${domains.size ? `<details><summary>Ready recipients by email domain</summary>
         <ul>${[...domains.entries()].sort(([a], [b]) => a.localeCompare(b))
@@ -1559,13 +1567,18 @@
     if (reviewButton) reviewButton.hidden = true;
     if(panel.closest?.(".mail-desktop, .field-app .mail-compose"))compactReview(panel,ready,held,review,automatic||document.body.classList.contains("field-app"),newerOnly?0:older.length);
     commentarySummary(panel,review,held);
-    const period = panel.querySelector("#emailNewerOnly");
-    if (period) period.addEventListener("change", (event) => {
+    const prepare=panel.querySelector('[data-email="prepare-reviewed"]');
+    if(older.length&&!decision&&prepare){
+      prepare.disabled=true;
+      prepare.textContent="Choose materials to continue";
+    }
+    panel.querySelectorAll('input[name="editionChoice"]').forEach(input=>input.addEventListener("change",event=>{
       event.stopPropagation();
-      panel.closest(".mail-compose").dataset.waitCurrent=String(!period.checked);
-      showPreparationReview(preparationReview||review, !period.checked, panel.querySelector(".paper-breakdown")?.hidden);
-      panel.querySelector("#emailNewerOnly").focus({ preventScroll: true });
-    });
+      const wait=input.value==="wait";
+      panel.closest(".mail-compose").dataset.waitCurrent=String(wait);
+      showPreparationReview(preparationReview||review,wait,panel.querySelector(".paper-breakdown")?.hidden,input.value);
+      panel.querySelector('input[name="editionChoice"]:checked')?.focus({preventScroll:true});
+    }));
   }
 
   function clearPreparationReview() {
@@ -1586,6 +1599,9 @@
       if(!field.checkValidity() || (field.required&&!field.value.trim())) { field.focus();field.reportValidity();return notice("Complete the required message fields.",true); }
     }
     const prior = preparationReview;
+    if(confirmed && prior?.preview?.rows.some(r=>!r.unavailable.length&&olderEdition(r)) &&
+        !document.querySelector('input[name="editionChoice"]:checked'))
+      return notice("Choose whether to send older approved materials or wait.",true);
     const newerOnly = waitForCurrent();
     const back = document.getElementById("emailComposerBack");
     const current = () => button.isConnected && !back.hidden
@@ -1644,7 +1660,7 @@
         excluded:review.blocked,waiting:held,source:inputs.sourceListName};
       await requestCapacityPlan();
       composerView();
-      if (held.length) notice(held.length+" waiting for materials. After the Map send completes, we’ll alert you in Notifications when they’re ready.");
+      if (held.length) notice(held.length+" waiting. "+waitingNotice);
     } catch (error) {
       if (!button.isConnected || back.hidden) return;
       if (confirmed) clearPreparationReview();
@@ -6152,7 +6168,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
             return;
           }
           const held = preview.rows.filter((row) => row.unavailable.length
-            || (choice === "newer" && row.older));
+            || (choice === "newer" && olderEdition(row)));
           const holdEmails = new Set(held.map((row) => row.email.toLowerCase()));
           const ready = remaining.filter((row) => !holdEmails.has(row.email.toLowerCase()));
           if (!ready.length) throw new Error("No non-responders have the selected material available. Nothing was prepared.");
@@ -6166,14 +6182,14 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         detail = await api("create_follow_up", {
           batchId: followUp.batchId, text: FOLLOW_UP_DEFAULT,
           includeAttachments: !!document.getElementById("followUpAttach")?.checked,
-          materialFamilyIds, attachmentIds, messageIds, expectedMaterialSignatures, held:waiting, minimum,
+          materialFamilyIds, attachmentIds, messageIds, expectedMaterialSignatures, held:waiting, minimum, waitForCurrent:button.dataset.materialChoice==="newer",
         });
         sendTiming = "now"; scheduleDate = ""; scheduleTime = "07:30"; continuationTime = "07:30";
         deliveryPlan = null; deliveryPlanKey = ""; deliveryPlanError = "";
         cursor = 0; forceDetail = false; commonBaseline = null; dirty = false;
         await requestCapacityPlan();
         composerView();
-        if(waiting.length) notice(waiting.length+" waiting for materials. We’ll notify you when ready.");
+        if(waiting.length) notice(waiting.length+" waiting. "+waitingNotice);
       } catch (e) { button.disabled = false; notice(`Nothing has been sent. ${e.message}`, true); }
       return;
     }
@@ -6901,7 +6917,7 @@ They stay on your call list and keep their history — this only takes them out 
           <strong>${esc(x.batchName||x.name||x.advisorName||x.advisorEmail||x.mailbox||x.label||"Review activity")}</strong>
           ${x.detail?`<p>${esc(x.detail)}</p>`:""}${x.dueAt?`<p>Due ${esc(new Date(x.dueAt).toLocaleDateString())}</p>`:""}
           <div>${filter==="Later"?(x.kind==="reminder" && Date.parse(x.dueAt)>Date.now()?'<button data-inbox="dismiss">Mark complete</button>':'<button data-inbox="restore">Restore</button>'):`
-            <button data-inbox="review">${x.kind==="reminder"?"Open advisor":x.reason==="mailbox_reconnect"?"Reconnect Microsoft 365":x.reason==="mailbox_sync_failed"?"Check status":x.reason==="batch_delivery_warning"?"Review paused batch":x.group==="Ready"?"Prepare remaining":x.group==="Due"?"Review non-responders":"Review"}</button>
+            <button data-inbox="review">${x.kind==="reminder"?"Open advisor":x.reason==="mailbox_reconnect"?"Reconnect Microsoft 365":x.reason==="mailbox_sync_failed"?"Check status":x.reason==="batch_delivery_warning"?"Review paused batch":x.group==="Ready"?"Review "+esc(x.platformName||"remaining")+" emails":x.group==="Due"?"Review non-responders":"Review"}</button>
             ${x.reason==="batch_delivery_warning"?"":'<button data-inbox="later">Tomorrow</button>'}${x.group==="Attention"?"":x.kind==="reminder"?'<button data-inbox="dismiss">Mark complete</button>':'<button data-inbox="dismiss">Dismiss</button>'}`}</div></article>`).join("")}</main>
         <footer><button data-inbox="legacy">All work items</button><button data-inbox="refresh">Refresh</button></footer><p role="status"></p>`;
       panel.querySelector("main").scrollTop=top;

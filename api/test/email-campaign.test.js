@@ -57,8 +57,10 @@ test("material reminders exclude sent, copied, changed, blocked and old editions
   await campaign.hold(who.id,parent.id,{waitForCurrent:true,minimum:{fund:"2026"}},people);
   assert.deepEqual(await campaign.notifications(who,[]),[]);
   available=true;
-  parent.status="sending";
+  parent.status="editing";
   assert.deepEqual(await campaign.notifications(who,[]),[]);
+  parent.status="sending";
+  assert.equal((await campaign.notifications(who,[])).length,1);
   parent.status="completed";
   const [task]=await campaign.notifications(who,[]);
   assert.equal(task.group,"Ready");
@@ -120,4 +122,56 @@ test("today follow-up is due immediately, completion does not clear a later remi
   await campaign.preference(who.id,{id:today.id,action:"dismiss"});
   assert.deepEqual(await campaign.notifications(who,[]),[later]);
   assert.equal(records.length,2);
+});
+
+test("platform alerts stay independent while earlier groups are in review",async t=>{
+  const records=[], parent={id:"a",templateId:"t",templateVersion:1,status:"completed",mode:"send",name:"Trial"};
+  const table={
+    createEntity:async x=>records.push({...x,etag:"v1"}),
+    upsertEntity:async x=>records.push(x),
+    listEntities:({queryOptions:q})=>records.filter(x=>q.filter.includes("'"+x.partitionKey+"'")),
+    updateEntity:async(x,mode,opts)=>{
+      const row=records.find(r=>r.rowKey===x.rowKey);
+      if(row.etag!==opts.etag) throw Error("lease conflict");
+      Object.assign(row,x,{etag:"v2"});return {etag:"v2"};
+    }
+  };
+  t.mock.method(require("../shared/store"),"contactActivityTable",async()=>({listEntities:()=>[]}));
+  t.mock.method(db,"table",async()=>table);
+  t.mock.method(db,"getOptional",async(_,user,k)=>records.find(x=>x.partitionKey===user&&x.rowKey===k));
+  t.mock.method(db,"getBatch",async()=>parent);
+  t.mock.method(db,"getTemplate",async()=>({version:1}));
+  const who={id:"test"}, ready=new Set(["ubs"]);
+  t.mock.method(db,"listMessages",async()=>[]);
+  t.mock.method(service,"checkRecipients",async()=>({excluded:[]}));
+  t.mock.method(suppress,"blockedAmong",async()=>new Set());
+  t.mock.method(service,"previewMaterials",async(_,x)=>({rows:x.recipients.map(({email})=>({
+    email,channel:email,signature:email,unavailable:ready.has(email)?[]:[1],documents:[]}))}));
+  t.mock.method(service,"createBatch",async(_,input)=>{
+    assert.deepEqual(input.held,[]);
+    return input.recipients.map(r=>r.email);
+  });
+  await campaign.hold(who.id,parent.id,{},["ubs","ml","rj"].map(email=>({email})));
+  const alerts=()=>campaign.notifications(who,[]);
+  const review=a=>campaign.resume(who,{batchId:a.batchId,token:a.id});
+  const [ubs]=await alerts();
+  assert.match(ubs.reasonLabel,/UBS/);
+  ready.add("ml");
+  assert.equal((await alerts()).length,2);
+  assert.deepEqual(await review(ubs),["ubs"]);
+  ready.add("rj");
+  const [ml,rj]=await alerts();
+  assert.match(ml.reasonLabel,/Merrill/);
+  assert.match(rj.reasonLabel,/Raymond James/);
+  await assert.rejects(review(ubs),/changed|Already/);
+  assert.deepEqual(await review(rj),["rj"]);
+  assert.deepEqual(await review(ml),["ml"]);
+  assert.deepEqual(await alerts(),[]);
+});
+
+test("material withdrawal surfaces in Attention while the rest of the batch sends",async()=>{
+  const batch={id:"a",name:"Trial",materialHoldUtc:"2026-12-23T12:00:00Z",status:"sending",mode:"send"};
+  const alerts=await require("../shared/email-engagement").batchAttention("user",{store:{listBatches:async()=>[batch]}});
+  assert.equal(alerts[0].reason,"attachment_unavailable");
+  assert.equal(alerts[0].batchId,batch.id);
 });

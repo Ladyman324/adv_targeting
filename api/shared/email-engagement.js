@@ -423,6 +423,10 @@ async function batchAttention(userId, deps = {}) {
     const status = String(batch.status || "");
     const health = policy.campaignHealth(Number(batch.sentCount) || 0,
       Number(batch.hardBounceCount) || 0);
+    if(batch.materialHoldUtc && batch.mode==="send") out.push({kind:"batch",batchId:batch.id,
+      batchName:batch.name||"Email batch",reason:"attachment_unavailable",reasonLabel:"Attachment unavailable",
+      detail:"Affected emails were stopped. Review recipients in History before preparing another send.",
+      actions:["review"],lastActivityAt:batch.materialHoldUtc});
     if (status === "paused") {
       out.push({ kind: "batch", batchId: batch.id, batchName: batch.name || "Email batch",
         reason: "batch_delivery_warning", reasonLabel: "Email batch paused",

@@ -238,6 +238,8 @@ async function failOrRetry(work, claimed, err, phase, deps) {
     await deps.enqueue({ ...work, kind: phase === "draft" ? "draft" : uncertainSend ? "reconcile" : "send" }, seconds);
   } else {
     const terminalCode = terminalFailureCode(err, phase, retryable);
+    if(["attachment_unavailable","material_variant_unavailable"].includes(terminalCode))
+      await deps.store.patchBatch(work.userId,work.batchId,{materialHoldUtc:new Date().toISOString()});
     await deps.store.patchMessage(work.userId, work.batchId, work.messageId, { state: "failed",
       failureCode: terminalCode, failureMessage: err.message,
       graphRequestId: err.requestId || "", leaseUntilUtc: "" }, claimed.etag);
@@ -681,17 +683,7 @@ async function draft(work, deps) {
     await verifyIdentity(claimed, batch, deps, { force: true });
     const attachmentIds = (claimed.attachments || []).map((doc) => doc.id);
     const currentAttachments = attachmentIds.length ? await deps.store.getDocuments(attachmentIds) : [];
-    const currentById = new Map(currentAttachments.map((doc) => [doc.id, doc]));
-    for (const frozen of claimed.attachments || []) {
-      const current = currentById.get(frozen.id);
-      if (!current || !materials.sendableDocument(current) || current.version !== frozen.version
-          || current.sha256 !== frozen.sha256)
-        throw service.httpError(409,
-          `${frozen.name || "An attachment"} is no longer the currently approved version.`,
-          "attachment_unavailable");
-    }
-    // Recheck the current approved metadata even for drafts prepared before a policy change.
-    if(currentAttachments.length) materials.checkMerrill(claimed,currentAttachments,await deps.store.materialRoutes());
+    if(attachmentIds.length) materials.validateSnapshot(claimed,currentAttachments,await deps.store.materialRoutes());
     let found = claimed.graphMessageId ? await deps.graph.getMessage(token.accessToken, claimed.graphMessageId).catch((e) => {
       if (e.statusCode === 404) return null; throw e;
     }) : await deps.graph.findByAppId(token.accessToken, claimed.id);
@@ -872,16 +864,9 @@ async function send(work, deps) {
         return;
       }
       const identity = await verifyIdentity(claimed, latestBatch, deps, { force: true });
-      // A queued draft may predate the Merrill restriction.
       if(claimed.attachments?.length){
-        let docs=claimed.attachments;
-        if(claimed.teammateCc?.length){
-          const fresh=await deps.store.getDocuments(docs.map(d=>d.id));
-          if(docs.some(d=>!fresh.some(current=>current.id===d.id&&current.approved&&current.version===d.version&&current.sha256===d.sha256)))
-            throw Object.assign(Error("A copied attachment changed. Review the materials again."),{statusCode:409,code:"attachment_unavailable"});
-          docs=fresh;
-        }
-        materials.checkMerrill(claimed,docs,await deps.store.materialRoutes());
+        const fresh=await deps.store.getDocuments(claimed.attachments.map(d=>d.id));
+        materials.validateSnapshot(claimed,fresh,await deps.store.materialRoutes());
       }
       const copies = deps.core.extraRecipients(claimed,
         { copySelf: latestBatch.copySelf, copyInternal: latestBatch.copyInternal,

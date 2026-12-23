@@ -823,6 +823,7 @@ test("a document replaced after approval is refused before the worker attaches i
   const f = fixture("drafts", "draft_pending");
   f.batch.graphMailbox = "safe@example.test"; f.message.contactId = "";
   f.message.attachments = [{ id: "deck", name: "Deck", version: 1, sha256: "old", approved: true }];
+  f.store.materialRoutes = async () => ({});
   f.store.getDocuments = async () => [{ id: "deck", name: "Deck", version: 2, sha256: "new", approved: true }];
   let attached = 0;
   const graph = {
@@ -947,4 +948,27 @@ test("a pause during pacing prevents submission",async()=>{
     {...f,graph:{ getMessage:async()=>routedDraft(),sendDraft:async()=>{sends++;} }});
   assert.equal(sends,0);
   assert.equal(f.message.state,"send_scheduled");
+});
+
+test("day three of a paced send keeps frozen PDFs and stops withdrawn drafts",async()=>{
+  for(const scenario of ["older","replacement","withdrawn","expired","removed"]){
+    const f=fixture("send","send_scheduled");
+    const doc={id:"deck",name:"Deck",version:1,sha256:"a".repeat(64),approved:true,blobName:"deck/aaaaaaaaaaaaaaaa.pdf"};
+    Object.assign(f.message,{graphMessageId:"draft-1",plannedSendUtc:new Date(Date.now()-1000).toISOString(),attachments:[doc]});
+    const current=scenario==="replacement"?{...doc,version:2,sha256:"b".repeat(64),
+      retainedVersions:[{version:1,sha256:doc.sha256,until:new Date(Date.now()+86400000).toISOString()}]}
+      :{...doc,freshness:scenario==="older"?"stale":scenario};
+    f.store.getDocuments=async()=>scenario==="removed"?[]:[current];
+    f.store.materialRoutes=async()=>({});
+    let submits=0;
+    const graph={getMessage:async()=>routedDraft(),sendDraft:async()=>{submits++;return {requestId:"test"};}};
+    await worker.processWork({kind:"send",userId:"user-1",batchId:"batch-1",messageId:"message-1"},{...f,graph});
+    const allowed=["older","replacement"].includes(scenario);
+    assert.equal(submits,allowed?1:0,scenario);
+    assert.equal(f.message.attachments[0].sha256,doc.sha256);
+    if(!allowed){
+      assert.equal(f.message.failureCode,"attachment_unavailable");
+      assert.ok(f.batch.materialHoldUtc);
+    }
+  }
 });
