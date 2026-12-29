@@ -204,7 +204,8 @@ function floorCodeFor(recipient) {
   const f = mailCodeFloor();
   const address = norm(recipient && recipient.email);
   const crd = String((recipient && (recipient.contactId || recipient.crd)) || "").trim();
-  return (address && f.byAddress.get(address)) || (crd && f.byCrd.get(crd)) || null;
+  const codes=[address&&f.byAddress.get(address),crd&&f.byCrd.get(crd)];
+  return ["U","NC","BB","N"].find(c=>codes.includes(c))||codes.find(Boolean)||null;
 }
 
 /* ---------- the list ---------------------------------------------------- */
@@ -288,16 +289,25 @@ async function tableAddresses(manual = new Set(), ids = new Set()) {
  * returns WHY each one is blocked -- a rep told "3 removed" learns nothing, while
  * "3 removed: two asked to unsubscribe, one is bouncing" is actionable.
  */
+function effectiveCode(r,correction){
+  const code=floorCodeFor(r);
+  if(code && code!=="N")return code;
+  if(correction?.actMailBlock)return correction.actMailBlock;
+  if(code==="N" && correction?.checkedAddress===norm(r.email) && correction?.checkedCode==="2"
+     && correction.emailAddress===JSON.stringify(correction.checkedAddress))return null;
+  return code;
+}
 async function blockedAmong(recipients) {
   const manual=new Set(),ids=new Set();
   const found = await tableAddresses(manual,ids);
+  const corrections=await require("./act-directory").corrections();
   const out = new Map();
   for (const r of recipients || []) {
     const address = norm(typeof r==="string"?r:r?.email);
     if (!address) continue;
     if (manual.has(address)||ids.has(String(r?.contactId||r?.crd||""))) { out.set(address,MAP_BLOCK); continue; }
     if (found.has(address)) { out.set(address, "asked to unsubscribe"); continue; }
-    const code = floorCodeFor(r);
+    const code = effectiveCode(r,corrections.get(String(r?.contactId||r?.crd||"")));
     if (code) out.set(address, mailCodeReason(code));
   }
   return out;
@@ -325,6 +335,6 @@ async function pendingActSync(limit = 100) {
   return (await list()).filter((r) => !r.actSynced).slice(0, limit);
 }
 
-module.exports = { restrictContact, restrictedContacts, MAP_BLOCK, suppress, isSuppressed, suppressedAmong, blockedAmong,
+module.exports = { effectiveCode, restrictContact, restrictedContacts, MAP_BLOCK, suppress, isSuppressed, suppressedAmong, blockedAmong,
                    mailCodeFloor, floorCodeFor, list, markActSynced,
                    pendingActSync, signToken, readToken, manageUrl, norm };

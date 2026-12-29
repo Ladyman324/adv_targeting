@@ -312,8 +312,18 @@ async function load(options = {}) {
   return loadManifest(options);
 }
 async function resolve(crd, options = {}) {
-  const approved=await resolvePublished(crd,options);
   const directory=require("./act-directory");
+  let approved;
+  try{approved=await resolvePublished(crd,options);}
+  catch(error){
+    if(error.detail!=="act_identity_not_approved"||!directory.corrections)throw error;
+    const row=(await directory.corrections(options.force===true)).get(String(crd));
+    if(!row?.verifiedRecipient || row.actMailBlock || row.emailAddress!==JSON.stringify(row.checkedAddress))throw error;
+    const record=cleanRecord(crd,JSON.parse(row.verifiedRecipient));
+    if(!record||record.email!==row.checkedAddress||record.actContactId!==row.contactId||
+        !core.isExternal(record.email)||record.tier!=="confirmed")throw error;
+    return {...record,registryHash:RELEASE_DESCRIPTOR.registryContentHash};
+  }
   if(!directory.corrections)return approved;
   let row;
   try { row=(await directory.corrections(options.force===true)).get(String(crd)); }
@@ -326,7 +336,7 @@ async function resolve(crd, options = {}) {
     if(address!==approved.email){
       const sameIdentity=directory.isContactKey(crd) || (approved.actContactId && norm(approved.actContactId)===norm(row.contactId));
       if(!sameIdentity || !core.validEmail(address) || !core.isExternal(address) ||
-          require("./email-suppress").floorCodeFor(approved))
+          require("./email-suppress").effectiveCode({...approved,email:address},row) || require("./email-suppress").effectiveCode(approved,row))
         throw failure(409,"recipient_identity_changed","The corrected address requires identity or mail permission review.");
       current.email=address;
       current.routingHash=sha256({previous:approved.routingHash,address});

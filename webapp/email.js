@@ -1171,19 +1171,83 @@
     schedule();
   }
 
+  function reviewActions(r){
+    if(!r.crd||(!r.canRecheck&&!r.suggestedEmail&&!/identity|not_approved|duplicate_email/.test(r.reasonCode||"")))return "";
+    const button=(action,title)=>`<button type="button" data-act-check="${action}" data-key="${esc(r.crd)}">${esc(title)}</button>`;
+    const checked=recentActChecks.get(r.crd);
+    return `<div class="act-recipient-actions">
+      ${checked?`<small>Last check ${esc(new Date(checked.at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}))}</small>`:""}
+      ${r.suggestedEmail?button("address","Review new email"):""}
+      ${r.canRecheck?button("check","Recheck ACT!"):""}
+      ${r.edit&&global.ActQuality?button("edit","Edit contact"):""}
+      ${global.ActQuality?button("review","Review match"):""}</div>`;
+  }
+  async function actRecipientAction(event,rows,dialog){
+    const button=event.target.closest("[data-act-check]");
+    if(!button||preparationBusy)return;
+    event.preventDefault();event.stopPropagation();
+    const key=button.dataset.key,action=button.dataset.actCheck;
+    const row=rows.find(r=>r.crd===key);
+    if(!row&&action!=="all")return;
+    const cache=recentActChecks;
+    const refresh=async keys=>{
+      if(cache!==recentActChecks||shell().hidden||preparationBusy)return;
+      const inputs=preparationInputs(),before=JSON.stringify(inputs);
+      preparationBusy=true;button.disabled=true;
+      notice("Rechecking contacts and materials...");
+      try{
+        const review=await checkPreparation(inputs,keys);
+        if(cache!==recentActChecks||shell().hidden||before!==JSON.stringify(preparationInputs()))return;
+        showPreparationReview(review,waitForCurrent(),true);
+        const count=review.blocked.filter(r=>keys.has(r.crd)).length;
+        notice(count?count+" still need review. See excluded contacts.":"Contact check passed. Review the updated recipients.");
+      }catch(e){notice(e.message,true);}
+      finally{preparationBusy=false;button.disabled=false;}
+    };
+    if(action==="review"){
+      recipientGroup("Review match",[{...row,reviewDetail:true}]);
+      return;
+    }
+    if(action==="flag"){
+      global.ActQuality.flag(key,row.name||"Advisor "+key,"Email eligibility review for "+(row.name||key)+" (CRD "+key+"). "+row.reason+" Please verify the ACT! contact, primary email and CRD.");
+      return;
+    }
+    if(action==="edit"){
+      global.ActQuality.edit(key,null,()=>{dialog?.close();refresh(new Set([key]));});
+      return;
+    }
+    if(action==="address"){
+      const person=recipients.find(r=>String(r.contactId)===key);
+      if(!person||!row.suggestedEmail||cache!==recentActChecks)return;
+      if(recipients.some(r=>r!==person&&r.email.toLowerCase()===row.suggestedEmail.toLowerCase()))
+        return global.alert("This email is already in the batch. Review both contacts.");
+      if(!global.confirm("Use the verified address for "+row.name+"?\n\nPrevious: "+person.email+"\nCurrent: "+row.suggestedEmail+"\n\nMaterials and eligibility will be checked again."))return;
+      person.email=row.suggestedEmail;
+      const domains=document.getElementById("emailDomainPicker");
+      if(domains)domains.innerHTML=domainPicker();
+      paintMixed();
+      clearPreparationReview();
+    }
+    dialog?.close();
+    await refresh(new Set(action==="all"?rows.filter(r=>r.canRecheck).map(r=>r.crd):[key]));
+  }
   function recipientGroup(title,people) {
     const dialog=document.createElement("dialog");
     dialog.className="edition-popover recipient-group";
     dialog.setAttribute("aria-label",title);
     dialog.innerHTML=`<header><strong>${esc(title)}</strong><button type="button">Done</button></header>
       ${people.length>8?'<input type="search" aria-label="Search recipients" placeholder="Search names or addresses">':""}
+      ${people.filter(r=>r.canRecheck).length>1?'<div class="act-recipient-actions"><button type="button" data-act-check="all">Recheck all in ACT!</button></div>':""}
       <ul></ul><p hidden>No matches. Try a name or email address.</p>`;
+    dialog.addEventListener("click",event=>actRecipientAction(event,people,dialog));
     const input=dialog.querySelector("input");
     function paint(){
       const q=input?.value.trim().toLowerCase();
       const rows=people.filter(r=>!q||[r.name,r.email,r.company].join(" ").toLowerCase().includes(q));
       dialog.querySelector("ul").innerHTML=rows.map(r=>`<li>${esc(r.name||r.email||r.crd||"Contact")}
-        <small>${esc([r.company,r.name&&r.email,r.reason||r.unavailable?.map(item=>item.reason).filter(Boolean).join(", ")||r.reasonCode].filter(Boolean).join(" · "))}</small></li>`).join("");
+        <small>${esc([r.company,r.name&&r.email,r.reason||r.unavailable?.map(item=>item.reason).filter(Boolean).join(", ")||(r.reasonCode?"Contact needs review":"")].filter(Boolean).join(" · "))}</small>
+          ${r.reviewDetail?`<small>Map CRD ${esc(r.crd)} · ${esc(r.nextStep||"Ask an administrator to check this match.")}</small>
+          <div class="act-recipient-actions"><button type="button" data-key="${esc(r.crd)}" data-act-check="flag">Request admin review</button></div>`:reviewActions(r)}</li>`).join("");
       dialog.querySelector("p").hidden=!!rows.length;
     }
     if(input)input.oninput=paint;
@@ -1414,9 +1478,26 @@
       followUpDays: Number(value("followUpDays")==="custom"?value("customDays"):value("followUpDays")) };
   }
 
-  async function checkPreparation(inputs) {
+  async function checkPreparation(inputs,forceKeys=null) {
     const eligibility = await api("check_recipients", { recipients: inputs.recipients, requireSameAddress:true });
-    const blocked = eligibility.excluded || [];
+    let blocked = eligibility.excluded || [];
+    const cache=recentActChecks;
+    const selected=new Map(inputs.recipients.map(r=>[String(r.contactId||r.crd),r]));
+    const pending=blocked.filter(r=>r.canRecheck && selected.has(r.crd) &&
+      (forceKeys ? forceKeys.has(r.crd) : !cache.has(r.crd)));
+    for(let i=0;i<pending.length;i+=6){
+      if(cache!==recentActChecks||shell().hidden)throw Error("Selection changed.");
+      const group=pending.slice(i,i+6);
+      const checked=await api("check_recipients",{recipients:group.map(r=>selected.get(r.crd)),requireSameAddress:true,recheckAct:true});
+      const results=new Map(checked.excluded.map(row=>[row.crd,row]));
+      for(const r of group)cache.set(r.crd,{issue:results.get(r.crd),at:Date.now()});
+      blocked=blocked.filter(r=>!group.includes(r)).concat(checked.excluded);
+    }
+    if(pending.length)global.ActQuality?.refresh();
+    blocked=blocked.map(r=>{
+      const issue=cache.get(r.crd)?.issue;
+      return issue && issue.reasonCode===r.reasonCode && issue.email===r.email?issue:r;
+    });
     const ids = new Set(blocked.map((row) => String(row.crd)));
     const eligible = inputs.recipients.filter((row) => !ids.has(String(row.contactId || row.crd || "")));
     const preview = eligible.length && inputs.materialFamilyIds.length
@@ -1428,6 +1509,7 @@
       blocked: [...savedListExclusions, ...blocked], eligible, preview };
   }
 
+  let recentActChecks=new Map();
   const olderEdition=row=>row.older||row.behindCurrent||row.documents.some(doc=>doc.freshness==="stale");
   const waitForCurrent=()=>document.querySelector('input[name="editionChoice"]:checked')?.value==="wait";
   const waitingNotice="After you approve a Map send, we\u2019ll alert you in Notifications \u2192 Ready as each platform becomes available. You review each group before sending. Outlook drafts don\u2019t create alerts.";
@@ -1532,7 +1614,7 @@
       ${review.blocked.length ? `<details><summary>${review.blocked.length} need contact review</summary>
         <ul>${review.blocked.map((row) => `<li><b>${esc(row.name || row.email || row.crd || "Saved contact")}</b>
           <div>${esc(row.reason || localReasons[row.reasonCode] || "Verify the contact and current email address.")}
-          ${row.reason && row.reasonCode ? ` <code>${esc(row.reasonCode)}</code>` : ""}</div>
+          </div>${reviewActions(row)}
           ${row.nextStep ? `<div>${esc(row.nextStep)}</div>` : ""}
           ${sourceList?.id && row.crd && global.Dial?.removeFromList ? `<button type="button" class="email-small"
             data-email="remove-review-contact" data-crd="${esc(row.crd)}">Remove from ${esc(sourceList.name || "saved list")}</button>` : ""}</li>`).join("")}</ul></details>` : ""}
@@ -1563,6 +1645,10 @@
         <button type="button" class="ask-btn ghost" data-email="edit-preparation">${recipients.length ? "Back to selection" : "Close"}</button>
       </div>
       ${ready.length ? '<p class="email-fine">Nothing is sent until you approve the prepared emails.</p>' : ""}`;
+    panel.onclick=event=>actRecipientAction(event,review.blocked);
+    if(review.blocked.filter(r=>r.canRecheck).length>1){
+      panel.querySelector("details summary").insertAdjacentHTML("afterend",'<div class="act-recipient-actions"><button type="button" data-act-check="all">Recheck all in ACT!</button></div>');
+    }
     const reviewButton = document.getElementById("emailCreateButton");
     if (reviewButton) reviewButton.hidden = true;
     if(panel.closest?.(".mail-desktop, .field-app .mail-compose"))compactReview(panel,ready,held,review,automatic||document.body.classList.contains("field-app"),newerOnly?0:older.length);
@@ -4945,6 +5031,7 @@ ${body.value}`.matchAll(/\{\{\s*image:([^}]+)\s*\}\}/gi)]
         ({ crd: row.contactId || row.crd, name: row.name, email: row.email, reasonCode: "identity" }))]
       .map(row => ({...row, reason:row.reason || (!row.email && row.reasonCode === "identity"
         ? reasons.email : reasons[row.reasonCode])}));
+    recentActChecks=new Map();
     recipients = (selected || []).filter((r) => r && !r.unconfirmed).map((r) => ({ contactId: r.contactId || r.crd || "", name: r.name || "",
       email: r.email || "", firm: r.firm || r.companyName || "", firstName: r.firstName || "", lastName: r.lastName || "",
       unconfirmed: !!r.unconfirmed,

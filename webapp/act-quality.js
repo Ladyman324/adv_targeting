@@ -237,7 +237,7 @@ async function edit(key,create=null,after=null,suggestedTeam="",reviewCrd=""){
   };
  }catch(e){main.textContent=e.message;}
 }
-function flag(key,name){
+function flag(key,name,context=""){
  const el=panel("Flag for review"),main=el.querySelector("main"),foot=el.querySelector("footer");
  const requestId=crypto.randomUUID();
  const options=["Email","Phone","Address","Firm or team","Name or title","ACT! or CRD match","Assets","Other"];
@@ -247,6 +247,10 @@ function flag(key,name){
    '<small>Select an item or leave a note. You don’t need to know the correction.</small>';
  foot.hidden=false;
  foot.innerHTML='<span role="status"></span><button>Cancel</button><button class="dq-primary">Send for review</button>';
+ if(context){
+   main.querySelector("textarea").value=context.slice(0,1000);
+   for(const input of main.querySelectorAll(".dq-flags input"))input.checked=["Email","ACT! or CRD match"].includes(input.value);
+ }
  const [cancel,send]=foot.querySelectorAll("button"),status=foot.querySelector("span");
  cancel.onclick=()=>el.close();
  send.onclick=async()=>{

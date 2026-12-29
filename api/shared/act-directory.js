@@ -19,7 +19,7 @@ function keys() {
     for (const [crd, route] of Object.entries(payload.activity_contacts || {})) {
       if (route.email && route.id) exact.set(route.email, {crd,id:route.id});
     }
-    snapshot = { teamData:require("./advisor-teams").teamData(payload), exact, manifest:payload.identity_manifest_hash, approved:payload.contacts||{}, roles:payload.act_roles || {}, assetHashes:payload.asset_email_hashes || {}, contacts: indexDirectory(payload.crm_directory),
+    snapshot = { roster:payload.quality_roster_matches||{}, reviewBook:payload.quality, teamData:require("./advisor-teams").teamData(payload), exact, manifest:payload.identity_manifest_hash, approved:payload.contacts||{}, roles:payload.act_roles || {}, assetHashes:payload.asset_email_hashes || {}, contacts: indexDirectory(payload.crm_directory),
       ids: payload.crm_contact_ids || {}, email: payload.crm_contact_emails || {} };
   }
   return snapshot;
@@ -70,6 +70,22 @@ function roles() {
   catch { return {}; }
 }
 
+function emailEvidence(key){
+  const meta=keys(),id=meta.approved[key];
+  if(!id||!meta.reviewBook||!meta.manifest)return null;
+  if(!meta.byGuid){
+    const book=JSON.parse(require("node:zlib").gunzipSync(Buffer.from(meta.reviewBook,"base64")));
+    meta.byGuid=new Map(Object.values(book.people).map(r=>[String(r[0]).toLowerCase(),r]));
+  }
+  const row=meta.byGuid.get(String(id).toLowerCase());
+  if(!row||String(row[4])!==key)return null;
+  return {id,manifest:meta.manifest,name:row[1],company:row[2],email:row[5],
+    conflicts:address=>{
+      const other=meta.exact.get(address);
+      return !!((other&&other.crd!==key)||(meta.roster[address]&&String(meta.roster[address])!==key)||meta.email[address]||
+        Object.entries(meta.approved).some(([k,v])=>k!==key&&v===id));
+    }};
+}
 let recentlyRead;
 async function corrections(force=false) {
   if(process.env.ACT_SYNC!=="1"||!process.env.AZURE_STORAGE_CONNECTION_STRING)return new Map();
@@ -89,4 +105,4 @@ async function corrections(force=false) {
   recentlyRead={value,until:Date.now()+15000};
   try{return await value;}catch(e){recentlyRead=null;throw e;}
 }
-module.exports = { firmFor, corrections, roles, bounceContact, assetAddresses, isContactKey, indexDirectory, get, idFor, observedAddress };
+module.exports = { emailEvidence, invalidate:()=>{recentlyRead=null;}, firmFor, corrections, roles, bounceContact, assetAddresses, isContactKey, indexDirectory, get, idFor, observedAddress };

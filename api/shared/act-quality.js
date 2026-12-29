@@ -406,8 +406,10 @@ function service(lookup,act,journal){
             const db=await journal.table();
             await db.upsertEntity({partitionKey:"overlay-"+lookup.identity_manifest_hash,rowKey:canonical,
               contactId:id,
+              ...("emailAddress" in visible?{verifiedRecipient:"",checkedAddress:"",checkedCode:""}:{}),
               ...Object.fromEntries(Object.entries(visible).map(([k,v])=>[k,JSON.stringify(v)]))},"Merge");
           }
+          require("./act-directory").invalidate();
           return {verified:true,fields,visible,canonical,crd:link||crd};
         }catch(e){
           await journal.finish(audit,attempted?"needs-review":"aborted").catch(()=>{});

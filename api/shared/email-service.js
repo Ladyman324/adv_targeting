@@ -1017,23 +1017,29 @@ async function checkRecipients(who, input) {
     throw httpError(409, "Connect your Microsoft 365 mailbox first.", "graph_not_connected");
   await recipientRegistry.load();
   const blocked=await suppress.blockedAmong(rows);
+  const corrections=suppress.effectiveCode?await require("./act-directory").corrections():new Map();
   const decisions = await mapMessagesBounded(rows, async (raw) => {
     if(suppress.MAP_BLOCK && blocked.get(raw.email)===suppress.MAP_BLOCK)
       return {crd:raw.contactId,email:raw.email,name:raw.name,reasonCode:"do_not_email",
         reason:suppress.MAP_BLOCK,nextStep:"Automatically excluded from this batch."};
     try {
-      const code = suppress.floorCodeFor(raw);
-      if (code) return {crd:raw.contactId,email:raw.email,name:raw.name,reasonCode:"act_mail_code",
+      const code = suppress.effectiveCode ? suppress.effectiveCode(raw,corrections.get(raw.contactId)) : suppress.floorCodeFor(raw);
+      if(blocked.get(raw.email)==="asked to unsubscribe")
+        return {crd:raw.contactId,email:raw.email,name:raw.name,reasonCode:"do_not_email",reason:"This address has a separate email restriction."};
+      if (code) return {crd:raw.contactId,email:raw.email,name:raw.name,reasonCode:"act_mail_code",canRecheck:code==="N",
         reason:({U:"Unsubscribed in ACT!",NC:"Do not email in ACT!",N:"Unreachable address in ACT!",
           BB:"Previously bounced in ACT!"})[code] || "Email blocked in ACT!",
         nextStep:"Leave this person out of the batch. Verify the mail code in ACT!."};
       const resolved=await canonicalRecipient(raw, connection, false);
       if (input.requireSameAddress && resolved.email.toLowerCase()!==raw.email)
-        return {crd:raw.contactId,email:raw.email,name:raw.name,reason:"Email changed. Review the contact again."};
+        return {crd:raw.contactId,email:raw.email,name:raw.name,reasonCode:"email_changed",
+          reason:"The verified email has changed.",suggestedEmail:resolved.email,nextStep:"Review the new address before including this person."};
       return null;
     }
     catch (error) {
       // Infrastructure and unknown failures are not permission to skip people.
+      if(error.code==="recipient_identity_changed")return {crd:raw.contactId,email:raw.email,name:raw.name,
+        reason:"The new email needs an identity or mail permission check.",reasonCode:"act_change",canRecheck:true};
       if (error.code !== "recipient_not_approved") throw error;
       const reasons = {
         contact_presentation_not_approved: ["A usable greeting or surname is missing.", "Check the person's salutation and name in ACT! or the firm roster; ask the Map team to review the presentation."],
@@ -1053,10 +1059,25 @@ async function checkRecipients(who, input) {
         "Send the Map team this contact and review code. Do not change ACT! data without checking the underlying record.",
       ];
       return { crd: raw.contactId, name: raw.name, email: raw.email,
-        reasonCode: error.detail || "recipient_not_approved", reason, nextStep };
+        reasonCode: error.detail || "recipient_not_approved", reason, nextStep,
+        canRecheck:["act_identity_not_approved","act_email_does_not_match_approved_identity"].includes(error.detail) };
     }
   }, 4);
   const excluded = decisions.filter(Boolean);
+  // Only recheck server-classified exclusions. Never trust a browser-supplied ACT! id or reason.
+  if(input.recheckAct===true && rows.length<=8 && excluded.some(x=>x.canRecheck)){
+    const results=new Map();
+    await mapMessagesBounded(excluded.filter(x=>x.canRecheck),async item=>{
+      try{results.set(item.crd,await require("./act-email-recheck").recheck(who,item.crd,item.reasonCode));}
+      catch{results.set(item.crd,{reason:"ACT! could not be reached or verified.",nextStep:"Try Recheck ACT! again later."});}
+    },2);
+    const next=await checkRecipients(who,{...input,recheckAct:false,requireSameAddress:true});
+    for(const item of next.excluded){
+      const outcome=results.get(item.crd);
+      if(item.canRecheck && outcome?.reason)Object.assign(item,outcome);
+    }
+    return next;
+  }
   return { checkedCount: rows.length, eligibleCount: rows.length - excluded.length, excluded };
 }
 
