@@ -84,3 +84,12 @@ test("metadata joins parent batch status without fetching message content", asyn
   assert.equal(rows[0].parentBatchStatus,"canceled");
   assert.equal(probe.quiet(rows,now).quiet,true);
 });
+
+test("only a settled schedule hold is idle, never a live lease or unfinished notification",()=>{
+  const held={state:"scheduled_pending",parentBatchStatus:"schedule_held",parentScheduleState:"held",parentNotificationState:"sent"};
+  assert.equal(probe.quiet([held],now).quiet,true);
+  for(const change of [{parentLease:new Date(now+60000).toISOString()},{leaseUntilUtc:new Date(now+60000).toISOString()},
+    {parentNotificationState:"pending"},{parentNotificationState:undefined},{parentBatchStatus:"scheduled"},
+    {parentScheduleState:"checking"},{state:"draft_pending"}])
+    assert.equal(probe.quiet([{...held,...change}],now).quiet,false);
+});

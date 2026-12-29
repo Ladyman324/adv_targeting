@@ -19,6 +19,12 @@ function quiet(rows, now = Date.now(), horizonMinutes = 15, within = capacity.wi
   for (const row of rows) {
     if (TERMINAL.has(row.state)) continue;
     if (Date.parse(row.leaseUntilUtc || "") > now) { blocking++; continue; }
+    // A held preflight cannot promote recipients. Keep blocking while the
+    // separate notification worker or a batch lease could still be active.
+    if (row.state === "scheduled_pending" && row.parentBatchStatus === "schedule_held"
+        && row.parentScheduleState === "held"
+        && ["sent", "failed", "outcome_unknown"].includes(row.parentNotificationState)
+        && (!row.parentLease || Date.parse(row.parentLease) <= now)) continue;
     // Match processWork(), draft() and send(): held/canceled work cannot start.
     if (row.handledManuallyUtc || row.retryBatchId || ["canceled", "paused"].includes(row.parentBatchStatus)) continue;
     const due = Math.max(Date.parse(row.plannedSendUtc || "") || 0, Date.parse(row.retryAfterUtc || "") || 0);
@@ -40,16 +46,18 @@ async function workMetadata() {
   const batches = TableClient.fromConnectionString(connection, "EmailBatches", { allowInsecureConnection: false });
   let count = 0;
   for await (const row of batches.listEntities({ queryOptions: {
-    select: ["PartitionKey", "RowKey", "status", "scheduledForUtc", "scheduleLeaseUntilUtc"] } })) {
+    select: ["PartitionKey", "RowKey", "status", "scheduledForUtc", "scheduleLeaseUntilUtc", "scheduleState", "scheduleNotificationState"] } })) {
     if (++count > 5000) throw new Error("batch_metadata_limit");
-    batchStatus.set(`${row.partitionKey}_${row.rowKey}`, row.status);
+    batchStatus.set(`${row.partitionKey}_${row.rowKey}`, {parentBatchStatus: row.status,
+      parentScheduleState: row.scheduleState, parentNotificationState: row.scheduleNotificationState,
+      parentLease: row.scheduleLeaseUntilUtc});
     if (row.status === "scheduled") rows.push({ state: "scheduled_preflight",
       plannedSendUtc: row.scheduledForUtc, leaseUntilUtc: row.scheduleLeaseUntilUtc });
   }
   const client = TableClient.fromConnectionString(connection, "EmailMessages", { allowInsecureConnection: false });
   const filter = "state ne 'sent' and state ne 'failed' and state ne 'canceled' and state ne 'draft_ready' and state ne 'auth_required' and state ne 'editing' and state ne 'ready' and state ne 'invalid'";
   for await (const row of client.listEntities({ queryOptions: { filter, select: SELECT } })) {
-    rows.push({ ...row, parentBatchStatus: batchStatus.get(row.partitionKey) });
+    rows.push({ ...row, ...batchStatus.get(row.partitionKey) });
     if (rows.length > 5000) throw new Error("work_metadata_limit");
   }
   return rows;
